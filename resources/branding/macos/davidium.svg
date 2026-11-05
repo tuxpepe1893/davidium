@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none"><rect x="64" y="64" width="896" height="896" rx="200" fill="#102B50"/><g transform="translate(128 128) scale(3)">
+  <title>Davidium — roaring eagle</title>
+  <desc>The blue Chromium emblem with a centered white eagle in profile, its blue beak open in a cry.</desc>
+  <!-- Chromium ring geometry: The Chromium Authors, BSD-3-Clause.
+       Original eagle artwork: Davidium contributors. See ../NOTICE. -->
+  <circle cx="128" cy="128" r="64" fill="#fff"/>
+  <path d="M96.01 183.41a63.681 63.681 0 0 1-23.42-23.43l-.007.004-55.425-96a128.027 128.027 0 0 0 110.841 192.018l55.436-96.018a63.985 63.985 0 0 1-16.465 18.775 64.007 64.007 0 0 1-70.96 4.651Z" fill="#669DF6"/>
+  <path d="M191.991 127.984a63.683 63.683 0 0 1-8.581 31.996l.007.004-55.426 96a128.029 128.029 0 0 0 110.872-192H127.991a64 64 0 0 1 64 64Z" fill="#AECBFA"/>
+  <circle cx="128" cy="128" r="52" fill="#1A73E8"/>
+  <path d="M95.99 72.59a63.684 63.684 0 0 1 32.001-8.566v-.008h110.851A128.035 128.035 0 0 0 127.991.026 128.028 128.028 0 0 0 17.13 63.999l55.436 96.018a64.003 64.003 0 0 1 4.65-70.961A64 64 0 0 1 95.991 72.59Z" fill="#1967D2"/>
+  <!-- The eagle stays inside the 52-unit blue center, sharing its palette
+       and flat, unoutlined construction with the surrounding Chromium ring. -->
+  <g>
+    <path d="M92 163 98 145Q90 131 98 115Q108 94 128 92Q143 91 153 103L164 108Q176 115 173 126L169 132 166 120 153 117 148 130 156 139 169 143 159 153 146 150 139 163 139 153 122 169 125 153 108 167 111 152Z" fill="#fff"/>
+    <!-- A hooked upper beak and separated lower beak retain the open cry. -->
+    <path d="m152 104 12 4q12 7 9 18l-4 6-3-12-13-3Z" fill="#AECBFA"/>
+    <path d="m148 135 8 4 13 4-10 10-13-3-5-6Z" fill="#AECBFA"/>
+    <!-- One clear brow/eye cut replaces the previous outlined face details. -->
+    <path d="m126 108 23 4-10 7-9-2Z" fill="#1967D2"/>
+    <path d="m98 145 19-13-6 20-3 15 17-14-3 16 17-16v10l7-13-7-8-15 5 5-12-19 13 5-15Z" fill="#AECBFA"/>
+  </g>
+</g></svg>
