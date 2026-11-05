@@ -1,0 +1,1567 @@
+# Adds the bundled-Tor service, exit-country selection, security levels and the built-in MCP launcher (new files only, plus the GN and unit test entries).
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1009,6 +1009,12 @@ source_set("core") {
+     "chrome_browser_interface_binders_webui.h",
+     "chrome_browser_interface_binders_webui_parts_features.cc",
+     "chrome_browser_main.cc",
++    "davidium/davidium.cc",
++    "davidium/davidium.h",
++    "davidium/exit_country.cc",
++    "davidium/exit_country.h",
++    "davidium/tor_service.cc",
++    "davidium/tor_service.h",
+     "chrome_content_browser_client.cc",
+     "chrome_content_browser_client_binder_policies.cc",
+     "chrome_content_browser_client_binder_policies.h",
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/davidium.cc
+@@ -0,0 +1,366 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/davidium.h"
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/environment.h"
++#include "base/files/file_util.h"
++#include "base/logging.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "build/build_config.h"
++#include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++
++namespace davidium {
++
++namespace {
++
++// Directory next to the browser executable that holds the bundled Tor, and the
++// file names inside it.
++constexpr char kTorDirName[] = "tor";
++#if BUILDFLAG(IS_WIN)
++constexpr char kTorBinaryName[] = "tor.exe";
++#else
++constexpr char kTorBinaryName[] = "tor";
++#endif
++constexpr char kGeoIpName[] = "geoip";
++constexpr char kGeoIp6Name[] = "geoip6";
++
++// Bundled extensions: a directory name under both the install directory and
++// the profile's davidium directory.
++constexpr char kExtensionsDirName[] = "davidium-extensions";
++constexpr const char* kBundledExtensions[] = {"noscript", "ubol"};
++// Written at build time into each bundled extension. A copy in the profile is
++// replaced when this differs from the installed one.
++constexpr char kBundleIdFileName[] = ".davidium-bundle-id";
++// Read by the patched NoScript to learn the security level.
++constexpr char kLevelFileName[] = "davidium-level.json";
++
++// Switch names. Spelled out so this file does not depend on content headers.
++constexpr char kProcessTypeSwitch[] = "type";
++constexpr char kLoadExtensionSwitch[] = "load-extension";
++constexpr char kJsFlagsSwitch[] = "js-flags";
++
++// Appends `value` to a comma-separated switch, keeping what is already there.
++void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
++                                  const char* switch_name,
++                                  const std::string& value) {
++  std::string current = command_line->GetSwitchValueASCII(switch_name);
++  if (!current.empty()) {
++    current += ",";
++  }
++  current += value;
++  command_line->AppendSwitchASCII(switch_name, current);
++}
++
++int g_startup_security_level = kSecurityLevelSafe;
++base::Process g_mcp_process;
++
++int ClampSecurityLevel(int level) {
++  if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
++    // Out of range means something is wrong with the pref. Be strict.
++    return kSecurityLevelSafest;
++  }
++  return level;
++}
++
++// Copies the installed extension into the profile (if needed) and writes the
++// current security level next to it. Returns the profile directory to load,
++// or an empty path if the extension is not part of this build.
++base::FilePath PrepareExtension(const base::FilePath& installed_root,
++                                const base::FilePath& profile_root,
++                                const char* name,
++                                int level) {
++  const base::FilePath source = installed_root.AppendASCII(name);
++  if (!base::DirectoryExists(source)) {
++    return base::FilePath();
++  }
++  const base::FilePath destination = profile_root.AppendASCII(name);
++
++  std::string installed_id;
++  std::string copied_id;
++  base::ReadFileToString(source.AppendASCII(kBundleIdFileName), &installed_id);
++  base::ReadFileToString(destination.AppendASCII(kBundleIdFileName),
++                         &copied_id);
++  if (installed_id.empty() || installed_id != copied_id) {
++    base::DeletePathRecursively(destination);
++    // CopyDirectory copies `source` INTO `destination` when that already
++    // exists, so only the parent is created here.
++    if (!base::CreateDirectory(profile_root) ||
++        !base::CopyDirectory(source, destination, /*recursive=*/true)) {
++      LOG(ERROR) << "davidium: could not copy " << source << " to "
++                 << destination;
++      return base::FilePath();
++    }
++  }
++  // Chromium stops startup behind a modal dialog if an extension given with
++  // --load-extension cannot be loaded, so never pass one that is broken.
++  if (!base::PathExists(destination.AppendASCII("manifest.json"))) {
++    LOG(ERROR) << "davidium: " << destination << " has no manifest.json";
++    return base::FilePath();
++  }
++
++  const std::string level_json = base::StringPrintf("{\"level\":%d}\n", level);
++  if (!base::WriteFile(destination.AppendASCII(kLevelFileName), level_json)) {
++    LOG(ERROR) << "davidium: could not write the security level for " << name;
++  }
++  return destination;
++}
++
++}  // namespace
++
++bool IsMcpEnabled(const base::CommandLine& command_line) {
++  if (command_line.HasSwitch(kMcpDisableSwitch)) {
++    return false;
++  }
++  std::optional<std::string> value =
++      base::Environment::Create()->GetVar(kMcpEnvVar);
++  if (value && *value == "0") {
++    return false;
++  }
++  // Do not open the DevTools port for a build that has no server to guard it.
++  base::FilePath exe_dir;
++  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
++    return false;
++  }
++  return base::PathExists(
++      exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py"));
++}
++
++int GetStartupSecurityLevel() {
++  return g_startup_security_level;
++}
++
++int GetSocksPort(const base::CommandLine& command_line) {
++  int port = kDefaultSocksPort;
++  if (command_line.HasSwitch(kSocksPortSwitch)) {
++    int value = 0;
++    if (base::StringToInt(command_line.GetSwitchValueASCII(kSocksPortSwitch),
++                          &value) &&
++        value > 0 && value < 65536) {
++      port = value;
++    }
++  }
++  return port;
++}
++
++void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
++  registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
++  registry->RegisterStringPref(kExitModePref, kExitModeAuto);
++  registry->RegisterStringPref(kHostCountryPref, std::string());
++}
++
++void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
++  if (command_line->HasSwitch(kProcessTypeSwitch)) {
++    return;
++  }
++
++  // Replace any proxy settings given on the command line. These are the only
++  // ones that could send traffic around Tor.
++  command_line->RemoveSwitch("no-proxy-server");
++  command_line->RemoveSwitch("proxy-auto-detect");
++  command_line->RemoveSwitch("proxy-pac-url");
++  command_line->RemoveSwitch("proxy-bypass-list");
++  // SOCKS5 sends host names to Tor, so no DNS lookup happens locally.
++  command_line->AppendSwitchASCII(
++      "proxy-server",
++      "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
++
++  // Belt and braces: if anything still tries a local lookup, make it fail
++  // instead of leaking the name.
++  command_line->AppendSwitchASCII(
++      "host-resolver-rules",
++      "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
++
++  // Tor carries TCP only.
++  command_line->AppendSwitch("disable-quic");
++
++  // The MCP server talks to the browser over DevTools. Use a random port on
++  // the loopback interface; Chromium writes it to DevToolsActivePort in the
++  // profile directory. Web pages cannot connect: DevTools refuses WebSocket
++  // connections that carry an Origin header unless --remote-allow-origins is
++  // set, and it is never set here.
++  if (IsMcpEnabled(*command_line) &&
++      !command_line->HasSwitch("remote-debugging-port") &&
++      !command_line->HasSwitch("remote-debugging-pipe")) {
++    command_line->AppendSwitchASCII("remote-debugging-port", "0");
++    command_line->AppendSwitchASCII("remote-debugging-address", "127.0.0.1");
++  }
++
++  // New tabs open the default home page.
++  if (!command_line->HasSwitch("custom-ntp")) {
++    command_line->AppendSwitchASCII("custom-ntp", kDefaultHomepage);
++  }
++}
++
++namespace {
++
++// Launches the MCP server next to the browser. Failure to start it is logged
++// and never stops the browser.
++void StartMcp(const base::CommandLine& command_line,
++              const base::FilePath& exe_dir,
++              const base::FilePath& user_data_dir,
++              const base::FilePath& work_dir) {
++  if (!IsMcpEnabled(command_line)) {
++    return;
++  }
++  const base::FilePath script =
++      exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py");
++  if (!base::PathExists(script)) {
++    LOG(ERROR) << "davidium: MCP was requested but " << script << " is missing";
++    return;
++  }
++  int port = kDefaultMcpPort;
++  if (command_line.HasSwitch(kMcpPortSwitch)) {
++    int value = 0;
++    if (base::StringToInt(command_line.GetSwitchValueASCII(kMcpPortSwitch),
++                          &value) &&
++        value > 0 && value < 65536) {
++      port = value;
++    }
++  }
++  std::string host = command_line.GetSwitchValueASCII(kMcpHostSwitch);
++  if (host.empty()) {
++    host = "127.0.0.1";
++  }
++
++#if BUILDFLAG(IS_WIN)
++  base::CommandLine mcp(base::FilePath(FILE_PATH_LITERAL("python")));
++#else
++  base::CommandLine mcp(base::FilePath(FILE_PATH_LITERAL("python3")));
++#endif
++  mcp.AppendArgPath(script);
++  mcp.AppendArg("--host");
++  mcp.AppendArg(host);
++  mcp.AppendArg("--port");
++  mcp.AppendArg(base::NumberToString(port));
++  mcp.AppendArg("--devtools-active-port-file");
++  mcp.AppendArgPath(user_data_dir.AppendASCII("DevToolsActivePort"));
++  mcp.AppendArg("--token-file");
++  mcp.AppendArgPath(work_dir.AppendASCII("mcp").AppendASCII("token"));
++  mcp.AppendArg("--user-data-dir");
++  mcp.AppendArgPath(user_data_dir);
++  mcp.AppendArg("--tor-log");
++  mcp.AppendArgPath(work_dir.AppendASCII("tor").AppendASCII("notice.log"));
++  mcp.AppendArg("--parent-pid");
++  mcp.AppendArg(base::NumberToString(base::GetCurrentProcId()));
++  if (command_line.HasSwitch(kMcpAllowHostSwitch)) {
++    mcp.AppendArg("--allow-host");
++    mcp.AppendArg(command_line.GetSwitchValueASCII(kMcpAllowHostSwitch));
++  }
++  if (command_line.HasSwitch(kMcpReadOnlySwitch)) {
++    mcp.AppendArg("--read-only");
++  }
++
++  base::LaunchOptions options;
++#if BUILDFLAG(IS_WIN)
++  options.start_hidden = true;
++#endif
++  g_mcp_process = base::LaunchProcess(mcp, options);
++  if (!g_mcp_process.IsValid()) {
++    LOG(ERROR) << "davidium: could not start the MCP server (is python3 "
++                  "installed?)";
++  }
++}
++
++}  // namespace
++
++void OnBrowserStartup(PrefService* local_state,
++                      const base::FilePath& user_data_dir) {
++  // One-time startup work, before any profile or window exists.
++  base::FilePath exe_dir;
++  base::PathService::Get(base::DIR_EXE, &exe_dir);
++  const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
++  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++
++  // Bundled extensions: NoScript and uBlock Origin Lite.
++  const int level =
++      ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref));
++  g_startup_security_level = level;
++  base::CommandLine::StringType extension_paths =
++      command_line->GetSwitchValueNative(kLoadExtensionSwitch);
++  for (const char* name : kBundledExtensions) {
++    base::FilePath dir =
++        PrepareExtension(exe_dir.AppendASCII(kExtensionsDirName),
++                         work_dir.AppendASCII("extensions"), name, level);
++    if (dir.empty() ||
++        dir.value().find(FILE_PATH_LITERAL(",")) != base::FilePath::StringType::npos) {
++      // A comma would split the path in the switch value.
++      continue;
++    }
++    if (!extension_paths.empty()) {
++      extension_paths += FILE_PATH_LITERAL(",");
++    }
++    extension_paths += dir.value();
++  }
++  if (!extension_paths.empty()) {
++    command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
++  }
++
++  // The country of this machine, from the launcher. Remembered so a restart
++  // that was not started through the launcher still has it.
++  std::string host_country;
++  std::optional<std::string> from_env =
++      base::Environment::Create()->GetVar(kHostCountryEnvVar);
++  if (from_env) {
++    host_country = NormalizeCountryCode(*from_env);
++    if (!host_country.empty()) {
++      local_state->SetString(kHostCountryPref, host_country);
++    }
++  }
++  if (host_country.empty()) {
++    host_country = NormalizeCountryCode(local_state->GetString(kHostCountryPref));
++  }
++
++  TorService::Config config;
++  const base::FilePath tor_dir = exe_dir.AppendASCII(kTorDirName);
++  config.tor_binary = tor_dir.AppendASCII(kTorBinaryName);
++  config.geoip_file = tor_dir.AppendASCII(kGeoIpName);
++  config.geoip6_file = tor_dir.AppendASCII(kGeoIp6Name);
++  config.work_dir = work_dir.AppendASCII("tor");
++  config.socks_port = GetSocksPort(*command_line);
++  config.exit_mode = local_state->GetString(kExitModePref);
++  config.host_country = host_country;
++  TorService::Get().Start(config);
++
++  StartMcp(*command_line, exe_dir, user_data_dir, work_dir);
++}
++
++void OnBrowserShutdown() {
++  if (g_mcp_process.IsValid()) {
++    g_mcp_process.Terminate(0, /*wait=*/false);
++  }
++  TorService::Get().Stop();
++}
++
++void AppendRendererSwitches(base::CommandLine* command_line,
++                            PrefService* local_state) {
++  if (!local_state) {
++    // Fail safe: without the preference, use the strictest level.
++    AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
++    return;
++  }
++  const int level =
++      ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref));
++  if (level >= kSecurityLevelSafer) {
++    // Tor Browser turns off the JIT, asm.js and native regexps at Safer and
++    // Safest. V8's jitless mode covers all three.
++    AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
++  }
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/davidium.h
+@@ -0,0 +1,94 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_DAVIDIUM_H_
++#define CHROME_BROWSER_DAVIDIUM_DAVIDIUM_H_
++
++#include <string>
++
++#include "base/files/file_path.h"
++
++class PrefRegistrySimple;
++class PrefService;
++
++namespace base {
++class CommandLine;
++}
++
++// davidium-specific browser behavior: all traffic goes through the bundled
++// Tor, a Tor Browser style security level, and bundled NoScript and uBlock
++// Origin Lite. See also tor_service.h and exit_country.h.
++//
++// This directory is excluded from domain substitution (see
++// devutils/update_lists.py), so the Google URLs below stay intact.
++
++namespace davidium {
++
++// Local State (browser-wide) preferences.
++inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
++inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
++inline constexpr char kHostCountryPref[] = "davidium.tor.host_country";
++
++// Security levels, matching Tor Browser's Standard, Safer and Safest.
++inline constexpr int kSecurityLevelSafe = 0;
++inline constexpr int kSecurityLevelSafer = 1;
++inline constexpr int kSecurityLevelSafest = 2;
++
++// The SOCKS port Tor listens on, on 127.0.0.1. Chosen away from the 9050 and
++// 9150 ports used by system Tor and Tor Browser so they can run side by side.
++inline constexpr int kDefaultSocksPort = 9250;
++// Command-line switch to use a different port.
++inline constexpr char kSocksPortSwitch[] = "davidium-tor-socks-port";
++
++// Environment variable set by the launcher with the two-letter country of this
++// machine's public IP address. Used to pick the default exit country.
++inline constexpr char kHostCountryEnvVar[] = "DAVIDIUM_HOST_COUNTRY";
++
++// Built-in MCP server for external agents. On by default. When on, the browser
++// opens DevTools on a random loopback port and launches mcp/davidium_mcp.py
++// next to the executable, which listens on 127.0.0.1 with a bearer token. Turn
++// it off with --davidium-no-mcp or DAVIDIUM_MCP=0. It is also off when the
++// script is not part of the build. See docker/mcp/davidium_mcp.py.
++inline constexpr char kMcpDisableSwitch[] = "davidium-no-mcp";
++inline constexpr char kMcpPortSwitch[] = "davidium-mcp-port";
++inline constexpr char kMcpHostSwitch[] = "davidium-mcp-host";
++inline constexpr char kMcpAllowHostSwitch[] = "davidium-mcp-allow-host";
++inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
++inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
++inline constexpr int kDefaultMcpPort = 9251;
++
++inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
++
++void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++
++// True if the built-in MCP server should run in this browser.
++bool IsMcpEnabled(const base::CommandLine& command_line);
++
++// Forces every connection through Tor. Runs in the browser process before
++// anything else, and needs no preferences. Child processes inherit the
++// result, so this is a no-op for them.
++void ApplyEarlyStartupSwitches(base::CommandLine* command_line);
++
++// Browser process, UI thread, once Local State is available and before any
++// profile is loaded. Starts Tor and sets up the bundled extensions.
++void OnBrowserStartup(PrefService* local_state,
++                      const base::FilePath& user_data_dir);
++
++// Browser process shutdown. Stops Tor.
++void OnBrowserShutdown();
++
++// Adds the security-level switches to a renderer's command line.
++void AppendRendererSwitches(base::CommandLine* command_line,
++                            PrefService* local_state);
++
++// The security level that was applied when this browser session started.
++// Changing the preference takes effect after a restart.
++int GetStartupSecurityLevel();
++
++// Returns the SOCKS port in use for this run.
++int GetSocksPort(const base::CommandLine& command_line);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_DAVIDIUM_H_
+diff --git a/chrome/browser/davidium/exit_country.cc b/chrome/browser/davidium/exit_country.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/exit_country.cc
+@@ -0,0 +1,274 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/exit_country.h"
++
++#include <algorithm>
++
++namespace davidium {
++
++namespace {
++
++bool IsAsciiLetter(char c) {
++  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
++}
++
++char ToUpper(char c) {
++  return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
++}
++
++// Parses an unsigned decimal number that fits in 32 bits.
++bool ParseUint32(std::string_view text, uint32_t* out) {
++  if (text.empty() || text.size() > 10) {
++    return false;
++  }
++  uint64_t value = 0;
++  for (char c : text) {
++    if (c < '0' || c > '9') {
++      return false;
++    }
++    value = value * 10 + static_cast<uint64_t>(c - '0');
++  }
++  if (value > 0xFFFFFFFFull) {
++    return false;
++  }
++  *out = static_cast<uint32_t>(value);
++  return true;
++}
++
++// Splits off the first line of `*text` (without the line terminator) and
++// advances `*text` past it. Returns false when `*text` is exhausted.
++bool NextLine(std::string_view* text, std::string_view* line) {
++  if (text->empty()) {
++    return false;
++  }
++  size_t end = text->find('\n');
++  if (end == std::string_view::npos) {
++    *line = *text;
++    *text = std::string_view();
++  } else {
++    *line = text->substr(0, end);
++    text->remove_prefix(end + 1);
++  }
++  if (!line->empty() && line->back() == '\r') {
++    line->remove_suffix(1);
++  }
++  return true;
++}
++
++// Returns the `index`-th (0-based) space-separated field of `line`, or an
++// empty view if there are not enough fields.
++std::string_view Field(std::string_view line, size_t index) {
++  size_t pos = 0;
++  for (size_t i = 0;; ++i) {
++    while (pos < line.size() && line[pos] == ' ') {
++      ++pos;
++    }
++    if (pos >= line.size()) {
++      return std::string_view();
++    }
++    size_t end = line.find(' ', pos);
++    if (end == std::string_view::npos) {
++      end = line.size();
++    }
++    if (i == index) {
++      return line.substr(pos, end - pos);
++    }
++    pos = end;
++  }
++}
++
++bool HasToken(std::string_view line, std::string_view token) {
++  // Skip the leading "s" keyword.
++  for (size_t i = 1;; ++i) {
++    std::string_view field = Field(line, i);
++    if (field.empty()) {
++      return false;
++    }
++    if (field == token) {
++      return true;
++    }
++  }
++}
++
++}  // namespace
++
++bool ParseIPv4(std::string_view text, uint32_t* out) {
++  uint32_t result = 0;
++  for (int part = 0; part < 4; ++part) {
++    size_t dot = text.find('.');
++    std::string_view piece = text.substr(0, dot);
++    if (part < 3) {
++      if (dot == std::string_view::npos) {
++        return false;
++      }
++      text.remove_prefix(dot + 1);
++    } else if (dot != std::string_view::npos) {
++      return false;
++    }
++    uint32_t octet = 0;
++    if (piece.size() > 3 || !ParseUint32(piece, &octet) || octet > 255) {
++      return false;
++    }
++    result = (result << 8) | octet;
++  }
++  *out = result;
++  return true;
++}
++
++std::string NormalizeCountryCode(std::string_view code) {
++  if (code.size() != 2 || !IsAsciiLetter(code[0]) || !IsAsciiLetter(code[1])) {
++    return std::string();
++  }
++  return std::string{ToUpper(code[0]), ToUpper(code[1])};
++}
++
++// static
++GeoIpTable GeoIpTable::Parse(std::string_view geoip_text) {
++  GeoIpTable table;
++  std::string_view line;
++  while (NextLine(&geoip_text, &line)) {
++    if (line.empty() || line[0] == '#') {
++      continue;
++    }
++    size_t first = line.find(',');
++    if (first == std::string_view::npos) {
++      continue;
++    }
++    size_t second = line.find(',', first + 1);
++    if (second == std::string_view::npos) {
++      continue;
++    }
++    uint32_t start = 0;
++    uint32_t end = 0;
++    if (!ParseUint32(line.substr(0, first), &start) ||
++        !ParseUint32(line.substr(first + 1, second - first - 1), &end) ||
++        end < start) {
++      continue;
++    }
++    std::string country = NormalizeCountryCode(line.substr(second + 1));
++    if (country.empty()) {
++      // Unknown ("??") or malformed: leave the range uncovered.
++      continue;
++    }
++    table.ranges_.push_back({start, end, {country[0], country[1]}});
++  }
++  std::sort(table.ranges_.begin(), table.ranges_.end(),
++            [](const Range& a, const Range& b) { return a.start < b.start; });
++  return table;
++}
++
++std::string GeoIpTable::Lookup(uint32_t ip) const {
++  // First range whose start is greater than `ip`; the candidate is the one
++  // just before it.
++  auto it = std::upper_bound(
++      ranges_.begin(), ranges_.end(), ip,
++      [](uint32_t value, const Range& range) { return value < range.start; });
++  if (it == ranges_.begin()) {
++    return std::string();
++  }
++  --it;
++  if (ip > it->end) {
++    return std::string();
++  }
++  return std::string{it->country[0], it->country[1]};
++}
++
++namespace {
++
++// Calls `visit(country)` for every usable exit relay with a known country.
++// Stops early if `visit` returns true.
++template <typename Visitor>
++void ForEachExit(std::string_view consensus_text,
++                 const GeoIpTable& geoip,
++                 Visitor visit) {
++  bool have_relay = false;
++  std::string relay_country;
++  std::string_view line;
++  while (NextLine(&consensus_text, &line)) {
++    if (line.size() >= 2 && line[0] == 'r' && line[1] == ' ') {
++      // "r nickname identity date time IP orport dirport"
++      have_relay = false;
++      relay_country.clear();
++      uint32_t ip = 0;
++      if (ParseIPv4(Field(line, 5), &ip)) {
++        relay_country = geoip.Lookup(ip);
++        have_relay = !relay_country.empty();
++      }
++    } else if (line.size() >= 2 && line[0] == 's' && line[1] == ' ') {
++      if (have_relay && HasToken(line, "Exit") && HasToken(line, "Running") &&
++          HasToken(line, "Valid") && !HasToken(line, "BadExit")) {
++        if (visit(relay_country)) {
++          return;
++        }
++      }
++      have_relay = false;
++    }
++  }
++}
++
++}  // namespace
++
++bool HasExitInCountry(std::string_view consensus_text,
++                      const GeoIpTable& geoip,
++                      std::string_view country_code) {
++  const std::string wanted = NormalizeCountryCode(country_code);
++  if (wanted.empty() || geoip.empty()) {
++    return false;
++  }
++  bool found = false;
++  ForEachExit(consensus_text, geoip, [&](const std::string& country) {
++    found = (country == wanted);
++    return found;
++  });
++  return found;
++}
++
++std::vector<std::string> ExitCountries(std::string_view consensus_text,
++                                       const GeoIpTable& geoip) {
++  std::vector<std::string> countries;
++  if (geoip.empty()) {
++    return countries;
++  }
++  ForEachExit(consensus_text, geoip, [&](const std::string& country) {
++    countries.push_back(country);
++    return false;
++  });
++  std::sort(countries.begin(), countries.end());
++  countries.erase(std::unique(countries.begin(), countries.end()),
++                  countries.end());
++  return countries;
++}
++
++ExitChoice ChooseExit(std::string_view mode,
++                      std::string_view host_country,
++                      std::string_view consensus_text,
++                      const GeoIpTable& geoip) {
++  ExitChoice choice;
++  std::string wanted;
++  if (mode == kExitModeAuto) {
++    wanted = NormalizeCountryCode(host_country);
++  } else if (mode != kExitModeRandom) {
++    // An explicit country. Anything unrecognized is treated as "random".
++    wanted = NormalizeCountryCode(mode);
++  }
++  if (wanted.empty()) {
++    return choice;
++  }
++  if (geoip.empty()) {
++    // Without the geoip database nothing can be verified, so do not risk
++    // asking Tor for a country it may not be able to serve.
++    return choice;
++  }
++  if (consensus_text.empty()) {
++    choice.needs_consensus = true;
++    return choice;
++  }
++  if (HasExitInCountry(consensus_text, geoip, wanted)) {
++    choice.country = wanted;
++  }
++  return choice;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/exit_country.h b/chrome/browser/davidium/exit_country.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/exit_country.h
+@@ -0,0 +1,96 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_EXIT_COUNTRY_H_
++#define CHROME_BROWSER_DAVIDIUM_EXIT_COUNTRY_H_
++
++#include <stdint.h>
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++// Pure helpers that decide whether Tor can build exits in a given country.
++// They only look at files Tor already keeps on disk (the cached consensus and
++// the bundled geoip database), so no network access is involved.
++//
++// Tor treats `ExitNodes` as a hard requirement, so asking for a country that
++// has no exit relays would leave the browser without working circuits. Callers
++// use HasExitInCountry() first and fall back to unrestricted exits.
++
++namespace davidium {
++
++// Parses a dotted-quad IPv4 address. Returns false on any malformed input.
++bool ParseIPv4(std::string_view text, uint32_t* out);
++
++// Returns `code` upper-cased if it is exactly two ASCII letters, otherwise an
++// empty string. Tor's unknown-country marker "??" is rejected too.
++std::string NormalizeCountryCode(std::string_view code);
++
++// IPv4 -> country table built from Tor's `geoip` file, whose data lines look
++// like "16777216,16777471,AU". Lines starting with '#' are ignored.
++class GeoIpTable {
++ public:
++  GeoIpTable() = default;
++
++  static GeoIpTable Parse(std::string_view geoip_text);
++
++  // Returns the upper-case country code for `ip`, or an empty string if the
++  // address is not covered.
++  std::string Lookup(uint32_t ip) const;
++
++  bool empty() const { return ranges_.empty(); }
++
++ private:
++  struct Range {
++    uint32_t start;
++    uint32_t end;
++    char country[2];
++  };
++
++  // Sorted by `start`, non-overlapping.
++  std::vector<Range> ranges_;
++};
++
++// Returns true if `consensus_text` (Tor's cached-microdesc-consensus or
++// cached-consensus) lists at least one relay that is flagged Exit, Running and
++// Valid, is not flagged BadExit, and whose IPv4 address maps to
++// `country_code` in `geoip`.
++bool HasExitInCountry(std::string_view consensus_text,
++                      const GeoIpTable& geoip,
++                      std::string_view country_code);
++
++// Returns the sorted, de-duplicated upper-case country codes that have at least
++// one usable exit relay in `consensus_text` (same rules as HasExitInCountry).
++std::vector<std::string> ExitCountries(std::string_view consensus_text,
++                                       const GeoIpTable& geoip);
++
++// Exit-mode values stored in the exit country preference.
++inline constexpr char kExitModeAuto[] = "auto";      // Match the host country.
++inline constexpr char kExitModeRandom[] = "random";  // Let Tor choose.
++
++struct ExitChoice {
++  // Country code to hand to Tor's ExitNodes, or empty to let Tor choose.
++  std::string country;
++  // True when a country was requested but could not be checked yet because
++  // Tor has not downloaded a consensus. The caller should look again once it
++  // has one.
++  bool needs_consensus = false;
++};
++
++// Decides which exit country to ask Tor for.
++//
++// `mode` is kExitModeAuto, kExitModeRandom or a two-letter country code.
++// `host_country` is the country of the machine's own IP address, used for
++// auto mode. A requested country is only returned if it has at least one exit
++// relay; otherwise the answer is "let Tor choose", because Tor treats
++// ExitNodes as a hard requirement and would otherwise build no circuits.
++ExitChoice ChooseExit(std::string_view mode,
++                      std::string_view host_country,
++                      std::string_view consensus_text,
++                      const GeoIpTable& geoip);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_EXIT_COUNTRY_H_
+diff --git a/chrome/browser/davidium/exit_country_unittest.cc b/chrome/browser/davidium/exit_country_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/exit_country_unittest.cc
+@@ -0,0 +1,139 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/exit_country.h"
++
++#include <stdint.h>
++
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kGeoIp[] =
++    "# comment line\n"
++    "16777216,16777471,AU\n"
++    "16777472,16778239,CN\n"
++    "1572864000,1572864255,??\n"
++    "not,a,line\n"
++    "3232235520,3232301055,DE\n";
++
++// One exit, one non-exit, one bad exit and one exit with an unmapped address.
++constexpr char kConsensus[] =
++    "network-status-version 3 microdesc\n"
++    "r ExitAu AAAA 2038-01-01 00:00:00 1.0.0.5 9001 0\n"
++    "s Exit Fast Running Stable Valid\n"
++    "r MiddleCn BBBB 2038-01-01 00:00:00 1.0.1.9 9001 0\n"
++    "s Fast Running Valid\n"
++    "r BadDe CCCC 2038-01-01 00:00:00 192.168.0.7 9001 0\n"
++    "s BadExit Exit Fast Running Valid\n"
++    "r Nowhere DDDD 2038-01-01 00:00:00 8.8.8.8 9001 0\n"
++    "s Exit Fast Running Valid\n";
++
++}  // namespace
++
++TEST(DavidiumExitCountryTest, ParseIPv4) {
++  uint32_t ip = 0;
++  EXPECT_TRUE(ParseIPv4("1.2.3.4", &ip));
++  EXPECT_EQ(0x01020304u, ip);
++  EXPECT_TRUE(ParseIPv4("255.255.255.255", &ip));
++  EXPECT_EQ(0xFFFFFFFFu, ip);
++
++  EXPECT_FALSE(ParseIPv4("", &ip));
++  EXPECT_FALSE(ParseIPv4("1.2.3", &ip));
++  EXPECT_FALSE(ParseIPv4("1.2.3.4.5", &ip));
++  EXPECT_FALSE(ParseIPv4("256.1.1.1", &ip));
++  EXPECT_FALSE(ParseIPv4("1.2.3.x", &ip));
++  EXPECT_FALSE(ParseIPv4("1..3.4", &ip));
++}
++
++TEST(DavidiumExitCountryTest, NormalizeCountryCode) {
++  EXPECT_EQ("US", NormalizeCountryCode("us"));
++  EXPECT_EQ("DE", NormalizeCountryCode("DE"));
++  EXPECT_EQ("", NormalizeCountryCode("??"));
++  EXPECT_EQ("", NormalizeCountryCode("usa"));
++  EXPECT_EQ("", NormalizeCountryCode("u"));
++  EXPECT_EQ("", NormalizeCountryCode(""));
++}
++
++TEST(DavidiumExitCountryTest, GeoIpLookup) {
++  GeoIpTable table = GeoIpTable::Parse(kGeoIp);
++  EXPECT_FALSE(table.empty());
++
++  uint32_t ip = 0;
++  ASSERT_TRUE(ParseIPv4("1.0.0.5", &ip));
++  EXPECT_EQ("AU", table.Lookup(ip));
++  ASSERT_TRUE(ParseIPv4("1.0.1.9", &ip));
++  EXPECT_EQ("CN", table.Lookup(ip));
++  ASSERT_TRUE(ParseIPv4("192.168.0.7", &ip));
++  EXPECT_EQ("DE", table.Lookup(ip));
++  // Unknown ("??") ranges and gaps are not covered.
++  ASSERT_TRUE(ParseIPv4("93.184.0.1", &ip));
++  EXPECT_EQ("", table.Lookup(ip));
++  ASSERT_TRUE(ParseIPv4("8.8.8.8", &ip));
++  EXPECT_EQ("", table.Lookup(ip));
++}
++
++TEST(DavidiumExitCountryTest, HasExitInCountry) {
++  GeoIpTable table = GeoIpTable::Parse(kGeoIp);
++  EXPECT_TRUE(HasExitInCountry(kConsensus, table, "AU"));
++  EXPECT_TRUE(HasExitInCountry(kConsensus, table, "au"));
++  // Present in the consensus, but not as an exit.
++  EXPECT_FALSE(HasExitInCountry(kConsensus, table, "CN"));
++  // Only a BadExit.
++  EXPECT_FALSE(HasExitInCountry(kConsensus, table, "DE"));
++  // Country with no relays at all, and malformed codes.
++  EXPECT_FALSE(HasExitInCountry(kConsensus, table, "ZZ"));
++  EXPECT_FALSE(HasExitInCountry(kConsensus, table, ""));
++  EXPECT_FALSE(HasExitInCountry(kConsensus, table, "AUS"));
++}
++
++TEST(DavidiumExitCountryTest, ExitCountries) {
++  GeoIpTable table = GeoIpTable::Parse(kGeoIp);
++  // Only AU has a usable exit: CN is a middle, DE a BadExit, 8.8.8.8 unmapped.
++  EXPECT_EQ(std::vector<std::string>{"AU"}, ExitCountries(kConsensus, table));
++  EXPECT_TRUE(ExitCountries("", table).empty());
++  EXPECT_TRUE(ExitCountries(kConsensus, GeoIpTable()).empty());
++}
++
++TEST(DavidiumExitCountryTest, ChooseExit) {
++  GeoIpTable table = GeoIpTable::Parse(kGeoIp);
++
++  // Auto follows the host country when it has exits.
++  EXPECT_EQ("AU", ChooseExit("auto", "au", kConsensus, table).country);
++  // Auto falls back to Tor's own choice when the host country has none.
++  EXPECT_EQ("", ChooseExit("auto", "CN", kConsensus, table).country);
++  EXPECT_FALSE(ChooseExit("auto", "CN", kConsensus, table).needs_consensus);
++  // Auto with an unknown host country.
++  EXPECT_EQ("", ChooseExit("auto", "", kConsensus, table).country);
++  EXPECT_FALSE(ChooseExit("auto", "", kConsensus, table).needs_consensus);
++  // Random never restricts.
++  EXPECT_EQ("", ChooseExit("random", "AU", kConsensus, table).country);
++  // An explicit country wins over the host country, with the same fallback.
++  EXPECT_EQ("AU", ChooseExit("AU", "DE", kConsensus, table).country);
++  EXPECT_EQ("", ChooseExit("DE", "DE", kConsensus, table).country);
++  // Garbage is treated as random.
++  EXPECT_EQ("", ChooseExit("banana", "AU", kConsensus, table).country);
++  // No consensus yet: ask again later instead of guessing.
++  ExitChoice pending = ChooseExit("auto", "AU", "", table);
++  EXPECT_EQ("", pending.country);
++  EXPECT_TRUE(pending.needs_consensus);
++  // No geoip database: never constrain, never wait.
++  ExitChoice no_geoip = ChooseExit("auto", "AU", kConsensus, GeoIpTable());
++  EXPECT_EQ("", no_geoip.country);
++  EXPECT_FALSE(no_geoip.needs_consensus);
++}
++
++TEST(DavidiumExitCountryTest, EmptyInputs) {
++  GeoIpTable empty;
++  EXPECT_FALSE(HasExitInCountry(kConsensus, empty, "AU"));
++  EXPECT_FALSE(
++      HasExitInCountry("", GeoIpTable::Parse(kGeoIp), "AU"));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -0,0 +1,401 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/tor_service.h"
++
++#include <string_view>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/process/kill.h"
++#include "base/process/launch.h"
++#include "base/process/process_handle.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
++#include "build/build_config.h"
++#include "chrome/browser/davidium/exit_country.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kConsensusFileName[] = "cached-microdesc-consensus";
++constexpr char kLogFileName[] = "notice.log";
++
++// Longest time to wait for the old Tor process to exit before starting a new
++// one. The new one needs the same listening port.
++constexpr base::TimeDelta kStopTimeout = base::Seconds(10);
++
++// How often to look for a first consensus, and how many times to look.
++constexpr base::TimeDelta kConsensusPollInterval = base::Seconds(3);
++constexpr int kMaxConsensusPolls = 100;
++
++constexpr size_t kMaxLogBytes = 1024 * 1024;
++constexpr size_t kMaxErrorChars = 200;
++
++// Returns the percentage from the last "Bootstrapped N%" line, or 0.
++int ParseBootstrapPercent(const std::string& log) {
++  static constexpr std::string_view kMarker = "Bootstrapped ";
++  int percent = 0;
++  size_t pos = 0;
++  while ((pos = log.find(kMarker, pos)) != std::string::npos) {
++    pos += kMarker.size();
++    size_t end = pos;
++    while (end < log.size() && log[end] >= '0' && log[end] <= '9') {
++      ++end;
++    }
++    int value = 0;
++    if (end > pos && base::StringToInt(log.substr(pos, end - pos), &value)) {
++      percent = value;
++    }
++    pos = end;
++  }
++  return percent;
++}
++
++// Returns the text of the last "[err]" line, trimmed, or empty.
++std::string ParseLastError(const std::string& log) {
++  std::string last;
++  size_t pos = 0;
++  while (pos < log.size()) {
++    size_t end = log.find('\n', pos);
++    if (end == std::string::npos) {
++      end = log.size();
++    }
++    std::string line = log.substr(pos, end - pos);
++    size_t tag = line.find("[err] ");
++    if (tag != std::string::npos) {
++      last = line.substr(tag + 6);
++    }
++    pos = end + 1;
++  }
++  std::string trimmed;
++  base::TrimWhitespaceASCII(last, base::TRIM_ALL, &trimmed);
++  if (trimmed.size() > kMaxErrorChars) {
++    trimmed.resize(kMaxErrorChars);
++  }
++  return trimmed;
++}
++
++}  // namespace
++
++TorService::Config::Config() = default;
++TorService::Config::Config(const Config&) = default;
++TorService::Config& TorService::Config::operator=(const Config&) = default;
++TorService::Config::~Config() = default;
++
++TorService::Status::Status() = default;
++TorService::Status::Status(const Status&) = default;
++TorService::Status& TorService::Status::operator=(const Status&) = default;
++TorService::Status::~Status() = default;
++
++struct TorService::LaunchResult {
++  base::Process process;
++  std::string effective_exit;
++  bool needs_consensus = false;
++  std::string error;
++};
++
++struct TorService::ProbeResult {
++  int bootstrap_percent = 0;
++  std::string error;
++  bool consensus_changed = false;
++  base::Time consensus_time;
++  std::vector<std::string> exit_countries;
++};
++
++namespace {
++
++// Runs on the thread pool. Stops `previous` (if any), then starts Tor.
++TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
++                                        base::Process previous);
++
++}  // namespace
++
++// static
++TorService& TorService::Get() {
++  static base::NoDestructor<TorService> instance;
++  return *instance;
++}
++
++TorService::TorService() = default;
++TorService::~TorService() = default;
++
++void TorService::Start(const Config& config) {
++  if (started_) {
++    return;
++  }
++  started_ = true;
++  config_ = config;
++  Launch(base::Process());
++}
++
++void TorService::Restart() {
++  if (!started_) {
++    return;
++  }
++  if (busy_) {
++    restart_queued_ = true;
++    return;
++  }
++  Launch(std::move(process_));
++}
++
++void TorService::SetExitMode(const std::string& mode) {
++  config_.exit_mode = mode;
++  Restart();
++}
++
++void TorService::Stop() {
++  consensus_timer_.Stop();
++  restart_queued_ = false;
++  if (process_.IsValid()) {
++    process_.Terminate(0, /*wait=*/false);
++  }
++  state_ = State::kStopped;
++}
++
++void TorService::Launch(base::Process previous) {
++  busy_ = true;
++  state_ = State::kStarting;
++  error_.clear();
++  consensus_timer_.Stop();
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      // Stopping the old process waits for it to exit.
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      base::BindOnce(&LaunchBlocking, config_, std::move(previous)),
++      base::BindOnce(&TorService::OnLaunched, weak_factory_.GetWeakPtr()));
++}
++
++void TorService::OnLaunched(LaunchResult result) {
++  busy_ = false;
++  process_ = std::move(result.process);
++  effective_exit_ = result.effective_exit;
++  needs_consensus_ = result.needs_consensus;
++  if (!result.error.empty() || !process_.IsValid()) {
++    state_ = State::kFailed;
++    error_ = result.error.empty() ? "Tor could not be started" : result.error;
++    LOG(ERROR) << "davidium: " << error_;
++  } else {
++    state_ = State::kRunning;
++  }
++
++  if (restart_queued_) {
++    restart_queued_ = false;
++    Restart();
++    return;
++  }
++
++  // First run: no consensus yet, so an exit country could not be verified.
++  // Look again once Tor has downloaded one.
++  if (state_ == State::kRunning && needs_consensus_) {
++    consensus_polls_ = 0;
++    consensus_timer_.Start(FROM_HERE, kConsensusPollInterval, this,
++                           &TorService::PollForConsensus);
++  }
++}
++
++void TorService::PollForConsensus() {
++  if (++consensus_polls_ > kMaxConsensusPolls || !needs_consensus_) {
++    consensus_timer_.Stop();
++    return;
++  }
++  QueryStatus(base::BindOnce(&TorService::OnConsensusPoll,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void TorService::OnConsensusPoll(Status status) {
++  if (!needs_consensus_ || busy_) {
++    return;
++  }
++  if (status.state == State::kRunning && status.bootstrap_percent >= 100) {
++    needs_consensus_ = false;
++    consensus_timer_.Stop();
++    // Restart so Tor is launched with the exit country that is now known to
++    // be usable.
++    Restart();
++  }
++}
++
++bool TorService::IsProcessAlive() {
++  if (!process_.IsValid()) {
++    return false;
++  }
++  // Does not block, unlike waiting for the process.
++  int exit_code = 0;
++  return base::GetTerminationStatus(process_.Handle(), &exit_code) ==
++         base::TERMINATION_STATUS_STILL_RUNNING;
++}
++
++void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
++  if (state_ == State::kRunning && !busy_ && !IsProcessAlive()) {
++    state_ = State::kFailed;
++    error_ = "Tor stopped unexpectedly";
++  }
++
++  Status status;
++  status.state = state_;
++  status.exit_mode = config_.exit_mode;
++  status.host_country = config_.host_country;
++  status.effective_exit = effective_exit_;
++  status.error = error_;
++  status.exit_countries = cached_exit_countries_;
++
++  if (config_.work_dir.empty()) {
++    std::move(callback).Run(std::move(status));
++    return;
++  }
++
++  const Config config = config_;
++  const base::Time known_consensus_time = cached_consensus_time_;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      base::BindOnce(
++          [](const Config& config, base::Time known_consensus_time) {
++            ProbeResult probe;
++            std::string log;
++            if (base::ReadFileToStringWithMaxSize(
++                    config.work_dir.AppendASCII(kLogFileName), &log,
++                    kMaxLogBytes) ||
++                !log.empty()) {
++              probe.bootstrap_percent = ParseBootstrapPercent(log);
++              probe.error = ParseLastError(log);
++            }
++            const base::FilePath consensus_path =
++                config.work_dir.AppendASCII("data").AppendASCII(
++                    kConsensusFileName);
++            base::File::Info info;
++            if (base::GetFileInfo(consensus_path, &info) &&
++                info.last_modified != known_consensus_time) {
++              std::string consensus;
++              std::string geoip_text;
++              if (base::ReadFileToString(consensus_path, &consensus) &&
++                  base::ReadFileToString(config.geoip_file, &geoip_text)) {
++                probe.exit_countries =
++                    ExitCountries(consensus, GeoIpTable::Parse(geoip_text));
++                probe.consensus_changed = true;
++                probe.consensus_time = info.last_modified;
++              }
++            }
++            return probe;
++          },
++          config, known_consensus_time),
++      base::BindOnce(&TorService::OnProbed, weak_factory_.GetWeakPtr(),
++                     std::move(status), std::move(callback)));
++}
++
++void TorService::OnProbed(Status base_status,
++                          base::OnceCallback<void(Status)> callback,
++                          ProbeResult probe) {
++  if (probe.consensus_changed) {
++    cached_consensus_time_ = probe.consensus_time;
++    cached_exit_countries_ = std::move(probe.exit_countries);
++    base_status.exit_countries = cached_exit_countries_;
++  }
++  base_status.bootstrap_percent = probe.bootstrap_percent;
++  if (base_status.state == State::kFailed && base_status.error.empty()) {
++    base_status.error = probe.error;
++  }
++  std::move(callback).Run(std::move(base_status));
++}
++
++namespace {
++
++TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
++                                        base::Process previous) {
++  TorService::LaunchResult result;
++
++  if (previous.IsValid()) {
++    previous.Terminate(0, /*wait=*/false);
++    int exit_code = 0;
++    previous.WaitForExitWithTimeout(kStopTimeout, &exit_code);
++  }
++
++  if (config.tor_binary.empty() || !base::PathExists(config.tor_binary)) {
++    result.error = "Tor was not found at " + config.tor_binary.AsUTF8Unsafe();
++    return result;
++  }
++
++  const base::FilePath data_dir = config.work_dir.AppendASCII("data");
++  if (!base::CreateDirectory(data_dir)) {
++    result.error = "Could not create " + data_dir.AsUTF8Unsafe();
++    return result;
++  }
++  // Tor refuses to use a data directory that other users can read.
++#if BUILDFLAG(IS_POSIX)
++  base::SetPosixFilePermissions(data_dir, base::FILE_PERMISSION_USER_MASK);
++#endif
++
++  // Everything is passed on the command line. The torrc only exists so Tor
++  // does not go looking for a system-wide one.
++  const base::FilePath torrc = config.work_dir.AppendASCII("torrc");
++  if (!base::WriteFile(torrc,
++                       "# Managed by davidium. Options are passed on the "
++                       "command line.\n")) {
++    result.error = "Could not write " + torrc.AsUTF8Unsafe();
++    return result;
++  }
++
++  const base::FilePath log_path = config.work_dir.AppendASCII(kLogFileName);
++  base::DeleteFile(log_path);
++
++  // Choose the exit country from what Tor already has on disk.
++  std::string consensus;
++  std::string geoip_text;
++  base::ReadFileToString(data_dir.AppendASCII(kConsensusFileName), &consensus);
++  base::ReadFileToString(config.geoip_file, &geoip_text);
++  const ExitChoice choice = ChooseExit(
++      config.exit_mode, config.host_country, consensus,
++      GeoIpTable::Parse(geoip_text));
++  result.effective_exit = choice.country;
++  result.needs_consensus = choice.needs_consensus;
++
++  base::CommandLine command_line(config.tor_binary);
++  command_line.AppendArg("-f");
++  command_line.AppendArgPath(torrc);
++  command_line.AppendArg("--SocksPort");
++  command_line.AppendArg("127.0.0.1:" + base::NumberToString(config.socks_port));
++  command_line.AppendArg("--DataDirectory");
++  command_line.AppendArgPath(data_dir);
++  command_line.AppendArg("--GeoIPFile");
++  command_line.AppendArgPath(config.geoip_file);
++  command_line.AppendArg("--GeoIPv6File");
++  command_line.AppendArgPath(config.geoip6_file);
++  command_line.AppendArg("--ClientOnly");
++  command_line.AppendArg("1");
++  command_line.AppendArg("--SafeLogging");
++  command_line.AppendArg("1");
++  command_line.AppendArg("--AvoidDiskWrites");
++  command_line.AppendArg("1");
++  command_line.AppendArg("--Log");
++  command_line.AppendArg("notice file " + log_path.AsUTF8Unsafe());
++  if (!choice.country.empty()) {
++    command_line.AppendArg("--ExitNodes");
++    command_line.AppendArg("{" + base::ToLowerASCII(choice.country) + "}");
++  }
++  // Tor exits by itself if the browser dies without stopping it.
++  command_line.AppendArg("--__OwningControllerProcess");
++  command_line.AppendArg(base::NumberToString(base::GetCurrentProcId()));
++
++  base::LaunchOptions options;
++#if BUILDFLAG(IS_WIN)
++  options.start_hidden = true;
++#endif
++  result.process = base::LaunchProcess(command_line, options);
++  if (!result.process.IsValid()) {
++    result.error = "Could not launch " + config.tor_binary.AsUTF8Unsafe();
++  }
++  return result;
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_service.h
+@@ -0,0 +1,134 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
++#define CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
++
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/process/process.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++
++namespace davidium {
++
++// Owns the bundled Tor client process. All traffic from the browser is sent to
++// the SOCKS port this process listens on, so if Tor is not running every
++// request fails instead of going out directly.
++//
++// Use from the UI thread only. File and process work runs on the thread pool.
++class TorService {
++ public:
++  enum class State {
++    kStopped,   // Not launched.
++    kStarting,  // A launch or restart is in progress.
++    kRunning,   // The process is alive. See `bootstrap_percent`.
++    kFailed,    // Could not launch, or the process died.
++  };
++
++  struct Config {
++    Config();
++    Config(const Config&);
++    Config& operator=(const Config&);
++    ~Config();
++
++    base::FilePath tor_binary;
++    base::FilePath geoip_file;
++    base::FilePath geoip6_file;
++    // Holds Tor's data directory, torrc and log. Created if missing.
++    base::FilePath work_dir;
++    int socks_port = 0;
++    // "auto", "random" or a two-letter country code. See exit_country.h.
++    std::string exit_mode;
++    // Country of this machine's IP address, or empty if unknown.
++    std::string host_country;
++  };
++
++  struct Status {
++    Status();
++    Status(const Status&);
++    Status& operator=(const Status&);
++    ~Status();
++
++    State state = State::kStopped;
++    // 0-100, from Tor's own "Bootstrapped N%" log lines.
++    int bootstrap_percent = 0;
++    std::string exit_mode;
++    std::string host_country;
++    // Country Tor was told to use for exits. Empty means Tor picks.
++    std::string effective_exit;
++    // Countries that currently have exit relays, upper-case, sorted.
++    std::vector<std::string> exit_countries;
++    std::string error;
++  };
++
++  // Results handed back from thread-pool tasks. Defined in the .cc file.
++  struct ProbeResult;
++  struct LaunchResult;
++
++  static TorService& Get();
++
++  TorService(const TorService&) = delete;
++  TorService& operator=(const TorService&) = delete;
++
++  // Launches Tor. Does nothing if already started.
++  void Start(const Config& config);
++
++  // Stops Tor and starts it again. A fresh process builds new circuits, which
++  // changes the relays and the exit node.
++  void Restart();
++
++  // Changes the exit preference ("auto", "random" or a country code) and
++  // restarts Tor so it takes effect.
++  void SetExitMode(const std::string& mode);
++
++  // Asks the process to exit. Safe to call more than once.
++  void Stop();
++
++  // Collects the current status. The callback runs on the UI thread.
++  void QueryStatus(base::OnceCallback<void(Status)> callback);
++
++ private:
++  friend class base::NoDestructor<TorService>;
++
++  TorService();
++  ~TorService();
++
++  void Launch(base::Process previous);
++  void OnLaunched(LaunchResult result);
++  void OnProbed(Status base_status,
++                base::OnceCallback<void(Status)> callback,
++                ProbeResult probe);
++  void PollForConsensus();
++  void OnConsensusPoll(Status status);
++
++  bool IsProcessAlive();
++
++  Config config_;
++  State state_ = State::kStopped;
++  std::string error_;
++  std::string effective_exit_;
++  base::Process process_;
++  bool started_ = false;
++  bool busy_ = false;
++  bool restart_queued_ = false;
++  bool needs_consensus_ = false;
++  int consensus_polls_ = 0;
++  base::RepeatingTimer consensus_timer_;
++
++  // Cache of the exit country list, keyed by the consensus modification time.
++  base::Time cached_consensus_time_;
++  std::vector<std::string> cached_exit_countries_;
++
++  base::WeakPtrFactory<TorService> weak_factory_{this};
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
+diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
+--- a/chrome/test/BUILD.gn
++++ b/chrome/test/BUILD.gn
+@@ -2641,6 +2641,7 @@ test("unit_tests") {
+     # flag-metadata.json is analyzed by AboutFlagsTest, so this dependency is
+     # needed to re-run unit_tests on changes to that file. Likewise for
+     # flag-never-expire-list.json.
++    "../browser/davidium/exit_country_unittest.cc",
+     "../browser/flag-metadata.json",
+     "../browser/flag-never-expire-list.json",
+   ]

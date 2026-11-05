@@ -1,0 +1,504 @@
+# chrome://settings/system: security level (Safe, Safer, Safest) and Tor controls (change relays, exit country).
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -12,6 +12,78 @@ export function getHtml(this: SettingsSystemPageElement) {
+   return html`<!--_html_template_start_-->
+ <settings-section page-title="$i18n{systemPageTitle}"
+     class="cr-centered-card-container">
++  <div class="cr-row first">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumSecurityLevelLabel}</div>
++      <div class="secondary">${this.davidiumSecurityLevelDescription_()}</div>
++      ${this.davidiumNeedsRestart_() ? html`
++        <div class="secondary">$i18n{davidiumSecurityRestartNote}</div>
++      ` : ''}
++    </div>
++    <select id="davidiumSecurityLevel" class="md-select"
++        aria-label="$i18n{davidiumSecurityLevelLabel}"
++        @change="${this.onDavidiumSecurityLevelChange_}">
++      <option value="0"
++          ?selected="${!this.davidiumState_ || this.davidiumState_.securityLevel === 0}">
++        $i18n{davidiumSecurityLevelSafe}
++      </option>
++      <option value="1"
++          ?selected="${this.davidiumState_?.securityLevel === 1}">
++        $i18n{davidiumSecurityLevelSafer}
++      </option>
++      <option value="2"
++          ?selected="${this.davidiumState_?.securityLevel === 2}">
++        $i18n{davidiumSecurityLevelSafest}
++      </option>
++    </select>
++    ${this.davidiumNeedsRestart_() ? html`
++      <cr-button @click="${this.onRestartClick_}">$i18n{restart}</cr-button>
++    ` : ''}
++  </div>
++  <div class="hr"></div>
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumTorLabel}</div>
++      <div class="secondary" id="davidiumTorStatus">
++        ${this.davidiumTorStatus_()}
++      </div>
++    </div>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumNewCircuitLabel}</div>
++      <div class="secondary">$i18n{davidiumNewCircuitDesc}</div>
++    </div>
++    <cr-button id="davidiumNewCircuit"
++        @click="${this.onDavidiumNewCircuitClick_}">
++      $i18n{davidiumNewCircuitButton}
++    </cr-button>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumExitLabel}</div>
++      <div class="secondary">$i18n{davidiumExitAutoDesc}</div>
++    </div>
++    <select id="davidiumExit" class="md-select"
++        aria-label="$i18n{davidiumExitLabel}"
++        @change="${this.onDavidiumExitChange_}">
++      <option value="auto"
++          ?selected="${!this.davidiumState_ || this.davidiumState_.exitMode === 'auto'}">
++        $i18n{davidiumExitAuto}
++      </option>
++      <option value="random"
++          ?selected="${this.davidiumState_?.exitMode === 'random'}">
++        $i18n{davidiumExitRandom}
++      </option>
++      ${this.davidiumExitCountries_().map(code => html`
++        <option value="${code.toLowerCase()}"
++            ?selected="${this.davidiumState_?.exitMode?.toUpperCase() === code}">
++          ${this.davidiumCountryName_(code)}
++        </option>
++      `)}
++    </select>
++  </div>
++  <div class="hr"></div>
+ <if expr="not is_macosx">
+   <settings-toggle-button
+       pref-key="background_mode.enabled"
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -33,6 +33,7 @@ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+ 
+ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
++import type {DavidiumState} from './system_page_browser_proxy.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
+ interface ProxyOverrideRule {
+@@ -85,6 +86,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       showProcessIsolationSetting_: {type: Boolean},
+       // </if>
+ 
++      davidiumState_: {type: Object},
++
+       proxyPref_: {type: Object},
+       proxyOverrideRulesPref_: {type: Object},
+       hardwareAccelerationModeEnabledPref_: {type: Object},
+@@ -108,6 +111,9 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   private processIsolationEnabledAtStartup_: boolean|undefined;
+   // </if>
+ 
++  protected accessor davidiumState_: DavidiumState|null = null;
++  private davidiumRefreshTimer_: number|null = null;
++
+   protected accessor proxyPref_: chrome.settingsPrivate.PrefObject<unknown>|
+       undefined;
+   protected accessor proxyOverrideRulesPref_:
+@@ -122,6 +128,10 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   override connectedCallback() {
+     super.connectedCallback();
+ 
++    this.refreshDavidiumState_();
++    this.davidiumRefreshTimer_ =
++        window.setInterval(() => this.refreshDavidiumState_(), 2000);
++
+     this.mirrorPrefs({
+       'proxy': 'proxyPref_',
+       'proxy_override_rules': 'proxyOverrideRulesPref_',
+@@ -142,6 +152,104 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     // </if>
+   }
+ 
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.davidiumRefreshTimer_ !== null) {
++      window.clearInterval(this.davidiumRefreshTimer_);
++      this.davidiumRefreshTimer_ = null;
++    }
++  }
++
++  private async refreshDavidiumState_() {
++    this.davidiumState_ =
++        await SystemPageBrowserProxyImpl.getInstance().getDavidiumState();
++  }
++
++  protected davidiumSecurityLevelDescription_(): string {
++    switch (this.davidiumState_?.securityLevel) {
++      case 1:
++        return loadTimeData.getString('davidiumSecurityLevelSaferDesc');
++      case 2:
++        return loadTimeData.getString('davidiumSecurityLevelSafestDesc');
++      default:
++        return loadTimeData.getString('davidiumSecurityLevelSafeDesc');
++    }
++  }
++
++  protected davidiumNeedsRestart_(): boolean {
++    return !!this.davidiumState_ &&
++        this.davidiumState_.securityLevel !==
++        this.davidiumState_.securityLevelAtStartup;
++  }
++
++  protected davidiumTorStatus_(): string {
++    const state = this.davidiumState_;
++    if (!state) {
++      return '';
++    }
++    switch (state.torState) {
++      case 'running':
++        return state.bootstrapPercent >= 100 ?
++            loadTimeData.getString('davidiumTorRunning') :
++            `${loadTimeData.getString('davidiumTorStarting')} ` +
++                `(${state.bootstrapPercent}%)`;
++      case 'starting':
++        return loadTimeData.getString('davidiumTorStarting');
++      case 'failed':
++        return state.error ?
++            `${loadTimeData.getString('davidiumTorFailed')}: ${state.error}` :
++            loadTimeData.getString('davidiumTorFailed');
++      default:
++        return loadTimeData.getString('davidiumTorStopped');
++    }
++  }
++
++  protected davidiumExitCountries_(): string[] {
++    return this.davidiumState_?.exitCountries ?? [];
++  }
++
++  protected davidiumCountryName_(code: string): string {
++    try {
++      return new Intl.DisplayNames(
++                 [document.documentElement.lang || 'en'], {type: 'region'})
++                 .of(code) ?? code;
++    } catch {
++      return code;
++    }
++  }
++
++  protected onDavidiumSecurityLevelChange_(e: Event) {
++    const level = Number((e.target as HTMLSelectElement).value);
++    SystemPageBrowserProxyImpl.getInstance().setDavidiumSecurityLevel(level);
++    if (this.davidiumState_) {
++      this.davidiumState_ = {...this.davidiumState_, securityLevel: level};
++    }
++  }
++
++  protected onDavidiumExitChange_(e: Event) {
++    const mode = (e.target as HTMLSelectElement).value;
++    SystemPageBrowserProxyImpl.getInstance().setDavidiumExitMode(mode);
++    if (this.davidiumState_) {
++      this.davidiumState_ = {
++        ...this.davidiumState_,
++        exitMode: mode,
++        torState: 'starting',
++        bootstrapPercent: 0,
++      };
++    }
++  }
++
++  protected onDavidiumNewCircuitClick_() {
++    SystemPageBrowserProxyImpl.getInstance().davidiumNewCircuit();
++    if (this.davidiumState_) {
++      this.davidiumState_ = {
++        ...this.davidiumState_,
++        torState: 'starting',
++        bootstrapPercent: 0,
++      };
++    }
++  }
++
+   override willUpdate(changedProperties: PropertyValues<this>) {
+     super.willUpdate(changedProperties);
+ 
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -5,9 +5,24 @@
+ /** @fileoverview Handles interprocess communication for the system page. */
+ 
+ // clang-format on
++import {sendWithPromise} from 'chrome://resources/js/cr.js';
++
+ import {loadTimeData} from '../i18n_setup.js';
+ // clang-format off
+ 
++/** State of the davidium security level and Tor network settings. */
++export interface DavidiumState {
++  securityLevel: number;
++  securityLevelAtStartup: number;
++  exitMode: string;
++  hostCountry: string;
++  effectiveExit: string;
++  bootstrapPercent: number;
++  error: string;
++  torState: 'stopped'|'starting'|'running'|'failed';
++  exitCountries: string[];
++}
++
+ export interface SystemPageBrowserProxy {
+   /** Shows the native system proxy settings. */
+   showProxySettings(): void;
+@@ -17,6 +32,17 @@ export interface SystemPageBrowserProxy {
+    *     started Chrome.
+    */
+   wasHardwareAccelerationEnabledAtStartup(): boolean;
++
++  getDavidiumState(): Promise<DavidiumState>;
++
++  /** @param level 0 = Safe, 1 = Safer, 2 = Safest. */
++  setDavidiumSecurityLevel(level: number): void;
++
++  /** @param mode 'auto', 'random' or a two-letter country code. */
++  setDavidiumExitMode(mode: string): void;
++
++  /** Restarts Tor so it builds new circuits with different relays. */
++  davidiumNewCircuit(): void;
+ }
+ 
+ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+@@ -28,6 +54,22 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+     return loadTimeData.getBoolean('hardwareAccelerationEnabledAtStartup');
+   }
+ 
++  getDavidiumState() {
++    return sendWithPromise<DavidiumState>('davidiumGetState');
++  }
++
++  setDavidiumSecurityLevel(level: number) {
++    chrome.send('davidiumSetSecurityLevel', [level]);
++  }
++
++  setDavidiumExitMode(mode: string) {
++    chrome.send('davidiumSetExitMode', [mode]);
++  }
++
++  davidiumNewCircuit() {
++    chrome.send('davidiumNewCircuit');
++  }
++
+   static getInstance(): SystemPageBrowserProxy {
+     return instance || (instance = new SystemPageBrowserProxyImpl());
+   }
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -6,12 +6,16 @@
+ 
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/values.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
+ #include "chrome/browser/ui/webui/settings/settings_utils.h"
+ #include "content/public/browser/web_ui.h"
++#include "components/prefs/pref_service.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ 
+ namespace settings {
+@@ -25,6 +29,47 @@ void SystemHandler::AddLoadTimeData(content::WebUIDataSource* data_source) {
+   data_source->AddBoolean(
+       "hardwareAccelerationEnabledAtStartup",
+       g_browser_process->gpu_mode_manager()->initial_gpu_mode_pref());
++
++  // davidium: strings for the security level and Tor section.
++  static constexpr struct {
++    const char* name;
++    const char* text;
++  } kStrings[] = {
++      {"davidiumSecurityLevelLabel", "Security level"},
++      {"davidiumSecurityLevelSafe", "Safe"},
++      {"davidiumSecurityLevelSafer", "Safer"},
++      {"davidiumSecurityLevelSafest", "Safest"},
++      {"davidiumSecurityLevelSafeDesc",
++       "All website features are available."},
++      {"davidiumSecurityLevelSaferDesc",
++       "JavaScript is turned off on sites that do not use HTTPS, and the "
++       "JavaScript JIT compiler is turned off everywhere. Media, WebGL and "
++       "WebAssembly are blocked until you allow them for a site."},
++      {"davidiumSecurityLevelSafestDesc",
++       "JavaScript and other active content are turned off on all sites. "
++       "Only basic, static pages work."},
++      {"davidiumSecurityRestartNote",
++       "Restart davidium to apply the new security level."},
++      {"davidiumTorLabel", "Tor network"},
++      {"davidiumTorStarting", "Connecting"},
++      {"davidiumTorRunning", "Connected"},
++      {"davidiumTorFailed", "Not connected"},
++      {"davidiumTorStopped", "Stopped"},
++      {"davidiumNewCircuitLabel", "Change relays"},
++      {"davidiumNewCircuitDesc",
++       "Restarts Tor to build new circuits with different relays and a "
++       "different exit node. Open connections are closed."},
++      {"davidiumNewCircuitButton", "Change relays"},
++      {"davidiumExitLabel", "Exit node country"},
++      {"davidiumExitAuto", "Same country as this computer (default)"},
++      {"davidiumExitRandom", "Random"},
++      {"davidiumExitAutoDesc",
++       "If Tor has no exit relay in this computer's country, a random exit "
++       "is used instead."},
++  };
++  for (const auto& entry : kStrings) {
++    data_source->AddString(entry.name, entry.text);
++  }
+ }
+ 
+ void SystemHandler::RegisterMessages() {
+@@ -32,6 +77,22 @@ void SystemHandler::RegisterMessages() {
+       "showProxySettings",
+       base::BindRepeating(&SystemHandler::HandleShowProxySettings,
+                           base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumGetState",
++      base::BindRepeating(&SystemHandler::HandleDavidiumGetState,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumSetSecurityLevel",
++      base::BindRepeating(&SystemHandler::HandleDavidiumSetSecurityLevel,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumSetExitMode",
++      base::BindRepeating(&SystemHandler::HandleDavidiumSetExitMode,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumNewCircuit",
++      base::BindRepeating(&SystemHandler::HandleDavidiumNewCircuit,
++                          base::Unretained(this)));
+ }
+ 
+ void SystemHandler::HandleShowProxySettings(const base::ListValue& args) {
+@@ -39,4 +100,80 @@ void SystemHandler::HandleShowProxySettings(const base::ListValue& args) {
+   settings_utils::ShowNetworkProxySettings(web_ui()->GetWebContents());
+ }
+ 
++void SystemHandler::HandleDavidiumGetState(const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  AllowJavascript();
++  davidium::TorService::Get().QueryStatus(
++      base::BindOnce(&SystemHandler::OnDavidiumStatus,
++                     weak_factory_.GetWeakPtr(), args[0].Clone()));
++}
++
++void SystemHandler::OnDavidiumStatus(base::Value callback_id,
++                                     davidium::TorService::Status status) {
++  PrefService* local_state = g_browser_process->local_state();
++  base::DictValue state;
++  state.Set("securityLevel", local_state->GetInteger(davidium::kSecurityLevelPref));
++  state.Set("securityLevelAtStartup", davidium::GetStartupSecurityLevel());
++  state.Set("exitMode", local_state->GetString(davidium::kExitModePref));
++  state.Set("hostCountry", status.host_country);
++  state.Set("effectiveExit", status.effective_exit);
++  state.Set("bootstrapPercent", status.bootstrap_percent);
++  state.Set("error", status.error);
++  const char* tor_state = "stopped";
++  switch (status.state) {
++    case davidium::TorService::State::kStopped:
++      tor_state = "stopped";
++      break;
++    case davidium::TorService::State::kStarting:
++      tor_state = "starting";
++      break;
++    case davidium::TorService::State::kRunning:
++      tor_state = "running";
++      break;
++    case davidium::TorService::State::kFailed:
++      tor_state = "failed";
++      break;
++  }
++  state.Set("torState", tor_state);
++  base::ListValue countries;
++  for (const std::string& country : status.exit_countries) {
++    countries.Append(country);
++  }
++  state.Set("exitCountries", std::move(countries));
++  ResolveJavascriptCallback(callback_id, state);
++}
++
++void SystemHandler::HandleDavidiumSetSecurityLevel(
++    const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  const std::optional<int> level = args[0].GetIfInt();
++  if (!level || *level < davidium::kSecurityLevelSafe ||
++      *level > davidium::kSecurityLevelSafest) {
++    return;
++  }
++  g_browser_process->local_state()->SetInteger(davidium::kSecurityLevelPref,
++                                               *level);
++}
++
++void SystemHandler::HandleDavidiumSetExitMode(const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  if (!args[0].is_string()) {
++    return;
++  }
++  std::string mode = args[0].GetString();
++  if (mode != davidium::kExitModeAuto && mode != davidium::kExitModeRandom) {
++    // Only a plain two-letter country code is accepted.
++    mode = davidium::NormalizeCountryCode(mode);
++    if (mode.empty()) {
++      return;
++    }
++  }
++  g_browser_process->local_state()->SetString(davidium::kExitModePref, mode);
++  davidium::TorService::Get().SetExitMode(mode);
++}
++
++void SystemHandler::HandleDavidiumNewCircuit(const base::ListValue& args) {
++  davidium::TorService::Get().Restart();
++}
++
+ }  // namespace settings
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
+ #define CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
+ 
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
+ 
+ namespace content {
+@@ -33,6 +35,21 @@ class SystemHandler : public SettingsPageUIHandler {
+  private:
+   // Handler for the "showProxySettings" message. No args.
+   void HandleShowProxySettings(const base::ListValue& args);
++
++  // davidium: security level and Tor controls.
++  // "davidiumGetState": [callback_id]. Resolves with the current settings and
++  // the state of Tor.
++  void HandleDavidiumGetState(const base::ListValue& args);
++  void OnDavidiumStatus(base::Value callback_id,
++                        davidium::TorService::Status status);
++  // "davidiumSetSecurityLevel": [level]. Applied after a restart.
++  void HandleDavidiumSetSecurityLevel(const base::ListValue& args);
++  // "davidiumSetExitMode": [mode]. Restarts Tor.
++  void HandleDavidiumSetExitMode(const base::ListValue& args);
++  // "davidiumNewCircuit": []. Restarts Tor for new relays and a new exit.
++  void HandleDavidiumNewCircuit(const base::ListValue& args);
++
++  base::WeakPtrFactory<SystemHandler> weak_factory_{this};
+ };
+ 
+ }  // namespace settings

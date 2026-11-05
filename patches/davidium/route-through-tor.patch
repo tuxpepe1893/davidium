@@ -1,0 +1,92 @@
+# Hooks the Tor service into browser startup, shutdown, preferences and renderer launch. All traffic is sent to the bundled Tor.
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -189,6 +189,7 @@
+ #include "chrome/browser/buildflags.h"  // nogncheck
+ #include "chrome/browser/chrome_content_browser_client.h"  // nogncheck
+ #include "chrome/browser/chrome_resource_bundle_helper.h"  // nogncheck
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/defaults.h"  // nogncheck
+ #include "chrome/browser/headless/headless_mode_util.h"  // nogncheck
+ #include "chrome/browser/lifetime/browser_shutdown.h"  // nogncheck
+@@ -1192,6 +1193,9 @@ void ChromeMainDelegate::SetupTracing() {
+ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+   crash_reporter::InitializeCrashKeys();
+ 
++  // davidium: send all browser traffic through the bundled Tor.
++  davidium::ApplyEarlyStartupSwitches(base::CommandLine::ForCurrentProcess());
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   ash::BootTimesRecorder::Get()->SaveChromeMainStats();
+ #endif
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -33,6 +33,7 @@
+ #include "chrome/browser/after_startup_task_utils.h"
+ #include "chrome/browser/browser_features.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/browser_process_impl.h"
+ #include "chrome/browser/chrome_browser_main_extra_parts.h"
+ #include "chrome/browser/component_updater/registration.h"
+@@ -1795,6 +1796,10 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+   // running.
+   browser_process_->PreMainMessageLoopRun();
+ 
++  // davidium: start the bundled Tor and prepare the bundled extensions before
++  // any profile is loaded.
++  davidium::OnBrowserStartup(browser_process_->local_state(), user_data_dir_);
++
+ #if BUILDFLAG(IS_WIN)
+   // If the command line specifies 'uninstall' then we need to work here
+   // unless we detect another chrome browser running.
+@@ -2211,6 +2216,8 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // disconnects DBus services in its PostDestroyThreads.
+   UpgradeDetector::GetInstance()->Shutdown();
+ 
++  davidium::OnBrowserShutdown();
++
+   // Start watching hangs up to the end of the process.
+   StartWatchingForProcessShutdownHangs();
+ 
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -57,6 +57,7 @@
+ #include "build/build_config.h"
+ #include "build/config/chromebox_for_meetings/buildflags.h"  // PLATFORM_CFM
+ #include "chrome/browser/accessibility/caption_settings_dialog.h"
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/accessibility/page_colors_controller.h"
+ #include "chrome/browser/actor/actor_commit_deferring_condition.h"
+ #include "chrome/browser/after_startup_task_utils.h"
+@@ -3188,6 +3189,8 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+           Profile::FromBrowserContext(process->GetBrowserContext());
+       AppendExtraCommandLineSwitchesFromPrefs(command_line,
+                                               profile->GetPrefs());
++      davidium::AppendRendererSwitches(command_line,
++                                       g_browser_process->local_state());
+ 
+       if (process->GetUserData(search::kIsNTPProcessKey)) {
+         command_line->AppendSwitch(switches::kNtpProcess);
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -19,6 +19,7 @@
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/about_flags.h"
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/accessibility/accessibility_labels_service.h"
+ #include "chrome/browser/accessibility/invert_bubble_prefs.h"
+ #include "chrome/browser/accessibility/page_colors_controller.h"
+@@ -1666,6 +1667,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+   browser_shutdown::RegisterPrefs(registry);
+   BrowserProcessImpl::RegisterPrefs(registry);
+   ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
++  davidium::RegisterLocalStatePrefs(registry);
+ #if BUILDFLAG(CHROME_FOR_TESTING)
+   chrome_for_testing::RegisterPrefs(registry);
+ #endif

@@ -108,3 +108,8 @@ extra/ungoogled-chromium/disable-fedcm-by-default.patch
 extra/ungoogled-chromium/bundle-hyphenation-patterns.patch
 extra/ungoogled-chromium/add-flag-for-disabling-jit.patch
 extra/ungoogled-chromium/add-flag-to-hide-window-buttons.patch
+
+davidium/tor-core.patch
+davidium/route-through-tor.patch
+davidium/defaults-https-google.patch
+davidium/settings-tor-ui.patch

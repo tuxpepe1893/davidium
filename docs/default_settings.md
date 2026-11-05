@@ -10,6 +10,10 @@ Ask where to save each file before downloading | Enabled | chrome://settings/dow
 Auto sign-in | Disabled | chrome://settings/passwords
 Block third-party cookies | Enabled | chrome://settings/cookies
 Continue running background apps when Chromium is closed | Disabled | chrome://settings/system
+Home button | Enabled | chrome://settings/appearance
+Home page and new tab page | Google | chrome://settings/onStartup
+Default search engine | Google | chrome://settings/search
+HTTPS-Only Mode | Enabled | chrome://settings/security
 Hyperlink auditing (\<a ping>) | Disabled | NA
 Link Doctor | Disabled | NA
 Offer to save passwords | Disabled | chrome://settings/passwords
@@ -19,3 +23,5 @@ Search suggestions | Disabled | chrome://settings/syncSetup
 Show bookmark bar | Enabled | chrome://settings/appearance
 Third-party sign-in | Disabled | `--enable-features=FedCm`
 WebRTC IP handling policy | Disable Non-Proxied UDP | `--webrtc-ip-handling-policy`
+Security level | Safe | chrome://settings/system
+Tor exit node country | Same country as this computer | chrome://settings/system
