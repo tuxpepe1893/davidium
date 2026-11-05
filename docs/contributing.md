@@ -31,6 +31,10 @@ If there are fixes, tweaks, or additions you want to make, continue onto the fol
 
 Please submit all changes via Pull Requests.
 
+Only the repository owner (`@tuxpepe1893`) can push or commit directly to this repository. Everyone else must fork it, push to their fork and open a pull request. The owner reviews and merges every pull request (see `CODEOWNERS`).
+
+By taking part you agree to follow the [Code of Conduct](../CODE_OF_CONDUCT.md). By submitting a change you agree it is licensed under the repository's [BSD-3-Clause license](../LICENSE). Do not submit code you do not have the right to license that way. If a change includes or is derived from someone else's work, say so in the pull request and add their license to [NOTICE](../NOTICE).
+
 Guidelines:
 
 * You are welcome to submit minor changes, such as bug fixes, documentation fixes, and tweaks.
