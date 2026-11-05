@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <title>Davidium — roaring eagle</title>
-  <desc>The blue Chromium emblem with a white eagle in profile, its golden beak open in a cry.</desc>
+  <desc>The blue Chromium emblem with a centered white eagle in profile, its blue beak open in a cry.</desc>
   <!-- Chromium ring geometry: The Chromium Authors, BSD-3-Clause.
        Original eagle artwork: Davidium contributors. See ../NOTICE. -->
   <circle cx="128" cy="128" r="64" fill="#fff"/>
@@ -8,19 +8,15 @@
   <path d="M191.991 127.984a63.683 63.683 0 0 1-8.581 31.996l.007.004-55.426 96a128.029 128.029 0 0 0 110.872-192H127.991a64 64 0 0 1 64 64Z" fill="#AECBFA"/>
   <circle cx="128" cy="128" r="52" fill="#1A73E8"/>
   <path d="M95.99 72.59a63.684 63.684 0 0 1 32.001-8.566v-.008h110.851A128.035 128.035 0 0 0 127.991.026 128.028 128.028 0 0 0 17.13 63.999l55.436 96.018a64.003 64.003 0 0 1 4.65-70.961A64 64 0 0 1 95.991 72.59Z" fill="#1967D2"/>
-  <g stroke="#102B50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <!-- Swept crown and angular neck feathers keep the silhouette readable. -->
-    <path d="M79 174 88 151 83 144 88 124 85 117 100 99 96 95 120 85Q143 80 157 95L173 101 179 117 165 128 163 145 155 164 142 181 142 168 121 184 125 168 102 182 107 165 79 181 85 166Z" fill="#F5FAFF"/>
-    <path d="m92 158 20-14-8 20 22-16-4 18 26-15-8 19 15-8-13 19v-13l-21 16 4-16-23 14 5-17-28 16 6-15Z" fill="#C5DCF3" stroke="none"/>
-    <!-- The open mouth is actual negative space between the two beak halves. -->
-    <path d="m164 124 25 21-17 9-17-11Z" fill="#102B50"/>
-    <path d="m157 100 23 5q19 7 22 21l-4 17-9-15-24-6Z" fill="#FFCA52"/>
-    <path d="m156 143 17 6 21 1-13 13-24-8-8-8Z" fill="#F5B63B"/>
-    <path d="m167 112 18 5" stroke="#FFF0B0" stroke-width="3"/>
-    <path d="m165 130 12 10-12-2Z" fill="#EF7D78" stroke="none"/>
-    <path d="m130 109 24-1-9 11-11-1Z" fill="#FFCA52" stroke-width="3"/>
-    <path d="m144 109-1 7" stroke-width="4"/>
-    <path d="m122 102 32 5" stroke-width="5"/>
-    <path d="m116 124-12 12m27-9-12 13" stroke="#AECBE8" stroke-width="3"/>
+  <!-- The eagle stays inside the 52-unit blue center, sharing its palette
+       and flat, unoutlined construction with the surrounding Chromium ring. -->
+  <g>
+    <path d="M92 163 98 145Q90 131 98 115Q108 94 128 92Q143 91 153 103L164 108Q176 115 173 126L169 132 166 120 153 117 148 130 156 139 169 143 159 153 146 150 139 163 139 153 122 169 125 153 108 167 111 152Z" fill="#fff"/>
+    <!-- A hooked upper beak and separated lower beak retain the open cry. -->
+    <path d="m152 104 12 4q12 7 9 18l-4 6-3-12-13-3Z" fill="#AECBFA"/>
+    <path d="m148 135 8 4 13 4-10 10-13-3-5-6Z" fill="#AECBFA"/>
+    <!-- One clear brow/eye cut replaces the previous outlined face details. -->
+    <path d="m126 108 23 4-10 7-9-2Z" fill="#1967D2"/>
+    <path d="m98 145 19-13-6 20-3 15 17-14-3 16 17-16v10l7-13-7-8-15 5 5-12-19 13 5-15Z" fill="#AECBFA"/>
   </g>
 </svg>

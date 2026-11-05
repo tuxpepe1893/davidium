@@ -1,8 +1,9 @@
 # Davidium app icon
 
-Chromium's three blue segments surround a white eagle with an open golden beak.
-The eagle is original, editable vector artwork. The navy outline separates the
-face, eye and open mouth at small sizes. All exports have transparent corners.
+Chromium's three blue segments surround a white eagle with an open pale-blue beak.
+The eagle is original, editable vector artwork. Its centered silhouette, flat
+fills and blue-and-white palette match the surrounding Chromium artwork.
+The open beak and single blue eye stay distinct without heavy outlines. All exports have transparent corners.
 
 ![Platform and small-size preview](preview.png)
 
@@ -34,7 +35,7 @@ The generator runs locally without an image-generation service or network calls.
 It rasterizes the SVG separately at each PNG/ICO size and produces the ICNS,
 macOS iconset and preview. It is a deterministic vector drawing, with no AI
 image-generation prompt. Design brief: “Chromium's blue three-part emblem with
-a white eagle in profile, golden beak open in a fierce cry; clear at small sizes.”
+a white eagle in profile, pale-blue beak open in a fierce cry; centered, flat and unoutlined; clear at small sizes.”
 
 ## Packaging
 
