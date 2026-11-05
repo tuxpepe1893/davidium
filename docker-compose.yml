@@ -1,0 +1,74 @@
+# Run and develop davidium in containers.
+#
+#   docker compose --profile build run --rm build     # build the browser (hours)
+#   docker compose up --build browser                 # run it
+#   docker compose --profile dev run --rm dev         # shell for working on patches
+#
+# See AGENTS.md and the README for details.
+
+name: davidium
+
+services:
+  # Builds davidium. Resumable: stopping and starting again continues where it
+  # stopped. Source, toolchains and output live in ./build/work (about 60 GB).
+  build:
+    profiles: ["build"]
+    image: davidium-build-env
+    build:
+      context: .
+      target: build-env
+      args:
+        BUILD_UID: ${BUILD_UID:-1000}
+    volumes:
+      - .:/davidium:ro
+      - ./build/work:/work
+    environment:
+      NINJA_JOBS: ${NINJA_JOBS:-}
+      DAVIDIUM_STEP: ${DAVIDIUM_STEP:-}
+      DAVIDIUM_REBUILD: ${DAVIDIUM_REBUILD:-}
+
+  # A shell in the build environment with the repository writable, for working
+  # on patches and the Python tooling. Nothing runs on the host.
+  dev:
+    profiles: ["dev"]
+    image: davidium-build-env
+    build:
+      context: .
+      target: build-env
+      args:
+        BUILD_UID: ${BUILD_UID:-1000}
+    entrypoint: ["/bin/bash"]
+    working_dir: /davidium
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/davidium
+      - ./build/work:/work
+
+  # The browser. Needs the output of the build service.
+  browser:
+    image: davidium:latest
+    build:
+      context: .
+      target: runtime
+    hostname: davidium
+    shm_size: 2gb
+    init: false
+    ports:
+      # Both are published on the host's loopback only.
+      - "127.0.0.1:6080:6080"   # noVNC: http://localhost:6080/vnc.html
+      - "127.0.0.1:9251:9251"   # MCP server (bearer token required)
+    volumes:
+      - davidium-data:/data
+    environment:
+      DAVIDIUM_HOST_COUNTRY: ${DAVIDIUM_HOST_COUNTRY:-}
+      DAVIDIUM_GEOLOOKUP: ${DAVIDIUM_GEOLOOKUP:-1}
+      DAVIDIUM_RESOLUTION: ${DAVIDIUM_RESOLUTION:-1920x1080}
+      DAVIDIUM_VNC_PASSWORD: ${DAVIDIUM_VNC_PASSWORD:-}
+      DAVIDIUM_SANDBOX: ${DAVIDIUM_SANDBOX:-0}
+      DAVIDIUM_MCP: ${DAVIDIUM_MCP:-1}
+      DAVIDIUM_URL: ${DAVIDIUM_URL:-}
+    restart: unless-stopped
+
+volumes:
+  davidium-data:

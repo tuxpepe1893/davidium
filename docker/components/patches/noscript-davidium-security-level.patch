@@ -1,0 +1,72 @@
+--- a/bg/main.js
++++ b/bg/main.js
+@@ -132,8 +132,69 @@
+     } catch (e) {
+ 
+     }
++    try {
++      await applyDavidiumSecurityLevel();
++    } catch (e) {
++      error(e, "davidium: could not apply the security level");
++    }
+     log("STARTED");
+   };
++
++  // davidium: configure NoScript the way Tor Browser does.
++  //
++  // Tor Browser sends NoScript a policy for its Standard, Safer and Safest
++  // security levels (see SecurityLevel.sys.mjs in Tor Browser). davidium calls
++  // them Safe, Safer and Safest. The browser writes the chosen level to
++  // davidium-level.json in this extension's directory before loading it, and
++  // the same policy is applied here. It is applied again only when the level
++  // changes, so per-site choices made in between are kept.
++  const DAVIDIUM_MAX_CAPS = [
++    "fetch", "font", "frame", "media", "object", "other", "script", "wasm",
++    "webgl", "noscript",
++  ];
++  const DAVIDIUM_MIN_CAPS = ["frame", "other", "noscript"];
++  const DAVIDIUM_UNTRUSTED_CAPS = [
++    DAVIDIUM_MAX_CAPS,
++    ["frame", "font", "object", "other", "noscript"],
++    DAVIDIUM_MIN_CAPS,
++  ];
++  const DAVIDIUM_DEFAULT_CAPS = [
++    DAVIDIUM_MAX_CAPS,
++    ["fetch", "font", "frame", "object", "other", "script", "noscript"],
++    DAVIDIUM_MIN_CAPS,
++  ];
++
++  function davidiumSettings(level) {
++    return {
++      policy: {
++        DEFAULT: {capabilities: DAVIDIUM_DEFAULT_CAPS[level], temp: false},
++        TRUSTED: {capabilities: DAVIDIUM_MAX_CAPS, temp: false},
++        UNTRUSTED: {capabilities: DAVIDIUM_UNTRUSTED_CAPS[level], temp: false},
++        sites: {
++          trusted: [],
++          untrusted: [[], ["http:"], []][level],
++          custom: {},
++          temp: [],
++        },
++        enforced: true,
++        autoAllowTop: false,
++      },
++      isTorBrowser: true,
++      tabId: -1,
++      local: {davidiumLevel: level},
++    };
++  }
++
++  async function applyDavidiumSecurityLevel() {
++    const response = await fetch(browser.runtime.getURL("davidium-level.json"));
++    const {level} = await response.json();
++    if (![0, 1, 2].includes(level)) {
++      throw new Error(`bad security level ${level}`);
++    }
++    if (ns.local.davidiumLevel === level && ns.local.isTorBrowser) return;
++    await Settings.update(davidiumSettings(level));
++    log(`davidium security level ${level} applied`);
++  }
+ 
+   const Commands = {
+     openPageUI() {

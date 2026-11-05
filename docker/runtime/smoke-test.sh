@@ -1,0 +1,103 @@
+#!/bin/bash
+# Copyright (c) 2026 The davidium Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# Checks a running davidium container end to end, through its own MCP server:
+# Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls and
+# that the browser itself makes no direct connections.
+#
+# Usage: docker/runtime/smoke-test.sh [container-name]   (default: davidium)
+#
+# Needs docker, curl and python3 on the host. Starts nothing and changes nothing
+# permanent, except that the Tor exit mode is set to "auto" again at the end.
+
+set -u
+C=${1:-davidium}
+PORT=${DAVIDIUM_MCP_PORT:-9251}
+fail=0
+ok() { printf 'PASS  %s\n' "$1"; }
+bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+TOKEN=$(docker exec "$C" cat /data/profile/davidium/mcp/token 2>/dev/null) || { echo "no MCP token: is the container running?"; exit 2; }
+n=0
+call() { # name json-arguments -> text of the first content item
+  n=$((n+1))
+  curl -s -m 150 -X POST "http://127.0.0.1:$PORT/mcp" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" |
+    python3 -c "import sys,json;r=json.load(sys.stdin)['result'];print(('ERROR: ' if r.get('isError') else '')+r['content'][0].get('text','<image>'))"
+}
+tor_args() { docker exec "$C" sh -c 'tr "\0" " " < /proc/$(pgrep -x tor | head -1)/cmdline'; }
+wait_tor() { for _ in $(seq 1 40); do sleep 3; docker exec "$C" grep -q "Bootstrapped 100" /data/profile/davidium/tor/notice.log 2>/dev/null && return; done; }
+
+# 1. The MCP endpoint refuses requests without the token.
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/mcp" -d '{}')
+[ "$code" = 401 ] && ok "MCP refuses requests without the token" || bad "MCP answered $code without a token"
+
+# 2. A page loaded through the browser comes out of Tor. A fresh container needs a
+# couple of minutes to download Tor's first consensus.
+wait_tor
+tab=$(call browser_new_tab '{"url":"https://check.torproject.org/api/ip","timeout":120}' | python3 -c "import sys,json;print(json.loads(sys.stdin.read())['tab_id'])")
+text=$(call browser_get_text "{\"tab_id\":\"$tab\"}")
+echo "$text" | grep -q '"IsTor":true' && ok "traffic exits through Tor ($text)" || bad "not using Tor: $text"
+
+# 2b. The browser opens Google at start-up (home page and new tab page).
+call browser_list_tabs '{}' | grep -qi -E 'google\.com|"title": "Google"' && ok "the start-up tab is Google" || bad "no Google tab at start-up"
+
+# 3. HTTPS-Only mode upgrades plain http.
+call browser_navigate "{\"tab_id\":\"$tab\",\"url\":\"http://example.com/\",\"timeout\":90}" | grep -q 'https://example.com' \
+  && ok "HTTPS-Only mode upgrades http:// to https://" || bad "http:// was not upgraded"
+
+# 4. The default Tor exit matches the host country (or is unconstrained if there is none).
+country=$(docker exec "$C" cat /data/host-country 2>/dev/null || true)
+if [ -n "$country" ]; then
+  tor_args | grep -qi "ExitNodes {$country}" && ok "Tor exit is {$country}, the host country" \
+    || echo "NOTE  no exit constraint for host country $country (no exit relays there?)"
+fi
+
+# 5. Both bundled extensions are installed and uBlock Origin Lite defaults to complete filtering.
+docker exec -i "$C" python3 - >/tmp/davidium-smoke-ext.txt 2>&1 <<'PY'
+import sys, time
+sys.path.insert(0, '/opt/davidium/mcp')
+import davidium_mcp as m
+cdp = m.Cdp(m.discover_from_file('/data/profile/DevToolsActivePort'))
+tab = cdp.call('Target.createTarget', {'url': 'https://example.com/'})['targetId']
+time.sleep(8)
+names = {}
+for t in cdp.call('Target.getTargets')['targetInfos']:
+    if t['type'] == 'service_worker' and t['url'].startswith('chrome-extension://'):
+        sid = cdp.call('Target.attachToTarget', {'targetId': t['targetId'], 'flatten': True})['sessionId']
+        r = cdp.call('Runtime.evaluate', {'expression': 'chrome.runtime.getManifest().name', 'returnByValue': True}, session=sid)
+        names[r['result']['value']] = t['url'].split('/')[2]
+print('NoScript' in names and 'uBlock Origin Lite' in names)
+page = cdp.call('Target.createTarget', {'url': f"chrome-extension://{names['uBlock Origin Lite']}/dashboard.html"})['targetId']
+time.sleep(3)
+sid = cdp.call('Target.attachToTarget', {'targetId': page, 'flatten': True})['sessionId']
+r = cdp.call('Runtime.evaluate', {'expression': "chrome.runtime.sendMessage({what:'getDefaultFilteringMode'})", 'returnByValue': True, 'awaitPromise': True}, session=sid)
+print(r['result']['value'])
+for x in (page, tab):
+    cdp.call('Target.closeTarget', {'targetId': x})
+PY
+if [ "$(sed -n 1p /tmp/davidium-smoke-ext.txt)" = True ]; then ok "NoScript and uBlock Origin Lite are running"; else bad "bundled extensions missing: $(cat /tmp/davidium-smoke-ext.txt)"; fi
+[ "$(sed -n 2p /tmp/davidium-smoke-ext.txt)" = 3 ] && ok "uBlock Origin Lite default filtering mode is complete" || bad "uBOL default mode is $(sed -n 2p /tmp/davidium-smoke-ext.txt)"
+
+# 6. Settings controls: change relays restarts Tor; the exit country follows the setting.
+before=$(docker exec "$C" pgrep -x tor | head -1)
+call davidium_new_identity '{}' >/dev/null; sleep 12; wait_tor
+after=$(docker exec "$C" pgrep -x tor | head -1)
+[ -n "$after" ] && [ "$before" != "$after" ] && ok "Change relays restarted Tor (pid $before -> $after)" || bad "Tor was not restarted"
+call davidium_set_exit_country '{"mode":"random"}' >/dev/null; sleep 12; wait_tor
+tor_args | grep -q ExitNodes && bad "random exit still has an ExitNodes constraint" || ok "exit country 'random' removes the constraint"
+call davidium_set_exit_country '{"mode":"zz"}' >/dev/null; sleep 12; wait_tor
+tor_args | grep -q ExitNodes && bad "a country with no exit relays was passed to Tor" || ok "a country with no exit relays falls back to a random exit"
+call davidium_set_exit_country '{"mode":"auto"}' >/dev/null; sleep 12; wait_tor
+
+# 7. The browser makes no direct connections: every established connection from this
+# container goes to Tor's SOCKS port, to a Tor relay or to the loopback.
+docker exec "$C" sh -c "netstat -tn 2>/dev/null | awk '\$6==\"ESTABLISHED\"{print \$5}'" | grep -v '^127\.' | sed 's/:[0-9]*$//' | sort -u > /tmp/davidium-smoke-remote.txt
+direct=$(docker exec "$C" sh -c "netstat -tnp 2>/dev/null | awk '\$6==\"ESTABLISHED\" && \$7 ~ /chrome|python3/ && \$5 !~ /^127\\./ {print \$5\" \"\$7}'")
+[ -z "$direct" ] && ok "no direct connections from the browser or MCP server" || bad "direct connections: $direct"
+
+[ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
+exit "$fail"

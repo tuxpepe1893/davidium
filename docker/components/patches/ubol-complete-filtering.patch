@@ -1,0 +1,17 @@
+--- a/js/mode-manager.js
++++ b/js/mode-manager.js
+@@ -55,11 +55,12 @@
+ export const  MODE_OPTIMAL = 2;
+ export const MODE_COMPLETE = 3;
+ 
++// davidium: complete filtering on all sites by default (upstream: optimal).
+ export const defaultFilteringModes = {
+     none: [],
+     basic: [],
+-    optimal: [ 'all-urls' ],
+-    complete: [],
++    optimal: [],
++    complete: [ 'all-urls' ],
+ };
+ 
+ /******************************************************************************/

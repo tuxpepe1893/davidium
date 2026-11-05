@@ -1,3 +1,30 @@
+# davidium
+
+davidium is a privacy browser built on [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium). It is not affiliated with that project, Google or the Tor Project (see [NOTICE](NOTICE)).
+
+* **All traffic goes through Tor.** A Tor client is bundled and started with the browser, and the browser is set to use it as its only proxy (SOCKS5, so names are resolved by Tor), with QUIC off and no non-proxied WebRTC UDP. In a test run the browser made no connections other than to Tor.
+* **Tor exit in your country by default**, or a random exit if Tor has none there. Settings (`chrome://settings/system`) can pick another country and **change relays** (restarts Tor).
+* **Security levels Safe, Safer and Safest**, like Tor Browser's Standard, Safer and Safest: JIT off from Safer, and the same [NoScript](https://noscript.net/) policy Tor Browser uses.
+* **Bundled uBlock Origin Lite** with complete filtering, and **NoScript**.
+* **HTTPS-Only Mode** on, Google as the home page and default search engine.
+* **Built-in MCP server** so external agents can drive the browser. On by default; token protected and loopback only. Turn it off with `--davidium-no-mcp` or `DAVIDIUM_MCP=0`. See [docker/mcp/davidium_mcp.py](docker/mcp/davidium_mcp.py).
+
+## Run and build with Docker
+
+Everything runs in containers. Building the browser needs about 60 GB of disk and a lot of CPU: on a 56 vCPU cloud VM the compile took about an hour (`docker/cloud/davidium-build-vm` sets one up on Google Cloud). The first run on a fresh data volume needs a couple of minutes for Tor to download its network consensus.
+
+```sh
+docker compose --profile build run --rm build   # build the browser into ./build/work
+docker compose up --build browser               # run it: http://localhost:6080/vnc.html
+docker compose --profile dev run --rm dev       # shell for working on patches
+```
+
+The browser container opens ports only on `127.0.0.1`. The MCP endpoint is `http://localhost:9251/mcp`; its bearer token is in the container at `/data/profile/davidium/mcp/token`.
+
+Privacy note: to choose the default exit country, the container makes **one connection outside Tor** at start-up, to Cloudflare's trace endpoint, to learn this computer's country (cached for a day). Set `DAVIDIUM_HOST_COUNTRY=XX` to skip it, or `DAVIDIUM_GEOLOOKUP=0` to use a random exit instead.
+
+---
+
 # ungoogled-chromium
 
 *A lightweight approach to removing Google web service dependency*
@@ -181,6 +208,12 @@ List of known projects that fork or use changes from ungoogled-chromium:
 * [Bromite](https://github.com/bromite/bromite) (Borrows some patches. Features builds for Android)
 * [ppc64le fork](https://github.com/leo-lb/ungoogled-chromium) (Fork with changes to build for ppc64le CPUs)
 
+## Contributing
+
+Only the repository owner can push to this repository. Everyone else contributes by forking it and opening a pull request. All participants must follow the [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1). See [docs/contributing.md](docs/contributing.md).
+
 ## License
 
-BSD-3-clause. See [LICENSE](LICENSE)
+davidium is BSD-3-Clause. See [LICENSE](LICENSE). It builds on ungoogled-chromium, Chromium, the Inox patchset, Iridium Browser, Debian's Chromium patches and Bromite (GPL-3.0), and bundles Tor, NoScript (GPL-3.0) and uBlock Origin Lite (GPL-3.0). Each keeps its own license; see [NOTICE](NOTICE) for the full list and what applies where.
+
+davidium is an independent fork. It is not affiliated with or endorsed by the ungoogled-chromium project, Google, the Chromium Project or the Tor Project.
