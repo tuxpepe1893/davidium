@@ -34,6 +34,8 @@ xcodebuild -version >/dev/null 2>&1 || { echo "Full Xcode is required (xcode-sel
 for tool in ninja node gperf clang-format; do
   command -v "$tool" >/dev/null || { echo "Missing $tool (brew install $tool)." >&2; exit 1; }
 done
+# Recent Xcode versions download the Metal shader compiler on demand; ANGLE needs it.
+xcrun metal --version >/dev/null 2>&1 || { echo "Missing Metal toolchain: run xcodebuild -downloadComponent MetalToolchain" >&2; exit 1; }
 PYTHON=${PYTHON:-$(command -v python3.13 || command -v python3)}
 
 mkdir -p "$WORK/cache" "$STAMPS"
@@ -102,6 +104,8 @@ step_patch() {
 step_toolchain() {
   cd "$SRC"
   "$PYTHON" tools/clang/scripts/update.py
+  # llvm-otool and llvm-nm, which the macOS linker driver uses to write .TOC files.
+  "$PYTHON" tools/clang/scripts/update.py --package=objdump
   "$PYTHON" tools/rust/update_rust.py
 
   local node_dir=third_party/node/mac_arm64
