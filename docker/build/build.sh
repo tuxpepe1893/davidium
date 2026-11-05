@@ -65,6 +65,8 @@ step_prune() {
 
 step_patch() {
   python3 utils/patches.py apply "$SRC" patches
+  # App icons are binary files, so they are copied rather than patched in.
+  python3 docker/build/apply_branding.py "$SRC" resources/branding
 }
 
 # The toolchain scripts download from commondatastorage.googleapis.com, a

@@ -83,8 +83,12 @@ separate program under its own license.
 7. Tor
    https://www.torproject.org/ , source: https://gitlab.torproject.org/tpo/core/tor
    License: BSD-3-Clause, with third-party terms in LICENSES/third-party.txt
-   in the Tor source. Installed from the Debian package, which ships
-   /usr/share/doc/tor/copyright.
+   in the Tor source. In the Docker image it is the Ubuntu package (see
+   /usr/share/doc/tor/copyright). The macOS app contains a Tor built by
+   macos/build-tor.sh from the pinned source, statically linked with
+   libevent 2.1.13-stable (BSD-3-Clause, https://libevent.org) and OpenSSL 3.5.9
+   (Apache-2.0, https://www.openssl.org). Their license texts are in the sources
+   named in that script.
 
 8. NoScript
    https://github.com/hackademix/noscript

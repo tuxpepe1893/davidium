@@ -19,7 +19,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,436 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -41,9 +41,12 @@ new file mode 100644
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_util.h"
 +#include "base/strings/stringprintf.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
 +#include "build/build_config.h"
 +#include "chrome/browser/davidium/exit_country.h"
 +#include "chrome/browser/davidium/tor_service.h"
++#include "base/functional/bind.h"
 +#include "components/prefs/pref_registry_simple.h"
 +#include "components/prefs/pref_service.h"
 +
@@ -87,6 +90,22 @@ new file mode 100644
 +  }
 +  current += value;
 +  command_line->AppendSwitchASCII(switch_name, current);
++}
++
++// Where the bundled Tor, MCP server and extensions are. Next to the executable
++// on Linux and Windows. A macOS app must keep code that is signed apart from
++// other files, so there they are in Contents/Resources/davidium.
++bool GetBundledDir(base::FilePath* dir) {
++  base::FilePath exe_dir;
++  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
++    return false;
++  }
++#if BUILDFLAG(IS_MAC)
++  *dir = exe_dir.DirName().AppendASCII("Resources").AppendASCII("davidium");
++#else
++  *dir = exe_dir;
++#endif
++  return true;
 +}
 +
 +int g_startup_security_level = kSecurityLevelSafe;
@@ -156,7 +175,7 @@ new file mode 100644
 +  }
 +  // Do not open the DevTools port for a build that has no server to guard it.
 +  base::FilePath exe_dir;
-+  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
++  if (!GetBundledDir(&exe_dir)) {
 +    return false;
 +  }
 +  return base::PathExists(
@@ -184,6 +203,7 @@ new file mode 100644
 +  registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
 +  registry->RegisterStringPref(kExitModePref, kExitModeAuto);
 +  registry->RegisterStringPref(kHostCountryPref, std::string());
++  registry->RegisterTimePref(kHostCountryCheckedPref, base::Time());
 +}
 +
 +void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
@@ -230,6 +250,55 @@ new file mode 100644
 +}
 +
 +namespace {
++
++// Asks Cloudflare's trace page which country this computer is in. curl makes the
++// request itself, so it does NOT go through the browser's Tor proxy; that is the
++// point, since Tor would answer with the exit relay's country.
++std::string RunHostCountryLookup() {
++  base::CommandLine curl(base::FilePath(FILE_PATH_LITERAL("/usr/bin/curl")));
++  curl.AppendArg("-fsS");
++  curl.AppendArg("--max-time");
++  curl.AppendArg("8");
++  curl.AppendArg("https://1.1.1.1/cdn-cgi/trace");
++  std::string output;
++  if (!base::GetAppOutput(curl, &output)) {
++    return std::string();
++  }
++  return ParseTraceCountry(output);
++}
++
++void OnHostCountryLookup(PrefService* local_state, std::string country) {
++  if (country.empty()) {
++    return;  // Offline or blocked: keep what is known.
++  }
++  local_state->SetString(kHostCountryPref, country);
++  local_state->SetTime(kHostCountryCheckedPref, base::Time::Now());
++  TorService::Get().SetHostCountry(country);
++}
++
++// Looks the country up in the background when it is not known from the
++// environment and has not been checked in the last day.
++void MaybeLookUpHostCountry(const base::CommandLine& command_line,
++                            PrefService* local_state) {
++  std::unique_ptr<base::Environment> env = base::Environment::Create();
++  if (command_line.HasSwitch(kNoGeoLookupSwitch) ||
++      env->GetVar(kHostCountryEnvVar).has_value() ||
++      env->GetVar(kGeoLookupEnvVar) == std::optional<std::string>("0")) {
++    return;
++  }
++  if (!NormalizeCountryCode(local_state->GetString(kHostCountryPref)).empty() &&
++      base::Time::Now() - local_state->GetTime(kHostCountryCheckedPref) <
++          base::Days(1)) {
++    return;
++  }
++  // GetAppOutput waits for the process, which needs the sync-primitives trait.
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      base::BindOnce(&RunHostCountryLookup),
++      base::BindOnce(&OnHostCountryLookup, local_state));
++}
 +
 +// Launches the MCP server next to the browser. Failure to start it is logged
 +// and never stops the browser.
@@ -305,7 +374,7 @@ new file mode 100644
 +                      const base::FilePath& user_data_dir) {
 +  // One-time startup work, before any profile or window exists.
 +  base::FilePath exe_dir;
-+  base::PathService::Get(base::DIR_EXE, &exe_dir);
++  GetBundledDir(&exe_dir);
 +  const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
 +  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
 +
@@ -360,6 +429,7 @@ new file mode 100644
 +  TorService::Get().Start(config);
 +
 +  StartMcp(*command_line, exe_dir, user_data_dir, work_dir);
++  MaybeLookUpHostCountry(*command_line, local_state);
 +}
 +
 +void OnBrowserShutdown() {
@@ -390,7 +460,7 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/davidium.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -422,6 +492,8 @@ new file mode 100644
 +inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
 +inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
 +inline constexpr char kHostCountryPref[] = "davidium.tor.host_country";
++inline constexpr char kHostCountryCheckedPref[] =
++    "davidium.tor.host_country_checked";
 +
 +// Security levels, matching Tor Browser's Standard, Safer and Safest.
 +inline constexpr int kSecurityLevelSafe = 0;
@@ -437,6 +509,11 @@ new file mode 100644
 +// Environment variable set by the launcher with the two-letter country of this
 +// machine's public IP address. Used to pick the default exit country.
 +inline constexpr char kHostCountryEnvVar[] = "DAVIDIUM_HOST_COUNTRY";
++// Set to 0, or pass --davidium-no-geolookup, to never look the country up. The
++// exit is then random. The lookup is the one connection made outside Tor: a
++// single request to Cloudflare's trace page, repeated at most once a day.
++inline constexpr char kGeoLookupEnvVar[] = "DAVIDIUM_GEOLOOKUP";
++inline constexpr char kNoGeoLookupSwitch[] = "davidium-no-geolookup";
 +
 +// Built-in MCP server for external agents. On by default. When on, the browser
 +// opens DevTools on a random loopback port and launches mcp/davidium_mcp.py
@@ -489,7 +566,7 @@ diff --git a/chrome/browser/davidium/exit_country.cc b/chrome/browser/davidium/e
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/exit_country.cc
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,285 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -702,6 +779,17 @@ new file mode 100644
 +
 +}  // namespace
 +
++std::string ParseTraceCountry(std::string_view trace) {
++  std::string_view line;
++  while (NextLine(&trace, &line)) {
++    constexpr std::string_view kPrefix = "loc=";
++    if (line.substr(0, kPrefix.size()) == kPrefix) {
++      return NormalizeCountryCode(line.substr(kPrefix.size()));
++    }
++  }
++  return std::string();
++}
++
 +bool HasExitInCountry(std::string_view consensus_text,
 +                      const GeoIpTable& geoip,
 +                      std::string_view country_code) {
@@ -768,7 +856,7 @@ diff --git a/chrome/browser/davidium/exit_country.h b/chrome/browser/davidium/ex
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/exit_country.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -837,6 +925,11 @@ new file mode 100644
 +std::vector<std::string> ExitCountries(std::string_view consensus_text,
 +                                       const GeoIpTable& geoip);
 +
++// Extracts the two-letter country from the text Cloudflare's
++// https://1.1.1.1/cdn-cgi/trace returns ("...\nloc=DE\n..."). Returns an empty
++// string if there is none or it is not a valid country code.
++std::string ParseTraceCountry(std::string_view trace);
++
 +// Exit-mode values stored in the exit country preference.
 +inline constexpr char kExitModeAuto[] = "auto";      // Match the host country.
 +inline constexpr char kExitModeRandom[] = "random";  // Let Tor choose.
@@ -869,7 +962,7 @@ diff --git a/chrome/browser/davidium/exit_country_unittest.cc b/chrome/browser/d
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/exit_country_unittest.cc
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,149 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1001,6 +1094,16 @@ new file mode 100644
 +  EXPECT_FALSE(no_geoip.needs_consensus);
 +}
 +
++TEST(DavidiumExitCountryTest, ParseTraceCountry) {
++  EXPECT_EQ("DE", ParseTraceCountry("fl=1\nip=1.2.3.4\nloc=DE\ntls=TLSv1.3\n"));
++  EXPECT_EQ("US", ParseTraceCountry("loc=us\r\nwarp=off\r\n"));
++  EXPECT_EQ("", ParseTraceCountry("loc=XXX\n"));
++  EXPECT_EQ("", ParseTraceCountry("loc=??\n"));
++  EXPECT_EQ("", ParseTraceCountry("ip=1.2.3.4\n"));
++  EXPECT_EQ("", ParseTraceCountry(""));
++  EXPECT_EQ("", ParseTraceCountry("<html>blocked</html>"));
++}
++
 +TEST(DavidiumExitCountryTest, EmptyInputs) {
 +  GeoIpTable empty;
 +  EXPECT_FALSE(HasExitInCountry(kConsensus, empty, "AU"));
@@ -1013,7 +1116,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_service.cc
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,412 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1165,6 +1268,17 @@ new file mode 100644
 +void TorService::SetExitMode(const std::string& mode) {
 +  config_.exit_mode = mode;
 +  Restart();
++}
++
++void TorService::SetHostCountry(const std::string& country) {
++  if (country == config_.host_country) {
++    return;
++  }
++  config_.host_country = country;
++  // Only the "match this computer" mode depends on it.
++  if (config_.exit_mode == kExitModeAuto) {
++    Restart();
++  }
 +}
 +
 +void TorService::Stop() {
@@ -1419,7 +1533,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_service.h
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,137 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1509,6 +1623,9 @@ new file mode 100644
 +  // Changes the exit preference ("auto", "random" or a country code) and
 +  // restarts Tor so it takes effect.
 +  void SetExitMode(const std::string& mode);
++
++  // Updates the country of this machine. Restarts Tor if that changes the exit.
++  void SetHostCountry(const std::string& country);
 +
 +  // Asks the process to exit. Safe to call more than once.
 +  void Stop();

@@ -113,3 +113,4 @@ davidium/tor-core.patch
 davidium/route-through-tor.patch
 davidium/defaults-https-google.patch
 davidium/settings-tor-ui.patch
+davidium/branding-use-app-icns.patch

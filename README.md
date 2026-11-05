@@ -19,6 +19,18 @@ docker compose up --build browser               # run it: http://localhost:6080/
 docker compose --profile dev run --rm dev       # shell for working on patches
 ```
 
+### macOS (Apple Silicon)
+
+A macOS build cannot be made in Docker, so it runs on a Mac with Xcode, ninja, node, gperf and clang-format (Homebrew) and about 70 GB free:
+
+```sh
+./macos/build-tor.sh   # Tor with libevent and OpenSSL, for macOS 13 and later
+./macos/build.sh       # the browser (several hours)
+./macos/package.sh     # bundle Tor and the MCP server, sign, make a zip
+```
+
+`package.sh` signs with the `SIGN_IDENTITY` certificate (the Findeat Ltd Developer ID by default) and notarizes if `NOTARY_PROFILE` names a `notarytool` keychain profile. Without notarization macOS warns when the app is downloaded; open it once with right-click > Open. The MCP server and the country lookup use `python3` and `curl` from macOS.
+
 The browser container opens ports only on `127.0.0.1`. The MCP endpoint is `http://localhost:9251/mcp`; its bearer token is in the container at `/data/profile/davidium/mcp/token`.
 
 Privacy note: to choose the default exit country, the container makes **one connection outside Tor** at start-up, to Cloudflare's trace endpoint, to learn this computer's country (cached for a day). Set `DAVIDIUM_HOST_COUNTRY=XX` to skip it, or `DAVIDIUM_GEOLOOKUP=0` to use a random exit instead.
