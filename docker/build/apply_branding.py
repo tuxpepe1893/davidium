@@ -19,20 +19,13 @@ import sys
 from pathlib import Path
 
 
-def apply(src, branding):
+def plan(src, branding):
+    """[(source, destination)] for every icon the build replaces."""
     theme = src / 'chrome' / 'app' / 'theme' / 'chromium'
-    copied = []
-
-    def copy(source, destination):
-        if not source.is_file():
-            raise SystemExit(f'missing branding file {source}')
-        if not destination.is_file():
-            raise SystemExit(f'Chromium has no {destination} to replace')
-        shutil.copyfile(source, destination)
-        copied.append(destination.relative_to(src))
-
-    copy(branding / 'macos' / 'davidium.icns', theme / 'mac' / 'app.icns')
-    copy(branding / 'windows' / 'davidium.ico', theme / 'win' / 'chromium.ico')
+    pairs = [
+        (branding / 'macos' / 'davidium.icns', theme / 'mac' / 'app.icns'),
+        (branding / 'windows' / 'davidium.ico', theme / 'win' / 'chromium.ico'),
+    ]
 
     # Linux and cross-platform window icons: product_logo_<size>.png. The "_mono"
     # ones are single-colour tray icons and stay as they are.
@@ -43,7 +36,25 @@ def apply(src, branding):
                 continue
             replacement = branding / 'universal' / f'davidium-{match.group(1)}.png'
             if replacement.is_file():
-                copy(replacement, png)
+                pairs.append((replacement, png))
+    return pairs
+
+
+def destinations(src, branding):
+    """The files of the source tree (relative to it) that apply() overwrites. The build keeps
+    pristine copies of these, with the files the patches change, to update a tree in place."""
+    return [destination.relative_to(src) for _, destination in plan(src, branding)]
+
+
+def apply(src, branding):
+    copied = []
+    for source, destination in plan(src, branding):
+        if not source.is_file():
+            raise SystemExit(f'missing branding file {source}')
+        if not destination.is_file():
+            raise SystemExit(f'Chromium has no {destination} to replace')
+        shutil.copyfile(source, destination)
+        copied.append(destination.relative_to(src))
     return copied
 
 
