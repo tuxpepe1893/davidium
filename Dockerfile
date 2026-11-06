@@ -11,7 +11,9 @@
 #   runtime    The finished browser with Tor, noVNC and the MCP server. Needs
 #              the build output in build/work/dist (made by the build service).
 #
-# Only linux/amd64 is supported at the moment.
+# The build runs on linux/amd64 hosts. It builds the amd64 browser by default and can
+# cross-compile the Linux arm64 browser (TARGET_CPU=arm64, see docker/build/build.sh).
+# The runtime image below is amd64 only; it does not take the arm64 output.
 
 ARG UBUNTU=ubuntu:24.04
 

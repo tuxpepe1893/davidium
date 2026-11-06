@@ -67,7 +67,7 @@ case "$cmd" in
     vm_ssh 'mkdir -p ~/davidium ~/work && tar -xzf ~/davidium-repo.tgz -C ~/davidium 2>/dev/null; cd ~/davidium && sudo docker build -q --target build-env --build-arg BUILD_UID=$(id -u) -t davidium-build-env . >/dev/null && echo "synced, build image ready"'
     ;;
   build)
-    vm_ssh 'sudo docker rm -f dbuild >/dev/null 2>&1; sudo chown -R $(id -u) ~/work; sudo docker run -d --name dbuild -v ~/davidium:/davidium:ro -v ~/work:/work -e NINJA_JOBS=$(nproc) -e DAVIDIUM_REBUILD="'"${DAVIDIUM_REBUILD:-}"'" davidium-build-env >/dev/null && echo "build started; follow with: '"$0"' logs"'
+    vm_ssh 'sudo docker rm -f dbuild >/dev/null 2>&1; sudo chown -R $(id -u) ~/work; sudo docker run -d --name dbuild -v ~/davidium:/davidium:ro -v ~/work:/work -e NINJA_JOBS=$(nproc) -e DAVIDIUM_REBUILD="'"${DAVIDIUM_REBUILD:-}"'" -e TARGET_CPU="'"${TARGET_CPU:-x64}"'" -e DAVIDIUM_SOURCE_COMMIT="'"${DAVIDIUM_SOURCE_COMMIT:-$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)}"'" davidium-build-env >/dev/null && echo "build started; follow with: '"$0"' logs"'
     ;;
   logs)
     vm_ssh 'sudo docker logs dbuild 2>&1 | tr "\r" "\n" | grep -v "^$" | tail -5 | cut -c1-150; echo "failed steps: $(sudo docker logs dbuild 2>&1 | tr "\r" "\n" | grep -c "^FAILED:")"; sudo docker ps --format "container: {{.Status}}"'

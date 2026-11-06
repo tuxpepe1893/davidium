@@ -19,6 +19,17 @@ docker compose up --build browser               # run it: http://localhost:6080/
 docker compose --profile dev run --rm dev       # shell for working on patches
 ```
 
+### Linux arm64 (cross-compiled)
+
+The same build container cross-compiles the Linux **arm64** browser on an x86_64 machine. Set `TARGET_CPU=arm64`; the default stays `x64`. The arm64 Debian sysroot becomes the target and the host tools (clang, GN, Node, the V8 snapshot generator) stay x64. The source steps are shared with an x64 build in the same work directory. `gn`, `compile` and `package` have their own stamps and the output directory `out/arm64`, so the two targets do not redo each other.
+
+```sh
+TARGET_CPU=arm64 docker compose --profile build run --rm build   # a full Chromium compile, like x64
+# -> build/work/dist/davidium-linux-arm64/
+```
+
+The result has the layout of the x64 `dist/davidium` (`chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the paks, `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/`, `LICENSE`, `NOTICE`) plus the icons in `share/icons/hicolor/` and `BUILD-INFO.json` (source commit, target cpu, Chromium version). **Tor is not built here**: it is built for arm64 by whatever packages the browser (Coreteks Linux builds Tor, libevent and the Flatpak around this directory). Pass `DAVIDIUM_SOURCE_COMMIT` when the checkout has no `.git`. `DAVIDIUM_SYSROOTS="amd64 arm64"` must be set from the first build on if one work directory is to hold both targets, because the sysroots are downloaded before domain substitution rewrites their host. `docker/build/test-build-targets.sh` checks the target handling without building. The runtime image (noVNC, Tor from Ubuntu) is still amd64 only. The arm64 target has not been compiled end to end yet: the first full run may still need GN argument fixes. A Flatpak of the result for Coreteks Linux (Jetson Orin Nano) is built in the `coreteks-linux` repository.
+
 ### macOS (Apple Silicon)
 
 A macOS build cannot be made in Docker, so it runs on a Mac with Xcode, ninja, node, gperf and clang-format (Homebrew) and about 70 GB free:

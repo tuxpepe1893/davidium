@@ -12,18 +12,73 @@
 #   WORK            Working directory with source and output (default /work).
 #   NINJA_JOBS      Parallel jobs (default: number of CPUs).
 #   DAVIDIUM_STEP   Stop after this step (see STEPS below).
+#   TARGET_CPU      x64 (default) or arm64. arm64 cross-compiles for Linux
+#                   aarch64 on an x86_64 host in this same container: the arm64
+#                   Debian sysroot is the target, the host tools stay x64.
+#   DAVIDIUM_SYSROOTS  Debian sysroots to download in the toolchain step, space
+#                   separated. Default: amd64 for x64, "amd64 arm64" for arm64.
+#                   The download has to happen before domain substitution (which
+#                   rewrites the download host), so a work directory that is meant
+#                   for both targets needs "amd64 arm64" from its first build on.
+#   DAVIDIUM_SOURCE_COMMIT  The commit of this repository, recorded in
+#                   BUILD-INFO.json. Default: git HEAD of /davidium, if it has .git.
+#   DAVIDIUM_PLAN=1 Print the steps, stamps and directories for TARGET_CPU and
+#                   exit without touching anything.
 #
-# Output: $WORK/dist/davidium/, ready for the "runtime" Docker target.
+# The source steps (download .. domsub) are shared by both targets. gn, compile
+# and package have their own stamps and output directory per target, so an x64 and
+# an arm64 build can live in one work directory without redoing each other.
+#
+# Output: $WORK/dist/davidium/ for x64, ready for the "runtime" Docker target, or
+# $WORK/dist/davidium-linux-arm64/ for arm64 (same layout; Tor is not part of it).
+# Both hold BUILD-INFO.json (source commit, target cpu, Chromium version).
 
 set -euo pipefail
 
 REPO=${REPO:-/davidium}
 WORK=${WORK:-/work}
 SRC=$WORK/src
-OUT_DIR=out/Default
-DIST=$WORK/dist/davidium
 STAMPS=$WORK/stamps
 STEPS=(download prune patch toolchain prebuilts domsub gn compile package)
+# Steps whose result depends on the target CPU get a per-target stamp.
+CPU_STEPS=" gn compile package "
+
+TARGET_CPU=${TARGET_CPU:-x64}
+case "$TARGET_CPU" in
+  x64)
+    OUT_DIR=out/Default
+    DIST_NAME=davidium
+    STAMP_SUFFIX=
+    SYSROOTS=${DAVIDIUM_SYSROOTS:-amd64}
+    ;;
+  arm64)
+    OUT_DIR=out/arm64
+    DIST_NAME=davidium-linux-arm64
+    STAMP_SUFFIX=.arm64
+    SYSROOTS=${DAVIDIUM_SYSROOTS:-amd64 arm64}
+    ;;
+  *)
+    echo "TARGET_CPU must be x64 or arm64, not '$TARGET_CPU'" >&2
+    exit 2
+    ;;
+esac
+DIST=$WORK/dist/$DIST_NAME
+
+stamp_for() {
+  case "$CPU_STEPS" in
+    *" $1 "*) echo "$STAMPS/$1$STAMP_SUFFIX" ;;
+    *) echo "$STAMPS/$1" ;;
+  esac
+}
+
+if [ "${DAVIDIUM_PLAN:-0}" = 1 ]; then
+  echo "target_cpu=$TARGET_CPU"
+  echo "out_dir=$OUT_DIR"
+  echo "dist=$DIST"
+  echo "sysroots=$SYSROOTS"
+  for step in "${STEPS[@]}"; do echo "step=$step stamp=$(stamp_for "$step")"; done
+  exit 0
+fi
 
 mkdir -p "$WORK/cache" "$STAMPS" "$WORK/dist"
 export PATH=/opt/node/bin:/opt/go/bin:$PATH
@@ -33,7 +88,7 @@ if [ -n "${DAVIDIUM_REBUILD:-}" ]; then
   redo=0
   for step in "${STEPS[@]}"; do
     [ "$step" = "$DAVIDIUM_REBUILD" ] && redo=1
-    [ "$redo" = 1 ] && rm -f "$STAMPS/$step"
+    [ "$redo" = 1 ] && rm -f "$(stamp_for "$step")"
   done
   [ "$redo" = 1 ] || { echo "unknown step $DAVIDIUM_REBUILD" >&2; exit 2; }
 fi
@@ -42,12 +97,14 @@ log() { printf '\n==> %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
 
 run_step() {
   local name=$1
-  if [ -f "$STAMPS/$name" ]; then
+  local stamp
+  stamp=$(stamp_for "$name")
+  if [ -f "$stamp" ]; then
     echo "==> $name: already done"
   else
     log "$name"
     "step_$name"
-    date -u +%FT%TZ >"$STAMPS/$name"
+    date -u +%FT%TZ >"$stamp"
   fi
   [ "${DAVIDIUM_STEP:-}" = "$name" ] && { echo "stopping after $name"; exit 0; }
   return 0
@@ -95,8 +152,14 @@ step_toolchain() {
   install -m 0755 "$tmp/package/bin/esbuild" third_party/devtools-frontend/src/third_party/esbuild/esbuild
   rm -rf "$tmp"
 
-  # Debian sysroot, so the result does not depend on this container's libraries.
-  python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
+  # Debian sysroots, so the result does not depend on this container's libraries.
+  # amd64 is always needed: the host tools of a cross build are x64 and use it. The
+  # arm64 one is the target of TARGET_CPU=arm64. Both are fetched here, before domain
+  # substitution rewrites the download host.
+  local arch
+  for arch in $SYSROOTS; do
+    python3 build/linux/sysroot_scripts/install-sysroot.py --arch="$arch"
+  done
 }
 
 # Prebuilt host tools that Chromium normally gets from CIPD. They are content
@@ -158,6 +221,12 @@ step_domsub() {
 
 step_gn() {
   cd "$SRC"
+  if [ "$TARGET_CPU" = arm64 ] && [ ! -d build/linux/debian_bullseye_arm64-sysroot ]; then
+    echo "The arm64 sysroot is missing from the source tree. It has to be downloaded in the" >&2
+    echo "toolchain step, before domain substitution. Use a fresh WORK for the arm64 build," >&2
+    echo "or set DAVIDIUM_SYSROOTS='amd64 arm64' for the first build in this WORK." >&2
+    exit 1
+  fi
   mkdir -p "$OUT_DIR"
   # GN is built from the source tree with the toolchain downloaded above.
   local llvm=$SRC/third_party/llvm-build/Release+Asserts/bin
@@ -167,13 +236,13 @@ step_gn() {
   mkdir -p buildtools/linux64
   ln -sf "$SRC/$OUT_DIR/gn" buildtools/linux64/gn
   cp "$REPO/flags.gn" "$OUT_DIR/args.gn"
-  cat >>"$OUT_DIR/args.gn" <<'EOF'
+  cat >>"$OUT_DIR/args.gn" <<EOF
 is_debug=false
 is_component_build=false
 symbol_level=0
 blink_symbol_level=0
 use_sysroot=true
-target_cpu="x64"
+target_cpu="$TARGET_CPU"
 proprietary_codecs=false
 use_vaapi=false
 use_mold=false
@@ -208,8 +277,42 @@ step_package() {
   python3 -I "$REPO/docker/components/build_components.py" \
     --out "$DIST/davidium-extensions" --cache "$WORK/cache"
   cp "$REPO/LICENSE" "$REPO/NOTICE" "$DIST/"
+  # The application icons, for packagers that install the browser as a desktop app.
+  mkdir -p "$DIST/share/icons"
+  cp -r "$REPO/resources/branding/linux/hicolor" "$DIST/share/icons/"
+  write_build_info
   echo "packaged $(du -sh "$DIST" | cut -f1) in $DIST"
 }
+
+# BUILD-INFO.json: what this directory was built from, for whoever packages it.
+write_build_info() {
+  local commit=${DAVIDIUM_SOURCE_COMMIT:-}
+  if [ -z "$commit" ]; then
+    commit=$(git -c safe.directory='*' -C "$REPO" rev-parse HEAD 2>/dev/null || true)
+  fi
+  SOURCE_COMMIT=$commit python3 - "$DIST/BUILD-INFO.json" "$REPO" "$TARGET_CPU" <<'PYEOF'
+import json, os, sys
+out, repo, cpu = sys.argv[1:4]
+def read(name):
+    with open(os.path.join(repo, name), encoding='utf-8') as handle:
+        return handle.read().strip()
+info = {
+    'name': 'davidium',
+    'source_commit': os.environ.get('SOURCE_COMMIT') or None,
+    'target_os': 'linux',
+    'target_cpu': cpu,
+    'chromium_version': read('chromium_version.txt'),
+    'ungoogled_revision': read('revision.txt'),
+    'stand_in': False,
+}
+with open(out, 'w', encoding='utf-8') as handle:
+    json.dump(info, handle, indent=2, sort_keys=True)
+    handle.write('\n')
+PYEOF
+}
+
+# Tests source this file to call single functions.
+[ "${DAVIDIUM_SOURCE_ONLY:-0}" = 1 ] && return 0
 
 for step in "${STEPS[@]}"; do
   run_step "$step"

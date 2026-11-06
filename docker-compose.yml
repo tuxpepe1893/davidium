@@ -26,6 +26,10 @@ services:
       NINJA_JOBS: ${NINJA_JOBS:-}
       DAVIDIUM_STEP: ${DAVIDIUM_STEP:-}
       DAVIDIUM_REBUILD: ${DAVIDIUM_REBUILD:-}
+      # x64 (default) or arm64; arm64 writes build/work/dist/davidium-linux-arm64.
+      TARGET_CPU: ${TARGET_CPU:-x64}
+      DAVIDIUM_SYSROOTS: ${DAVIDIUM_SYSROOTS:-}
+      DAVIDIUM_SOURCE_COMMIT: ${DAVIDIUM_SOURCE_COMMIT:-}
 
   # A shell in the build environment with the repository writable, for working
   # on patches and the Python tooling. Nothing runs on the host.
