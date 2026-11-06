@@ -14,6 +14,10 @@
 #   davidium-build-vm ssh [cmd]  open a shell (or run a command) on the VM
 #   davidium-build-vm start|stop|status|delete
 #
+# For the arm64 browser, coreteks-linux-gcloud/davidium/coreteks-davidium-build replaces this script: its work
+# directory lives on a persistent disk, so the source tree, out/ and the ccache survive the VM and a patch change
+# rebuilds in minutes (see "Rebuilds" in the README). Here ~/work is on the boot disk and goes with the VM.
+#
 # Defaults suit one full build in about an hour for a few dollars:
 # 56 vCPU / 112 GB spot VM, 200 GB disk, no service account, SSH only through IAP.
 # The VM shuts itself down after 45 idle minutes (see build-vm-startup.sh).

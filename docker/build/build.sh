@@ -22,6 +22,9 @@
 #                toolchain steps, a missing sysroot, no recorded keys, an unfinished
 #                update, DAVIDIUM_FRESH=1): extract Chromium again. out/ is lost with
 #                the old tree, and ccache supplies most of the objects.
+# DAVIDIUM_REBUILD=<step> keeps its meaning for gn, compile and package. For an
+# earlier step (download .. domsub) it ends in a fresh tree: patching and
+# substitution cannot run twice on one tree.
 # If an in-place update fails, the build extracts the tree again. The package step
 # refuses to run unless out/ was compiled from the tree of exactly this checkout's
 # inputs and gn arguments, so BUILD-INFO.json never names a commit the binary was
