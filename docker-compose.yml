@@ -30,6 +30,11 @@ services:
       TARGET_CPU: ${TARGET_CPU:-x64}
       DAVIDIUM_SYSROOTS: ${DAVIDIUM_SYSROOTS:-}
       DAVIDIUM_SOURCE_COMMIT: ${DAVIDIUM_SOURCE_COMMIT:-}
+      # Incremental rebuilds (see README): DAVIDIUM_FRESH=1 extracts Chromium again,
+      # DAVIDIUM_CCACHE=0 turns ccache off, CCACHE_MAXSIZE sets its limit (default 50G).
+      DAVIDIUM_FRESH: ${DAVIDIUM_FRESH:-}
+      DAVIDIUM_CCACHE: ${DAVIDIUM_CCACHE:-auto}
+      CCACHE_MAXSIZE: ${CCACHE_MAXSIZE:-50G}
 
   # A shell in the build environment with the repository writable, for working
   # on patches and the Python tooling. Nothing runs on the host.

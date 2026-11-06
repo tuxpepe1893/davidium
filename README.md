@@ -30,6 +30,19 @@ TARGET_CPU=arm64 docker compose --profile build run --rm build   # a full Chromi
 
 The result has the layout of the x64 `dist/davidium` (`chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the paks, `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/`, `LICENSE`, `NOTICE`) plus the icons in `share/icons/hicolor/` and `BUILD-INFO.json` (source commit, target cpu, Chromium version). **Tor is not built here**: it is built for arm64 by whatever packages the browser (Coreteks Linux builds Tor, libevent and the Flatpak around this directory). Pass `DAVIDIUM_SOURCE_COMMIT` when the checkout has no `.git`. `DAVIDIUM_SYSROOTS="amd64 arm64"` must be set from the first build on if one work directory is to hold both targets, because the sysroots are downloaded before domain substitution rewrites their host. `docker/build/test-build-targets.sh` checks the target handling without building. The runtime image (noVNC, Tor from Ubuntu) is still amd64 only. The arm64 target has not been compiled end to end yet: the first full run may still need GN argument fixes. A Flatpak of the result for Coreteks Linux (Jetson Orin Nano) is built in the `coreteks-linux` repository.
 
+### Rebuilds: the kept tree and ccache
+
+The work directory keeps the source tree, `out/` and a compiler cache (`ccache`, `build/work/ccache`, 50 GB, compressed), so a second build is not a second 65-minute compile. At the start the build compares the inputs of the checkout with the ones the tree was prepared from (`build/work/state/keys.json`) and does one of these:
+
+| What changed | What happens |
+|---|---|
+| Nothing | `current`: ninja continues; only missing or changed output is built. |
+| davidium's patches, `resources/branding`, `domain_substitution.list` or `domain_regex.list` | `incremental`: the tree is updated in place (domain substitution undone, the pristine copies of the patched files put back, patches and branding applied again, substitution applied again). Files whose content did not change keep their timestamps, so ninja recompiles only what depends on a changed file, and relinks. Roughly 10 minutes for a patch to a few `.cc` files (an estimate, not yet measured). |
+| The Chromium version, `downloads.ini`, `pruning.list`, the toolchain or prebuilt steps of `build.sh`, a missing sysroot, a tree from an older `build.sh`, an interrupted update, or `DAVIDIUM_FRESH=1` | `fresh`: Chromium is extracted again and `out/` goes with the old tree. ccache supplies the objects whose inputs did not change. |
+| `flags.gn` | `gn` and `compile` run again on the kept tree. |
+
+If an in-place update fails, the build extracts the tree again by itself. `package` refuses to run unless `out/` was compiled from the tree and gn arguments of this checkout's inputs, so `BUILD-INFO.json` never names a commit the binary does not come from. How the tree was prepared, the compile time and the ccache statistics are written next to the dist as `davidium-linux-arm64.report.json` (not into the dist: its tree digest is pinned by the payload builder). ccache is on for a new `out/` when it is installed; `DAVIDIUM_CCACHE=0` turns it off and `CCACHE_MAXSIZE` sets the limit. Turning ccache on or off for an existing `out/` makes ninja rebuild everything, so an existing `out/` keeps its setting. `docker/build/test_source_state.py`, `docker/build/test-incremental.sh` (fake tree, real patch and substitution tools) and `docker/build/test-ccache.sh` (inside the build image) check this without a Chromium compile.
+
 ### macOS (Apple Silicon)
 
 A macOS build cannot be made in Docker, so it runs on a Mac with Xcode, ninja, node, gperf and clang-format (Homebrew) and about 70 GB free:
