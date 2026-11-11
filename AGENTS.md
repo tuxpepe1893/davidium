@@ -42,3 +42,4 @@ davidium is a privacy browser based on [ungoogled-chromium](https://github.com/u
 - **Pull requests only.** The repository owner is the only person who pushes or commits directly. Contributors work from forks and open pull requests, and everyone follows `CODE_OF_CONDUCT.md`.
 - **Never commit** build output, the Chromium source tree, downloaded archives, or secrets. `/build` is gitignored.
 - **Report honestly.** If something was not built, run or tested, say so. Do not claim a Chromium build or container run succeeded unless it did.
+- When using ultracode, run every orchestrated agent and subagent on Sonnet 5.5 (`claude-sonnet-5-5`) at high effort.

@@ -7,3 +7,4 @@
 - File problems with `gh issue create` (the `gh` CLI is authenticated for this repository). Check `gh issue list --search "<keywords>"` first.
 - Ask before creating any documentation file. Ask by naming the file and its purpose.
 - Use the scratchpad directory for downloaded Chromium source and other large temporary files, never the repository.
+- When using ultracode, run every orchestrated agent and subagent on Sonnet 5.5 (`claude-sonnet-5-5`) at high effort.
