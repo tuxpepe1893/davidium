@@ -24,8 +24,8 @@ MIN_MACOS=13.0
 # Pinned sources. Tor's and OpenSSL's hashes are the ones the projects publish
 # next to their tarballs. libevent publishes only a GPG signature, so its hash
 # was recorded from the official release asset.
-TOR_VERSION=0.4.9.16
-TOR_SHA256=6180e193152f4525bdca5475168419b2a2035b963c3c60162a187f86e6160e48
+TOR_VERSION=0.4.9.17
+TOR_SHA256=ff372c41ee7013557fe5b7acd96c909950b27a7959c59fcb87c02591682fabe2
 OPENSSL_VERSION=3.5.9
 OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 LIBEVENT_VERSION=2.1.13-stable
