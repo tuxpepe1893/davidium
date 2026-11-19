@@ -2,12 +2,13 @@
 
 davidium is a privacy browser built on [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium). It is not affiliated with that project, Google or the Tor Project (see [NOTICE](NOTICE)).
 
-* **All traffic goes through Tor.** A Tor client is bundled and started with the browser, and the browser is set to use it as its only proxy (SOCKS5, so names are resolved by Tor), with QUIC off and no non-proxied WebRTC UDP. In a test run the browser made no connections other than to Tor.
+* **All traffic goes through Tor, by default.** A Tor client is bundled and started with the browser, and the browser is set to use it as its only proxy (SOCKS5, so names are resolved by Tor), with QUIC off and no non-proxied WebRTC UDP. In a test run the browser made no connections other than to Tor.
 * **Tor exit in your country by default**, or a random exit if Tor has none there. Settings (`chrome://settings/system`) can pick another country and **change relays** (restarts Tor).
 * **Security levels Safe, Safer and Safest**, like Tor Browser's Standard, Safer and Safest: JIT off from Safer, and the same [NoScript](https://noscript.net/) policy Tor Browser uses.
 * **Bundled uBlock Origin Lite** with complete filtering, and **NoScript**.
 * **HTTPS-Only Mode** on, Google as the home page and default search engine.
 * **Built-in MCP server** so external agents can drive the browser. On by default; token protected and loopback only. Turn it off with `--davidium-no-mcp` or `DAVIDIUM_MCP=0`. See [docker/mcp/davidium_mcp.py](docker/mcp/davidium_mcp.py).
+* **Direct (no-Tor) mode: explicit, opt-in, off by default.** Some automation targets block Tor exits. For those, and only if you ask for it, start davidium with `--davidium-no-tor` or `DAVIDIUM_TOR=0` (in Docker: `DAVIDIUM_TOR=0 docker compose up browser`). Only the exact value `0` turns it on; anything else, or nothing, keeps Tor. Then Tor is not started, the browser gets `--no-proxy-server`, no country lookup is made, and QUIC stays off. The browser logs one `DIRECT MODE` line at start-up, `davidium_status` reports `network: direct`, and the Tor tools (`davidium_new_identity`, `davidium_set_exit_country`) return an error. Everything else is unchanged. **Direct mode gives up Tor's privacy:** every site sees this machine's IP address and DNS lookups leave this machine. `docker/runtime/smoke-test.sh --direct` checks a container started this way.
 
 ## Run and build with Docker
 
@@ -57,7 +58,7 @@ A macOS build cannot be made in Docker, so it runs on a Mac with Xcode, ninja, n
 
 The browser container opens ports only on `127.0.0.1`. The MCP endpoint is `http://localhost:9251/mcp`; its bearer token is in the container at `/data/profile/davidium/mcp/token`.
 
-Privacy note: to choose the default exit country, the container makes **one connection outside Tor** at start-up, to Cloudflare's trace endpoint, to learn this computer's country (cached for a day). Set `DAVIDIUM_HOST_COUNTRY=XX` to skip it, or `DAVIDIUM_GEOLOOKUP=0` to use a random exit instead.
+Privacy note: to choose the default exit country, the container makes **one connection outside Tor** at start-up, to Cloudflare's trace endpoint, to learn this computer's country (cached for a day). Set `DAVIDIUM_HOST_COUNTRY=XX` to skip it, or `DAVIDIUM_GEOLOOKUP=0` to use a random exit instead. In direct mode (`DAVIDIUM_TOR=0`) the lookup is not made.
 
 ---
 

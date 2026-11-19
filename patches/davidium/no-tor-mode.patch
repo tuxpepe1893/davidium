@@ -1,0 +1,138 @@
+# Adds an explicit, opt-in, off-by-default direct (no-Tor) mode: --davidium-no-tor or DAVIDIUM_TOR=0. Tor stays the default. Edits only files created by tor-core.patch.
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -65,6 +65,16 @@
+ inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
+ inline constexpr int kDefaultMcpPort = 9251;
+ 
++// Direct (no-Tor) mode. OFF by default: Tor stays the only route unless
++// someone asks for this explicitly, with --davidium-no-tor or DAVIDIUM_TOR=0
++// (exactly "0"; any other value, or none, keeps Tor on). In this mode Tor is
++// not started, the browser gets --no-proxy-server, the Tor host-resolver rule
++// and the country lookup are skipped, and the MCP server is started with
++// --direct. QUIC stays off. The browser logs one line at start-up saying it is
++// in this mode.
++inline constexpr char kNoTorSwitch[] = "davidium-no-tor";
++inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
++
+ inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+@@ -72,9 +82,13 @@
+ // True if the built-in MCP server should run in this browser.
+ bool IsMcpEnabled(const base::CommandLine& command_line);
+ 
+-// Forces every connection through Tor. Runs in the browser process before
+-// anything else, and needs no preferences. Child processes inherit the
+-// result, so this is a no-op for them.
++// True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
++bool IsDirectMode(const base::CommandLine& command_line);
++
++// Forces every connection through Tor (in direct mode: through no proxy at
++// all). Runs in the browser process before anything else, and needs no
++// preferences. Child processes inherit the result, so this is a no-op for
++// them.
+ void ApplyEarlyStartupSwitches(base::CommandLine* command_line);
+ 
+ // Browser process, UI thread, once Local State is available and before any
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -160,6 +160,15 @@
+       exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py"));
+ }
+ 
++bool IsDirectMode(const base::CommandLine& command_line) {
++  if (command_line.HasSwitch(kNoTorSwitch)) {
++    return true;
++  }
++  std::optional<std::string> value =
++      base::Environment::Create()->GetVar(kTorEnvVar);
++  return value && *value == "0";
++}
++
+ int GetStartupSecurityLevel() {
+   return g_startup_security_level;
+ }
+@@ -189,24 +198,30 @@
+     return;
+   }
+ 
+-  // Replace any proxy settings given on the command line. These are the only
+-  // ones that could send traffic around Tor.
+-  command_line->RemoveSwitch("no-proxy-server");
+-  command_line->RemoveSwitch("proxy-auto-detect");
+-  command_line->RemoveSwitch("proxy-pac-url");
+-  command_line->RemoveSwitch("proxy-bypass-list");
+-  // SOCKS5 sends host names to Tor, so no DNS lookup happens locally.
+-  command_line->AppendSwitchASCII(
+-      "proxy-server",
+-      "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
+-
+-  // Belt and braces: if anything still tries a local lookup, make it fail
+-  // instead of leaking the name.
+-  command_line->AppendSwitchASCII(
+-      "host-resolver-rules",
+-      "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
++  if (IsDirectMode(*command_line)) {
++    // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
++    // switches already given are left alone; --no-proxy-server overrides them.
++    command_line->AppendSwitch("no-proxy-server");
++  } else {
++    // Replace any proxy settings given on the command line. These are the only
++    // ones that could send traffic around Tor.
++    command_line->RemoveSwitch("no-proxy-server");
++    command_line->RemoveSwitch("proxy-auto-detect");
++    command_line->RemoveSwitch("proxy-pac-url");
++    command_line->RemoveSwitch("proxy-bypass-list");
++    // SOCKS5 sends host names to Tor, so no DNS lookup happens locally.
++    command_line->AppendSwitchASCII(
++        "proxy-server",
++        "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
++
++    // Belt and braces: if anything still tries a local lookup, make it fail
++    // instead of leaking the name.
++    command_line->AppendSwitchASCII(
++        "host-resolver-rules",
++        "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
++  }
+ 
+-  // Tor carries TCP only.
++  // Tor carries TCP only. QUIC stays off in direct mode too.
+   command_line->AppendSwitch("disable-quic");
+ 
+   // The MCP server talks to the browser over DevTools. Use a random port on
+@@ -334,6 +349,9 @@
+   if (command_line.HasSwitch(kMcpReadOnlySwitch)) {
+     mcp.AppendArg("--read-only");
+   }
++  if (IsDirectMode(command_line)) {
++    mcp.AppendArg("--direct");
++  }
+ 
+   base::LaunchOptions options;
+ #if BUILDFLAG(IS_WIN)
+@@ -404,10 +422,20 @@
+   config.socks_port = GetSocksPort(*command_line);
+   config.exit_mode = local_state->GetString(kExitModePref);
+   config.host_country = host_country;
+-  TorService::Get().Start(config);
++  const bool direct = IsDirectMode(*command_line);
++  if (direct) {
++    // The one line that says so. Logged at WARNING so it is not filtered out.
++    LOG(WARNING) << "davidium: DIRECT MODE (--" << kNoTorSwitch << " or "
++                 << kTorEnvVar << "=0): Tor is NOT started and traffic does "
++                 << "NOT go through Tor";
++  } else {
++    TorService::Get().Start(config);
++  }
+ 
+   StartMcp(*command_line, exe_dir, user_data_dir, work_dir);
+-  MaybeLookUpHostCountry(*command_line, local_state);
++  if (!direct) {
++    MaybeLookUpHostCountry(*command_line, local_state);
++  }
+ }
+ 
+ void OnBrowserShutdown() {

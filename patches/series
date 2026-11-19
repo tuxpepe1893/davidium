@@ -111,6 +111,7 @@ extra/ungoogled-chromium/add-flag-to-hide-window-buttons.patch
 
 davidium/tor-core.patch
 davidium/route-through-tor.patch
+davidium/no-tor-mode.patch
 davidium/defaults-https-google.patch
 davidium/settings-tor-ui.patch
 davidium/branding-use-app-icns.patch
