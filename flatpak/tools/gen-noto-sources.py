@@ -106,6 +106,7 @@ def list_files():
 
 
 def sha256_of_url(url):
+    """Download url and return the SHA-256 of its body."""
     digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=120) as response:
         for chunk in iter(lambda: response.read(1 << 20), b''):
@@ -114,6 +115,7 @@ def sha256_of_url(url):
 
 
 def build():
+    """Return the JSON text of all Noto file sources."""
     paths = list_files()
     urls = [f'{NOTO_RAW}/{path}' for path in paths]
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
@@ -128,9 +130,12 @@ def build():
 
 
 def main():
+    """Write the sources file, or compare with it when --check is given."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--check', action='store_true', help='compare with the file instead of writing it')
+    parser.add_argument('--check',
+                        action='store_true',
+                        help='compare with the file instead of writing it')
     args = parser.parse_args()
     text = build()
     count = len(json.loads(text))

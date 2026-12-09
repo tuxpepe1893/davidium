@@ -13,7 +13,6 @@
 # org.chromium.Chromium.BaseApp all have 26.08 as their newest stable branch).
 
 id: io.github.tuxpepe1893.Davidium
-branch: stable
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
