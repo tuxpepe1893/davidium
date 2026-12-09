@@ -1,0 +1,1239 @@
+# Canvas extraction permission as in Tor Browser (issue #24): per-site ALLOW/BLOCK/ASK content setting, rule push to renderers, location-bar icon and bubble.
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -4238,6 +4238,34 @@ are declared in tools/grit/grit_args.gni.
+       <message name="IDS_BLOCKED_SOUND_NO_ACTION" desc="Radio button choice to continue blocking a site from playing sound, displayed in bubble when a page tries to play sound.">
+         Continue muting sound
+       </message>
++      <!-- davidium: canvas image data permission. Wording follows Tor Browser's
++           canvas prompt (browser.properties canvas.siteprompt2,
++           canvas.siteprompt2.warning, canvas.allow2, canvas.block and
++           browser.ftl urlbar-canvas-notification-anchor). -->
++      <message name="IDS_DAVIDIUM_CANVAS_TOOLTIP" desc="Tooltip of the location bar icon shown when a page tried to read back the pixels of an HTML canvas element, which davidium hides from sites by default because they can be used to fingerprint the browser.">
++        Manage canvas extraction permission
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_BLOCKED_TITLE" desc="Title of the bubble that offers to let a site read HTML canvas image data, which is hidden from sites by default.">
++        Allow <ph name="HOST">$1<ex>example.com</ex></ph> to use your HTML5 canvas image data?
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_ALLOWED_TITLE" desc="Title of the bubble shown for a site that the user allowed to read HTML canvas image data.">
++        <ph name="HOST">$1<ex>example.com</ex></ph> can use your HTML5 canvas image data
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_WARNING" desc="Warning in the HTML canvas image data bubble about why this data is hidden from sites.">
++        This may be used to uniquely identify your computer.
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_ALLOW" desc="Radio button choice to let a site read HTML canvas image data.">
++        Allow <ph name="HOST">$1<ex>example.com</ex></ph> to use canvas image data
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_KEEP_BLOCKING" desc="Radio button choice to keep hiding HTML canvas image data from a site.">
++        Keep blocking
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_KEEP_ALLOWING" desc="Radio button choice to keep letting a site read HTML canvas image data, shown for a site that is already allowed.">
++        Continue allowing <ph name="HOST">$1<ex>example.com</ex></ph> to use canvas image data
++      </message>
++      <message name="IDS_DAVIDIUM_CANVAS_BLOCK_AGAIN" desc="Radio button choice to stop letting a site read HTML canvas image data, shown for a site that is already allowed.">
++        Block <ph name="HOST">$1<ex>example.com</ex></ph> from using canvas image data
++      </message>
+       <message name="IDS_NOTIFICATIONS_OFF_EXPLANATORY_TEXT" desc="Explanatory animated text that appears (and then disappears) in the address bar as part of the less-prominent UX, when a website requests the notification permission.">
+         Notifications blocked
+       </message>
+diff --git a/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc b/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
+--- a/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
++++ b/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
+@@ -204,6 +204,7 @@ TEST_F(ControlledFramePermissionsTest, Verify) {
+       case ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS:
+       case ContentSettingsType::INLINE_CUE_MENU:
+       case ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA:
++      case ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION:
+         break;
+ 
+       default:
+diff --git a/chrome/browser/resources/webui_toolbar/content_setting_icon.ts b/chrome/browser/resources/webui_toolbar/content_setting_icon.ts
+--- a/chrome/browser/resources/webui_toolbar/content_setting_icon.ts
++++ b/chrome/browser/resources/webui_toolbar/content_setting_icon.ts
+@@ -248,6 +248,10 @@ export class ContentSettingIconElement extends ContentSettingIconElementBase {
+       case ContentSettingImageType.kFramebust:
+         iconName = blocked ? 'open_in_new_off' : 'open_in_new_20';
+         break;
++      case ContentSettingImageType.kCanvasExtraction:
++        // davidium: canvas image extraction (Tor Browser's canvas permission).
++        iconName = blocked ? 'hide_image' : 'photo';
++        break;
+       // <if expr="is_chromeos">
+       case ContentSettingImageType.kSmartCard:
+         // Indicator shows only when at least one connection is active, hence no
+diff --git a/chrome/browser/ui/content_settings/BUILD.gn b/chrome/browser/ui/content_settings/BUILD.gn
+--- a/chrome/browser/ui/content_settings/BUILD.gn
++++ b/chrome/browser/ui/content_settings/BUILD.gn
+@@ -29,6 +29,7 @@ source_set("content_settings") {
+       "content_setting_image_model.h",
+       "content_setting_image_model_states.h",
+       "content_setting_image_view_delegate.h",
++      "davidium_canvas_content_setting.h",
+       "primary_page_deactivation_helper.h",
+     ]
+     public_deps += [ "//chrome/app/vector_icons" ]
+@@ -44,6 +45,7 @@ source_set("impl") {
+       "content_setting_bubble_model.cc",
+       "content_setting_image_model.cc",
+       "content_setting_image_model_states.cc",
++      "davidium_canvas_content_setting.cc",
+       "primary_page_deactivation_helper.cc",
+     ]
+     deps += [
+@@ -77,6 +79,7 @@ source_set("impl") {
+     "//components/no_state_prefetch/browser",
+     "//components/subresource_filter/content/browser",
+     "//components/subresource_filter/core/browser",
++    "//components/url_formatter",
+     "//services/device/public/cpp:device_features",
+   ]
+ }
+diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.cc b/chrome/browser/ui/content_settings/content_setting_image_model.cc
+--- a/chrome/browser/ui/content_settings/content_setting_image_model.cc
++++ b/chrome/browser/ui/content_settings/content_setting_image_model.cc
+@@ -29,6 +29,7 @@
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/content_settings/content_setting_bubble_model.h"
+ #include "chrome/browser/ui/content_settings/content_setting_image_model_states.h"
++#include "chrome/browser/ui/content_settings/davidium_canvas_content_setting.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+@@ -104,6 +105,8 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
+                                       kClipboardRWElementId);
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
+                                       kStorageAccessElementId);
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
++                                      kCanvasExtractionElementId);
+ #if BUILDFLAG(IS_CHROMEOS)
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
+                                       kSmartCardIconElementId);
+@@ -137,6 +140,7 @@ constexpr auto kContentSettingImageOrder = std::to_array<ImageType>({
+     ImageType::kClipboardReadWrite,
+     ImageType::kNotifications,
+     ImageType::kStorageAccess,
++    ImageType::kCanvasExtraction,
+ #if BUILDFLAG(IS_CHROMEOS)
+     ImageType::kSmartCard,
+ #endif
+@@ -180,6 +184,8 @@ constexpr ui::ElementIdentifier GetElementIdentifierForType(
+       return ContentSettingImageModel::kClipboardRWElementId;
+     case ImageType::kStorageAccess:
+       return ContentSettingImageModel::kStorageAccessElementId;
++    case ImageType::kCanvasExtraction:
++      return ContentSettingImageModel::kCanvasExtractionElementId;
+     case ImageType::kNotifications:
+       return kNotificationContentSettingImageView;
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -603,6 +609,14 @@ void GetIconChromeRefresh(ContentSettingsType type,
+                               ? vector_icons::kVr180Create2dIcon
+                               : vector_icons::kStorageAccessOldIcon);
+       return;
++    case ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION:
++      // davidium: the same glyph for allowed and blocked; the tooltip and the
++      // bubble say which. Tor Browser uses a canvas icon (canvas.svg,
++      // canvas-blocked.svg) that Chromium does not have.
++      *icon = &(features::IsRoundedIconsEnabled()
++                    ? vector_icons::kFingerprintIcon
++                    : vector_icons::kFingerprintOldIcon);
++      return;
+     case ContentSettingsType::POPUPS:
+       *icon = blocked ? &(features::IsRoundedIconsEnabled()
+                               ? vector_icons::kIframeOffIcon
+@@ -710,6 +724,8 @@ ContentSettingImageModel::CreateForContentType(ImageType image_type) {
+       return std::make_unique<ContentSettingSensorsImageModel>();
+     case ImageType::kStorageAccess:
+       return std::make_unique<ContentSettingStorageAccessImageModel>();
++    case ImageType::kCanvasExtraction:
++      return std::make_unique<DavidiumCanvasImageModel>();
+     case ImageType::kNotifications:
+       return std::make_unique<ContentSettingNotificationsImageModel>();
+ #if BUILDFLAG(IS_CHROMEOS)
+diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.h b/chrome/browser/ui/content_settings/content_setting_image_model.h
+--- a/chrome/browser/ui/content_settings/content_setting_image_model.h
++++ b/chrome/browser/ui/content_settings/content_setting_image_model.h
+@@ -52,6 +52,7 @@ class ContentSettingImageModel {
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSensorsElementId);
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kClipboardRWElementId);
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kStorageAccessElementId);
++  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kCanvasExtractionElementId);
+   // Notifications has global ID kNotificationContentSettingImageView.
+ #if BUILDFLAG(IS_CHROMEOS)
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSmartCardIconElementId);
+diff --git a/chrome/browser/ui/content_settings/davidium_canvas_content_setting.cc b/chrome/browser/ui/content_settings/davidium_canvas_content_setting.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/content_settings/davidium_canvas_content_setting.cc
+@@ -0,0 +1,133 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/content_settings/davidium_canvas_content_setting.h"
++
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/content_settings/browser/page_specific_content_settings.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/content_settings/core/common/content_settings.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "components/url_formatter/elide_url.h"
++#include "content/public/browser/page.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "url/gurl.h"
++
++using content_settings::PageSpecificContentSettings;
++
++namespace {
++
++constexpr ContentSettingsType kType =
++    ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION;
++
++// The permission is keyed by the top-level site, which is the main document of
++// the page (the renderer evaluates it for the outermost main frame).
++GURL TopLevelUrl(content::Page& page) {
++  return page.GetMainDocument().GetLastCommittedURL();
++}
++
++std::u16string DisplayHost(const GURL& url) {
++  return url_formatter::FormatUrlForSecurityDisplay(
++      url, url_formatter::SchemeDisplay::OMIT_HTTP_AND_HTTPS);
++}
++
++}  // namespace
++
++// DavidiumCanvasImageModel ----------------------------------------------------
++
++DavidiumCanvasImageModel::DavidiumCanvasImageModel()
++    : ContentSettingSimpleImageModel(ImageType::kCanvasExtraction, kType) {}
++
++bool DavidiumCanvasImageModel::UpdateAndGetVisibility(
++    content::WebContents* web_contents) {
++  set_should_auto_open_bubble(false);
++  PageSpecificContentSettings* content_settings =
++      PageSpecificContentSettings::GetForFrame(
++          web_contents->GetPrimaryMainFrame());
++  if (!content_settings) {
++    return false;
++  }
++  // PageSpecificContentSettings flips blocked to allowed (and back) when the
++  // user changes the setting while the page is open.
++  const bool blocked = content_settings->IsContentBlocked(kType);
++  const bool allowed = content_settings->IsContentAllowed(kType);
++  if (!blocked && !allowed) {
++    return false;
++  }
++  SetIcon(kType, /*blocked=*/blocked);
++  set_tooltip(l10n_util::GetStringUTF16(IDS_DAVIDIUM_CANVAS_TOOLTIP));
++  // Tor Browser opens the doorhanger only for reads made while handling user
++  // input (CanvasUtils.cpp IsImageExtractionAllowed_impl,
++  // hidePermissionDoorhanger); the renderer reports that.
++  set_should_auto_open_bubble(
++      blocked && content_settings->davidium_canvas_prompt_requested());
++  return true;
++}
++
++std::unique_ptr<ContentSettingBubbleModel>
++DavidiumCanvasImageModel::CreateBubbleModelImpl(
++    ContentSettingBubbleModel::Delegate* delegate,
++    content::Page& page) {
++  return std::make_unique<DavidiumCanvasBubbleModel>(delegate, page);
++}
++
++// DavidiumCanvasBubbleModel ---------------------------------------------------
++
++DavidiumCanvasBubbleModel::DavidiumCanvasBubbleModel(Delegate* delegate,
++                                                     content::Page& page)
++    : ContentSettingBubbleModel(delegate, page),
++      allowed_(HostContentSettingsMapFactory::GetForProfile(GetProfile())
++                   ->GetContentSetting(TopLevelUrl(page),
++                                       TopLevelUrl(page),
++                                       kType) == CONTENT_SETTING_ALLOW) {
++  const GURL url = TopLevelUrl(page);
++  const std::u16string host = DisplayHost(url);
++
++  // Strings: Tor Browser browser.properties canvas.siteprompt2 (title) and
++  // canvas.siteprompt2.warning (message); the radio buttons replace its
++  // Allow / Block buttons (canvas.allow2, canvas.block).
++  set_title(l10n_util::GetStringFUTF16(allowed_
++                                           ? IDS_DAVIDIUM_CANVAS_ALLOWED_TITLE
++                                           : IDS_DAVIDIUM_CANVAS_BLOCKED_TITLE,
++                                       host));
++  set_message(l10n_util::GetStringUTF16(IDS_DAVIDIUM_CANVAS_WARNING));
++  // The generic manage button opens the site settings page of a content type,
++  // and this one has no page there.
++  set_manage_text_style(ManageTextStyle::kNone);
++
++  RadioGroup radio_group;
++  radio_group.url = url;
++  if (allowed_) {
++    radio_group.radio_items = {
++        l10n_util::GetStringFUTF16(IDS_DAVIDIUM_CANVAS_KEEP_ALLOWING, host),
++        l10n_util::GetStringFUTF16(IDS_DAVIDIUM_CANVAS_BLOCK_AGAIN, host)};
++    radio_group.default_item = kAllowItem;
++  } else {
++    radio_group.radio_items = {
++        l10n_util::GetStringFUTF16(IDS_DAVIDIUM_CANVAS_ALLOW, host),
++        l10n_util::GetStringUTF16(IDS_DAVIDIUM_CANVAS_KEEP_BLOCKING)};
++    radio_group.default_item = kBlockItem;
++  }
++  set_radio_group(radio_group);
++}
++
++DavidiumCanvasBubbleModel::~DavidiumCanvasBubbleModel() = default;
++
++void DavidiumCanvasBubbleModel::CommitChanges() {
++  const int selected = selected_item();
++  if (selected == bubble_content().radio_group.default_item) {
++    return;
++  }
++  // Only a changed choice is stored: keeping "Keep blocking" leaves the
++  // default ASK, so the site can still be offered the choice later.
++  const ContentSetting setting =
++      selected == kAllowItem ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_BLOCK;
++  const GURL& url = bubble_content().radio_group.url;
++  HostContentSettingsMapFactory::GetForProfile(GetProfile())
++      ->SetContentSettingDefaultScope(url, url, kType, setting);
++}
+diff --git a/chrome/browser/ui/content_settings/davidium_canvas_content_setting.h b/chrome/browser/ui/content_settings/davidium_canvas_content_setting.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/content_settings/davidium_canvas_content_setting.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_CONTENT_SETTINGS_DAVIDIUM_CANVAS_CONTENT_SETTING_H_
++#define CHROME_BROWSER_UI_CONTENT_SETTINGS_DAVIDIUM_CANVAS_CONTENT_SETTING_H_
++
++#include <memory>
++
++#include "chrome/browser/ui/content_settings/content_setting_bubble_model.h"
++#include "chrome/browser/ui/content_settings/content_setting_image_model.h"
++
++namespace content {
++class Page;
++class WebContents;
++}  // namespace content
++
++// The location bar icon of the canvas image data permission
++// (ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION). It appears when a page
++// tried to read canvas pixels back and was given placeholder data, like Tor
++// Browser's canvas icon in the address bar (browser.ftl
++// urlbar-canvas-notification-anchor), and it opens the bubble below. When the
++// renderer reported that the read happened during a user gesture the bubble
++// opens by itself, as Tor Browser's doorhanger does.
++class DavidiumCanvasImageModel : public ContentSettingSimpleImageModel {
++ public:
++  DavidiumCanvasImageModel();
++
++  DavidiumCanvasImageModel(const DavidiumCanvasImageModel&) = delete;
++  DavidiumCanvasImageModel& operator=(const DavidiumCanvasImageModel&) = delete;
++
++  // ContentSettingImageModel:
++  bool UpdateAndGetVisibility(content::WebContents* web_contents) override;
++  std::unique_ptr<ContentSettingBubbleModel> CreateBubbleModelImpl(
++      ContentSettingBubbleModel::Delegate* delegate,
++      content::Page& page) override;
++};
++
++// The bubble: "Allow <site> to use your HTML5 canvas image data?" with the
++// choices "Allow <site> to use canvas image data" and "Keep blocking". For a
++// site that is already allowed the choices are to keep allowing or to block it
++// again. Only a changed choice is written to the content settings, when the
++// bubble closes.
++class DavidiumCanvasBubbleModel : public ContentSettingBubbleModel {
++ public:
++  DavidiumCanvasBubbleModel(Delegate* delegate, content::Page& page);
++
++  DavidiumCanvasBubbleModel(const DavidiumCanvasBubbleModel&) = delete;
++  DavidiumCanvasBubbleModel& operator=(const DavidiumCanvasBubbleModel&) =
++      delete;
++
++  ~DavidiumCanvasBubbleModel() override;
++
++  // ContentSettingBubbleModel:
++  void CommitChanges() override;
++
++ private:
++  static constexpr int kAllowItem = 0;
++  static constexpr int kBlockItem = 1;
++
++  // True if the site's setting is ALLOW when the bubble opens.
++  const bool allowed_;
++};
++
++#endif  // CHROME_BROWSER_UI_CONTENT_SETTINGS_DAVIDIUM_CANVAS_CONTENT_SETTING_H_
+diff --git a/chrome/browser/ui/views/location_bar/content_setting_image_view.cc b/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
+--- a/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
++++ b/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
+@@ -70,6 +70,7 @@ std::optional<ViewID> GetViewID(
+     case ImageType::kSensors:
+     case ImageType::kNotifications:
+     case ImageType::kStorageAccess:
++    case ImageType::kCanvasExtraction:
+ #if BUILDFLAG(IS_CHROMEOS)
+     case ImageType::kSmartCard:
+ #endif
+diff --git a/chrome/browser/ui/webui/settings/site_settings_helper.cc b/chrome/browser/ui/webui/settings/site_settings_helper.cc
+--- a/chrome/browser/ui/webui/settings/site_settings_helper.cc
++++ b/chrome/browser/ui/webui/settings/site_settings_helper.cc
+@@ -262,6 +262,7 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
+     {ContentSettingsType::LOCAL_NETWORK_ACCESS, nullptr},
+     {ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS, nullptr},
+     {ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA, nullptr},
++    {ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, nullptr},
+ });
+ 
+ static_assert(
+diff --git a/chrome/renderer/worker_content_settings_client.cc b/chrome/renderer/worker_content_settings_client.cc
+--- a/chrome/renderer/worker_content_settings_client.cc
++++ b/chrome/renderer/worker_content_settings_client.cc
+@@ -126,6 +126,40 @@ bool WorkerContentSettingsClient::ShouldAutoupgradeMixedContent() {
+   return false;
+ }
+ 
++// davidium: a worker (OffscreenCanvas.convertToBlob in a worker) uses the
++// canvas rules the page's ContentSettingsAgentImpl had when the worker was
++// created, so it is allowed only if its document's top-level site was allowed
++// at that time. It does not see a later Allow or Block, and it never counts as
++// handling a user gesture (Tor Browser: CanvasUtils.cpp
++// IsImageExtractionAllowed_impl treats !NS_IsMainThread() as no user input).
++// Re-creating the worker, or reloading, picks up the new value.
++blink::WebContentSettingsClient::CanvasExtractionSetting
++WorkerContentSettingsClient::GetCanvasExtractionSetting() {
++  if (!content_setting_rules_) {
++    return CanvasExtractionSetting::kAsk;
++  }
++  switch (content_setting_rules_->GetDavidiumCanvasExtractionSetting()) {
++    case CONTENT_SETTING_ALLOW:
++      return CanvasExtractionSetting::kAllow;
++    case CONTENT_SETTING_BLOCK:
++      return CanvasExtractionSetting::kBlock;
++    default:
++      return CanvasExtractionSetting::kAsk;
++  }
++}
++
++void WorkerContentSettingsClient::DidBlockCanvasExtraction(
++    bool handling_user_gesture) {
++  // Only the location bar icon; workers cannot open the bubble themselves.
++  if (canvas_extraction_blocked_reported_) {
++    return;
++  }
++  canvas_extraction_blocked_reported_ = true;
++  EnsureContentSettingsManager();
++  content_settings_manager_->OnContentBlocked(
++      frame_token_, ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION);
++}
++
+ void WorkerContentSettingsClient::EnsureContentSettingsManager() const {
+   // Lazily bind `content_settings_manager_` so it is bound on the right thread.
+   if (content_settings_manager_)
+diff --git a/chrome/renderer/worker_content_settings_client.h b/chrome/renderer/worker_content_settings_client.h
+--- a/chrome/renderer/worker_content_settings_client.h
++++ b/chrome/renderer/worker_content_settings_client.h
+@@ -38,6 +38,8 @@ class WorkerContentSettingsClient : public blink::WebContentSettingsClient {
+   bool AllowRunningInsecureContent(bool allowed_per_settings,
+                                    const blink::WebURL& url) override;
+   bool ShouldAutoupgradeMixedContent() override;
++  CanvasExtractionSetting GetCanvasExtractionSetting() override;
++  void DidBlockCanvasExtraction(bool handling_user_gesture) override;
+ 
+  private:
+   explicit WorkerContentSettingsClient(
+@@ -52,6 +54,8 @@ class WorkerContentSettingsClient : public blink::WebContentSettingsClient {
+   bool allow_running_insecure_content_ = false;
+   const blink::LocalFrameToken frame_token_;
+   std::unique_ptr<RendererContentSettingRules> content_setting_rules_;
++  // davidium: set once the browser was told about a blocked canvas read-back.
++  bool canvas_extraction_blocked_reported_ = false;
+ 
+   // Because instances of this class are created on the parent's thread (i.e,
+   // on the renderer main thread or on the thread of the parent worker), it is
+diff --git a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
+--- a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
++++ b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
+@@ -454,6 +454,9 @@ enum ContentSettingImageType {
+   [EnableIf=is_chromeos] kSmartCard = 22,
+ 
+   [EnableIf=is_win] kProtectedMediaIdentifier = 23,
++
++  // davidium: canvas image extraction (Tor Browser's canvas permission).
++  kCanvasExtraction = 24,
+ };
+ 
+ // These fields correspond to the accessors of ContentSettingImageModel.
+diff --git a/components/content_settings/browser/content_settings_manager_impl.cc b/components/content_settings/browser/content_settings_manager_impl.cc
+--- a/components/content_settings/browser/content_settings_manager_impl.cc
++++ b/components/content_settings/browser/content_settings_manager_impl.cc
+@@ -114,6 +114,12 @@ void OnContentBlockedOnUI(
+   PageSpecificContentSettings::ContentBlocked(frame_token, type);
+ }
+ 
++void OnCanvasExtractionPromptRequestedOnUI(
++    const content::GlobalRenderFrameHostToken& frame_token) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  PageSpecificContentSettings::CanvasExtractionPromptRequested(frame_token);
++}
++
+ }  // namespace
+ 
+ ContentSettingsManagerImpl::~ContentSettingsManagerImpl() = default;
+@@ -222,6 +228,15 @@ void ContentSettingsManagerImpl::OnContentBlocked(
+                                 type));
+ }
+ 
++void ContentSettingsManagerImpl::OnCanvasExtractionPromptRequested(
++    const blink::LocalFrameToken& frame_token) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(&OnCanvasExtractionPromptRequestedOnUI,
++                                content::GlobalRenderFrameHostToken(
++                                    render_process_id_, frame_token)));
++}
++
+ ContentSettingsManagerImpl::ContentSettingsManagerImpl(
+     content::ChildProcessId render_process_id,
+     std::unique_ptr<Delegate> delegate,
+diff --git a/components/content_settings/browser/content_settings_manager_impl.h b/components/content_settings/browser/content_settings_manager_impl.h
+--- a/components/content_settings/browser/content_settings_manager_impl.h
++++ b/components/content_settings/browser/content_settings_manager_impl.h
+@@ -85,6 +85,8 @@ class ContentSettingsManagerImpl
+                           base::OnceCallback<void(bool)> callback) override;
+   void OnContentBlocked(const blink::LocalFrameToken& frame_token,
+                         ContentSettingsType type) override;
++  void OnCanvasExtractionPromptRequested(
++      const blink::LocalFrameToken& frame_token) override;
+ 
+  private:
+   ContentSettingsManagerImpl(content::ChildProcessId render_process_id,
+diff --git a/components/content_settings/browser/page_specific_content_settings.cc b/components/content_settings/browser/page_specific_content_settings.cc
+--- a/components/content_settings/browser/page_specific_content_settings.cc
++++ b/components/content_settings/browser/page_specific_content_settings.cc
+@@ -246,6 +246,28 @@ bool IsThirdPartyCookieDetails(const content::CookieAccessDetails& details) {
+          !details.site_for_cookies.IsFirstParty(details.url);
+ }
+ 
++// Sends the renderer content setting rules, filtered by the URL of the
++// outermost main frame, to `rfh`. Used at commit time and, for the davidium
++// canvas rules, whenever the setting changes while the page is open.
++void SendRendererContentSettingRules(
++    HostContentSettingsMap* map,
++    PageSpecificContentSettings::Delegate* delegate,
++    content::RenderFrameHost* rfh,
++    const GURL& outermost_main_frame_url) {
++  RendererContentSettingRules rules;
++  content_settings::GetRendererContentSettingRules(map, &rules);
++  delegate->SetDefaultRendererContentSettingRules(rfh, &rules);
++  rules.FilterRulesByOutermostMainFrameURL(outermost_main_frame_url);
++
++  mojo::AssociatedRemote<content_settings::mojom::ContentSettingsAgent> agent;
++  rfh->GetRemoteAssociatedInterfaces()->GetInterface(&agent);
++  // TODO(crbug.com/40172977): We shouldn't be sending the primary patterns here
++  // because: a) we have already filtered based on them and they are not needed
++  // in the renderer, and b) they could leak the embedder origin to embedded
++  // pages like fenced frames.
++  agent->SendRendererContentSettingRules(std::move(rules));
++}
++
+ }  // namespace
+ 
+ InflightNavigationContentSettings::InflightNavigationContentSettings(
+@@ -445,9 +467,6 @@ void WebContentsHandler::ReadyToCommitNavigation(
+     content::NavigationHandle* navigation_handle) {
+   content::RenderFrameHost* rfh = navigation_handle->GetRenderFrameHost();
+ 
+-  RendererContentSettingRules rules;
+-  content_settings::GetRendererContentSettingRules(map_, &rules);
+-  delegate()->SetDefaultRendererContentSettingRules(rfh, &rules);
+   const GURL& primary_url =
+       navigation_handle->GetParentFrameOrOuterDocument()
+           ? navigation_handle->GetParentFrameOrOuterDocument()
+@@ -455,15 +474,7 @@ void WebContentsHandler::ReadyToCommitNavigation(
+                 ->GetLastCommittedURL()
+           : navigation_handle->GetURL();
+ 
+-  rules.FilterRulesByOutermostMainFrameURL(primary_url);
+-
+-  mojo::AssociatedRemote<content_settings::mojom::ContentSettingsAgent> agent;
+-  rfh->GetRemoteAssociatedInterfaces()->GetInterface(&agent);
+-  // TODO(crbug.com/40172977): We shouldn't be sending the primary patterns here
+-  // because: a) we have already filtered based on them and they are not needed
+-  // in the renderer, and b) they could leak the embedder origin to embedded
+-  // pages like fenced frames.
+-  agent->SendRendererContentSettingRules(std::move(rules));
++  SendRendererContentSettingRules(map_, delegate(), rfh, primary_url);
+ 
+   const GURL& secondary_url = navigation_handle->GetURL();
+ 
+@@ -828,6 +839,22 @@ void PageSpecificContentSettings::ContentBlocked(
+   }
+ }
+ 
++// static
++void PageSpecificContentSettings::CanvasExtractionPromptRequested(
++    const content::GlobalRenderFrameHostToken& frame_token) {
++  content::RenderFrameHost* rfh =
++      content::RenderFrameHost::FromFrameToken(frame_token);
++  if (DelayUntilCommitIfNecessary(
++          rfh, &PageSpecificContentSettings::CanvasExtractionPromptRequested,
++          frame_token)) {
++    return;
++  }
++  PageSpecificContentSettings* settings = GetForFrame(rfh);
++  if (settings) {
++    settings->OnCanvasExtractionPromptRequested();
++  }
++}
++
+ // static
+ void PageSpecificContentSettings::SharedWorkerAccessed(
+     int render_process_id,
+@@ -1000,6 +1027,27 @@ void PageSpecificContentSettings::OnContentBlocked(ContentSettingsType type) {
+   }
+ }
+ 
++void PageSpecificContentSettings::OnCanvasExtractionPromptRequested() {
++  if (freeze_indicators_ || davidium_canvas_prompt_requested_) {
++    return;
++  }
++  davidium_canvas_prompt_requested_ = true;
++  // The icon is shown by OnContentBlocked(DAVIDIUM_CANVAS_EXTRACTION); this
++  // only makes the image model open the bubble, so refresh the location bar.
++  MaybeUpdateLocationBar();
++}
++
++void PageSpecificContentSettings::UpdateDavidiumCanvasRulesInFrames(
++    const GURL& outermost_main_frame_url) {
++  page().GetMainDocument().ForEachRenderFrameHost(
++      [&](content::RenderFrameHost* rfh) {
++        if (rfh->IsRenderFrameLive()) {
++          SendRendererContentSettingRules(map_, delegate_, rfh,
++                                          outermost_main_frame_url);
++        }
++      });
++}
++
+ void PageSpecificContentSettings::OnContentAllowed(ContentSettingsType type) {
+   DCHECK(type != ContentSettingsType::MEDIASTREAM_MIC &&
+          type != ContentSettingsType::MEDIASTREAM_CAMERA)
+@@ -1401,6 +1449,12 @@ void PageSpecificContentSettings::OnContentSettingChanged(
+   ContentSettingsStatus& status = content_settings_status_[content_type];
+   auto* info = PermissionSettingsRegistry::GetInstance()->Get(content_type);
+ 
++  if (content_type == ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION) {
++    // Already-open frames keep their renderer-side rules until they are sent
++    // again; do it now so the user's choice applies without a reload.
++    UpdateDavidiumCanvasRulesInFrames(current_url);
++  }
++
+   switch (content_type) {
+     case ContentSettingsType::MEDIASTREAM_MIC:
+     case ContentSettingsType::MEDIASTREAM_CAMERA: {
+@@ -1453,6 +1507,7 @@ void PageSpecificContentSettings::OnContentSettingChanged(
+ #if BUILDFLAG(IS_WIN)
+     case ContentSettingsType::PROTECTED_MEDIA_IDENTIFIER:
+ #endif
++    case ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION:
+     case ContentSettingsType::SENSORS: {
+       // Geolocation and Notification falls through to this logic.
+       PermissionSetting setting =
+diff --git a/components/content_settings/browser/page_specific_content_settings.h b/components/content_settings/browser/page_specific_content_settings.h
+--- a/components/content_settings/browser/page_specific_content_settings.h
++++ b/components/content_settings/browser/page_specific_content_settings.h
+@@ -284,6 +284,11 @@ class PageSpecificContentSettings
+       const content::GlobalRenderFrameHostToken& frame_token,
+       ContentSettingsType type);
+ 
++  // davidium: called when the renderer withheld canvas pixels while handling a
++  // user gesture, so the location bar should open the canvas bubble itself.
++  static void CanvasExtractionPromptRequested(
++      const content::GlobalRenderFrameHostToken& frame_token);
++
+   // Called when a specific Shared Worker was accessed.
+   static void SharedWorkerAccessed(
+       int render_process_id,
+@@ -358,6 +363,12 @@ class PageSpecificContentSettings
+     return geolocation_was_just_granted_on_site_level_;
+   }
+ 
++  // davidium: whether a canvas read-back happened during a user gesture while
++  // the site was not allowed. Used to auto-open the canvas bubble.
++  bool davidium_canvas_prompt_requested() const {
++    return davidium_canvas_prompt_requested_;
++  }
++
+   // Called when notifications are blocked because the system level permission
+   // for a PWA is denied, to auto-open the blocked-on-system-level indicator's
+   // bubble. This is currently only possible/used on macOS.
+@@ -398,6 +409,11 @@ class PageSpecificContentSettings
+ 
+   void OnContentBlocked(ContentSettingsType type);
+   void OnContentAllowed(ContentSettingsType type);
++  void OnCanvasExtractionPromptRequested();
++
++  // davidium: sends the current canvas rules to every frame of this page, so
++  // an Allow or Block takes effect without a reload.
++  void UpdateDavidiumCanvasRulesInFrames(const GURL& outermost_main_frame_url);
+ 
+   // Call when a two-site permission was prompted or modified in order to
+   // display a ContentSettingsImageModel icon.
+@@ -679,6 +695,9 @@ class PageSpecificContentSettings
+   bool mic_was_just_granted_on_site_level_ = false;
+   bool geolocation_was_just_granted_on_site_level_ = false;
+ 
++  // davidium: see davidium_canvas_prompt_requested().
++  bool davidium_canvas_prompt_requested_ = false;
++
+   bool notifications_was_denied_because_of_system_permission_ = false;
+ 
+   // The time when the media indicator was displayed.
+diff --git a/components/content_settings/common/content_settings_manager.mojom b/components/content_settings/common/content_settings_manager.mojom
+--- a/components/content_settings/common/content_settings_manager.mojom
++++ b/components/content_settings/common/content_settings_manager.mojom
+@@ -55,4 +55,12 @@ interface ContentSettingsManager {
+   // user's content settings.
+   OnContentBlocked(blink.mojom.LocalFrameToken frame_token,
+                    ContentSettingsType type);
++
++  // davidium: a canvas read-back was withheld while the page was handling a
++  // user gesture, so the location bar should open the canvas permission bubble
++  // instead of only showing its icon (Tor Browser: the
++  // "canvas-permissions-prompt" notification with hidePermissionDoorhanger
++  // false, CanvasUtils.cpp IsImageExtractionAllowed_impl). The icon itself is
++  // requested with OnContentBlocked(DAVIDIUM_CANVAS_EXTRACTION).
++  OnCanvasExtractionPromptRequested(blink.mojom.LocalFrameToken frame_token);
+ };
+diff --git a/components/content_settings/core/browser/content_settings_registry.cc b/components/content_settings/core/browser/content_settings_registry.cc
+--- a/components/content_settings/core/browser/content_settings_registry.cc
++++ b/components/content_settings/core/browser/content_settings_registry.cc
+@@ -837,6 +837,22 @@ void ContentSettingsRegistry::Init() {
+            WebsiteSettingsRegistry::DESKTOP,
+            ContentSettingsInfo::INHERIT_IN_INCOGNITO,
+            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
++
++  // davidium: canvas read-back permission, keyed by the top-level site, like
++  // Tor Browser's "canvas" permission (CanvasUtils.cpp,
++  // GetCanvasExtractDataPermission). ASK means placeholder data plus an offer
++  // in the location bar. An allow exception is not copied to private windows
++  // (INHERIT_IF_LESS_PERMISSIVE), so allowing a site never reaches them.
++  Register(ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION,
++           "davidium-canvas-extraction", CONTENT_SETTING_ASK,
++           WebsiteSettingsInfo::UNSYNCABLE,
++           /*allowlisted_primary_schemes=*/{},
++           /*valid_settings=*/
++           {CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK, CONTENT_SETTING_ASK},
++           WebsiteSettingsInfo::TOP_ORIGIN_ONLY_SCOPE,
++           WebsiteSettingsRegistry::DESKTOP,
++           ContentSettingsInfo::INHERIT_IF_LESS_PERMISSIVE,
++           PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
+ }
+ 
+ void ContentSettingsRegistry::Register(
+diff --git a/components/content_settings/core/browser/content_settings_utils.cc b/components/content_settings/core/browser/content_settings_utils.cc
+--- a/components/content_settings/core/browser/content_settings_utils.cc
++++ b/components/content_settings/core/browser/content_settings_utils.cc
+@@ -133,6 +133,10 @@ PatternPair ParsePatternString(const std::string& pattern_str) {
+ 
+ void GetRendererContentSettingRules(const HostContentSettingsMap* map,
+                                     RendererContentSettingRules* rules) {
++  // davidium: the renderer reads this to decide canvas read-backs without an
++  // IPC per read.
++  rules->davidium_canvas_extraction_rules = map->GetSettingsForOneType(
++      ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION);
+ #if !BUILDFLAG(IS_IOS)
+   rules->mixed_content_rules =
+       map->GetSettingsForOneType(ContentSettingsType::MIXEDSCRIPT);
+diff --git a/components/content_settings/core/common/content_settings.cc b/components/content_settings/core/common/content_settings.cc
+--- a/components/content_settings/core/common/content_settings.cc
++++ b/components/content_settings/core/common/content_settings.cc
+@@ -109,12 +109,15 @@ bool RendererContentSettingRules::IsRendererContentSetting(
+          content_type == ContentSettingsType::JAVASCRIPT ||
+          content_type == ContentSettingsType::POPUPS ||
+          content_type == ContentSettingsType::MIXEDSCRIPT ||
+-         content_type == ContentSettingsType::AUTO_DARK_WEB_CONTENT;
++         content_type == ContentSettingsType::AUTO_DARK_WEB_CONTENT ||
++         content_type == ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION;
+ }
+ 
+ void RendererContentSettingRules::FilterRulesByOutermostMainFrameURL(
+     const GURL& outermost_main_frame_url) {
+   FilterRulesForType(mixed_content_rules, outermost_main_frame_url);
++  FilterRulesForType(davidium_canvas_extraction_rules,
++                     outermost_main_frame_url);
+ }
+ 
+ RendererContentSettingRules::RendererContentSettingRules() = default;
+@@ -136,6 +139,22 @@ RendererContentSettingRules& RendererContentSettingRules::operator=(
+ bool RendererContentSettingRules::operator==(
+     const RendererContentSettingRules& other) const = default;
+ 
++ContentSetting RendererContentSettingRules::GetDavidiumCanvasExtractionSetting()
++    const {
++  // The browser sends the rules whose primary pattern matches the top-level
++  // site, most specific first (the default rule is last), so the first rule is
++  // the effective one. The secondary pattern of this type is always a wildcard
++  // (TOP_ORIGIN_ONLY_SCOPE).
++  for (const ContentSettingPatternSource& rule :
++       davidium_canvas_extraction_rules) {
++    if (rule.IsExpired()) {
++      continue;
++    }
++    return rule.GetContentSetting();
++  }
++  return CONTENT_SETTING_ASK;
++}
++
+ content_settings::SettingInfo::SettingInfo() = default;
+ content_settings::SettingInfo& content_settings::SettingInfo::operator=(
+     SettingInfo&& other) = default;
+diff --git a/components/content_settings/core/common/content_settings.h b/components/content_settings/core/common/content_settings.h
+--- a/components/content_settings/core/common/content_settings.h
++++ b/components/content_settings/core/common/content_settings.h
+@@ -118,7 +118,17 @@ struct RendererContentSettingRules {
+ 
+   bool operator==(const RendererContentSettingRules& other) const;
+ 
++  // davidium: the effective canvas read-back setting of the top-level site,
++  // CONTENT_SETTING_ASK if there is no rule.
++  ContentSetting GetDavidiumCanvasExtractionSetting() const;
++
+   ContentSettingsForOneType mixed_content_rules;
++
++  // davidium: rules of ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION. After
++  // FilterRulesByOutermostMainFrameURL() only the rules whose primary pattern
++  // matches the top-level site remain, most specific first, ending with the
++  // default rule.
++  ContentSettingsForOneType davidium_canvas_extraction_rules;
+ };
+ 
+ namespace content_settings {
+diff --git a/components/content_settings/core/common/content_settings.mojom b/components/content_settings/core/common/content_settings.mojom
+--- a/components/content_settings/core/common/content_settings.mojom
++++ b/components/content_settings/core/common/content_settings.mojom
+@@ -87,4 +87,6 @@ struct ContentSettingPatternSource {
+ // TODO(crbug.com/40282541): This should be removed.
+ struct RendererContentSettingRules {
+   array<ContentSettingPatternSource> mixed_content_rules;
++  // davidium: ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION rules.
++  array<ContentSettingPatternSource> davidium_canvas_extraction_rules;
+ };
+diff --git a/components/content_settings/core/common/content_settings_mojom_traits.cc b/components/content_settings/core/common/content_settings_mojom_traits.cc
+--- a/components/content_settings/core/common/content_settings_mojom_traits.cc
++++ b/components/content_settings/core/common/content_settings_mojom_traits.cc
+@@ -118,7 +118,9 @@ bool StructTraits<content_settings::mojom::RendererContentSettingRulesDataView,
+                   RendererContentSettingRules>::
+     Read(content_settings::mojom::RendererContentSettingRulesDataView data,
+          RendererContentSettingRules* out) {
+-  return data.ReadMixedContentRules(&out->mixed_content_rules);
++  return data.ReadMixedContentRules(&out->mixed_content_rules) &&
++         data.ReadDavidiumCanvasExtractionRules(
++             &out->davidium_canvas_extraction_rules);
+ }
+ 
+ }  // namespace mojo
+diff --git a/components/content_settings/core/common/content_settings_mojom_traits.h b/components/content_settings/core/common/content_settings_mojom_traits.h
+--- a/components/content_settings/core/common/content_settings_mojom_traits.h
++++ b/components/content_settings/core/common/content_settings_mojom_traits.h
+@@ -190,6 +190,11 @@ struct StructTraits<
+     return r.mixed_content_rules;
+   }
+ 
++  static const std::vector<ContentSettingPatternSource>&
++  davidium_canvas_extraction_rules(const RendererContentSettingRules& r) {
++    return r.davidium_canvas_extraction_rules;
++  }
++
+   static bool Read(
+       content_settings::mojom::RendererContentSettingRulesDataView data,
+       RendererContentSettingRules* out);
+diff --git a/components/content_settings/core/common/content_settings_mojom_traits_unittest.cc b/components/content_settings/core/common/content_settings_mojom_traits_unittest.cc
+--- a/components/content_settings/core/common/content_settings_mojom_traits_unittest.cc
++++ b/components/content_settings/core/common/content_settings_mojom_traits_unittest.cc
+@@ -13,6 +13,7 @@
+ #include "components/content_settings/core/common/content_settings_enums.mojom-shared.h"
+ #include "components/content_settings/core/common/content_settings_metadata.h"
+ #include "components/content_settings/core/common/content_settings_pattern.h"
++#include "components/content_settings/core/common/content_settings_utils.h"
+ #include "mojo/public/cpp/test_support/test_utils.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+@@ -118,6 +119,19 @@ TEST(ContentSettingsTraitsTest, Roundtrips_RendererContentSettingRules) {
+       ContentSettingsPattern::FromString("https://mixed-content.com:*");
+   original.mixed_content_rules = {source};
+ 
++  // davidium: the canvas rules travel with the others, and the first rule is
++  // the effective setting.
++  ContentSettingPatternSource canvas_allow;
++  canvas_allow.primary_pattern =
++      ContentSettingsPattern::FromString("https://canvas.example:*");
++  canvas_allow.setting_value =
++      content_settings::ContentSettingToValue(CONTENT_SETTING_ALLOW);
++  ContentSettingPatternSource canvas_default;
++  canvas_default.primary_pattern = ContentSettingsPattern::Wildcard();
++  canvas_default.setting_value =
++      content_settings::ContentSettingToValue(CONTENT_SETTING_ASK);
++  original.davidium_canvas_extraction_rules = {canvas_allow, canvas_default};
++
+   RendererContentSettingRules round_tripped;
+ 
+   EXPECT_TRUE(mojo::test::SerializeAndDeserialize<
+@@ -125,6 +139,13 @@ TEST(ContentSettingsTraitsTest, Roundtrips_RendererContentSettingRules) {
+       original, round_tripped));
+ 
+   EXPECT_EQ(original, round_tripped);
++  EXPECT_EQ(CONTENT_SETTING_ALLOW,
++            round_tripped.GetDavidiumCanvasExtractionSetting());
++}
++
++TEST(ContentSettingsTraitsTest, DavidiumCanvasExtractionSettingDefaultsToAsk) {
++  RendererContentSettingRules rules;
++  EXPECT_EQ(CONTENT_SETTING_ASK, rules.GetDavidiumCanvasExtractionSetting());
+ }
+ 
+ }  // namespace mojo
+diff --git a/components/content_settings/core/common/content_settings_types.mojom b/components/content_settings/core/common/content_settings_types.mojom
+--- a/components/content_settings/core/common/content_settings_types.mojom
++++ b/components/content_settings/core/common/content_settings_types.mojom
+@@ -483,5 +483,15 @@ enum ContentSettingsType {
+ 
+   // Stores allowlist decisions for Suspicious Site Warnings.
+   SUSPICIOUS_SITE_WARNING_DATA,
++
++  // davidium: whether a site may read back canvas pixels (toDataURL, toBlob,
++  // convertToBlob, getImageData, WebGL readPixels). Possible values:
++  // - ASK: read-backs return random placeholder data and the location bar
++  //   offers to allow the site (default).
++  // - ALLOW: read-backs return the real pixels.
++  // - BLOCK: read-backs return placeholder data and nothing is offered.
++  // Tor Browser: the "canvas" permission (CanvasUtils.cpp,
++  // PERMISSION_CANVAS_EXTRACT_DATA).
++  DAVIDIUM_CANVAS_EXTRACTION,
+ };
+ // LINT.ThenChange(//components/content_settings/core/common/content_settings_uma_constants.h:kContentSettingsTypeToHistogramValue)
+diff --git a/components/content_settings/core/common/content_settings_uma_constants.h b/components/content_settings/core/common/content_settings_uma_constants.h
+--- a/components/content_settings/core/common/content_settings_uma_constants.h
++++ b/components/content_settings/core/common/content_settings_uma_constants.h
+@@ -171,6 +171,7 @@ inline constexpr auto kContentSettingsTypeToHistogramValue =
+         {ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS, 145},
+         {ContentSettingsType::INLINE_CUE_MENU, 146},
+         {ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA, 147},
++        {ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, 148},
+ 
+         // As mentioned at the top, please don't forget to update ContentType in
+         // enums.xml when you add entries here!
+diff --git a/components/content_settings/renderer/content_settings_agent_impl.cc b/components/content_settings/renderer/content_settings_agent_impl.cc
+--- a/components/content_settings/renderer/content_settings_agent_impl.cc
++++ b/components/content_settings/renderer/content_settings_agent_impl.cc
+@@ -100,6 +100,15 @@ ContentSettingsAgentImpl::ContentSettingsAgentImpl(
+     ContentSettingsAgentImpl* parent =
+         ContentSettingsAgentImpl::Get(main_frame);
+     allow_running_insecure_content_ = parent->allow_running_insecure_content_;
++    // davidium: a frame that commits in the renderer without
++    // ReadyToCommitNavigation (a script-created about:blank iframe) never
++    // receives rules from the browser. The rules are already filtered by the
++    // outermost main frame URL, so the copy keeps the canvas permission of the
++    // top-level site (an ALLOWed site is not blocked inside such a frame).
++    if (parent->content_setting_rules_) {
++      content_setting_rules_ = std::make_unique<RendererContentSettingRules>(
++          *parent->content_setting_rules_);
++    }
+   }
+ }
+ 
+@@ -375,6 +384,36 @@ bool ContentSettingsAgentImpl::ShouldAutoupgradeMixedContent() {
+   return true;
+ }
+ 
++blink::WebContentSettingsClient::CanvasExtractionSetting
++ContentSettingsAgentImpl::GetCanvasExtractionSetting() {
++  if (!content_setting_rules_) {
++    return CanvasExtractionSetting::kAsk;
++  }
++  switch (content_setting_rules_->GetDavidiumCanvasExtractionSetting()) {
++    case CONTENT_SETTING_ALLOW:
++      return CanvasExtractionSetting::kAllow;
++    case CONTENT_SETTING_BLOCK:
++      return CanvasExtractionSetting::kBlock;
++    default:
++      return CanvasExtractionSetting::kAsk;
++  }
++}
++
++void ContentSettingsAgentImpl::DidBlockCanvasExtraction(
++    bool handling_user_gesture) {
++  // Tor Browser: CanvasUtils.cpp IsImageExtractionAllowed_impl always shows
++  // the address bar icon and shows the doorhanger only for reads made while
++  // handling user input (hidePermissionDoorhanger). DidBlockContentType sends
++  // one OnContentBlocked per document, so a page that reads in a loop does not
++  // flood the browser.
++  DidBlockContentType(ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION);
++  if (handling_user_gesture && !canvas_extraction_prompt_requested_) {
++    canvas_extraction_prompt_requested_ = true;
++    GetContentSettingsManager().OnCanvasExtractionPromptRequested(
++        render_frame()->GetWebFrame()->GetLocalFrameToken());
++  }
++}
++
+ RendererContentSettingRules*
+ ContentSettingsAgentImpl::GetRendererContentSettingRules() {
+   return content_setting_rules_.get();
+@@ -395,6 +434,7 @@ void ContentSettingsAgentImpl::DidNotAllowImage() {
+ 
+ void ContentSettingsAgentImpl::ClearBlockedContentSettings() {
+   content_blocked_.clear();
++  canvas_extraction_prompt_requested_ = false;
+   cached_storage_permissions_.clear();
+ }
+ 
+diff --git a/components/content_settings/renderer/content_settings_agent_impl.h b/components/content_settings/renderer/content_settings_agent_impl.h
+--- a/components/content_settings/renderer/content_settings_agent_impl.h
++++ b/components/content_settings/renderer/content_settings_agent_impl.h
+@@ -83,6 +83,8 @@ class ContentSettingsAgentImpl
+   bool AllowRunningInsecureContent(bool allowed_per_settings,
+                                    const blink::WebURL& url) override;
+   bool ShouldAutoupgradeMixedContent() override;
++  CanvasExtractionSetting GetCanvasExtractionSetting() override;
++  void DidBlockCanvasExtraction(bool handling_user_gesture) override;
+ 
+   bool allow_running_insecure_content() const {
+     return allow_running_insecure_content_;
+@@ -136,6 +138,10 @@ class ContentSettingsAgentImpl
+   // Stores if images, scripts, and plugins have actually been blocked.
+   base::flat_set<ContentSettingsType> content_blocked_;
+ 
++  // davidium: whether the browser was already asked to open the canvas bubble
++  // for the current document.
++  bool canvas_extraction_prompt_requested_ = false;
++
+   // Caches the result of AllowStorageAccess.
+   using StoragePermissionsKey = std::pair<url::Origin, StorageType>;
+ 
+diff --git a/components/content_settings/renderer/content_settings_agent_impl_browsertest.cc b/components/content_settings/renderer/content_settings_agent_impl_browsertest.cc
+--- a/components/content_settings/renderer/content_settings_agent_impl_browsertest.cc
++++ b/components/content_settings/renderer/content_settings_agent_impl_browsertest.cc
+@@ -80,6 +80,8 @@ class MockContentSettingsManagerImpl : public mojom::ContentSettingsManager {
+     ++log_->on_content_blocked_count;
+     log_->on_content_blocked_type = type;
+   }
++  void OnCanvasExtractionPromptRequested(
++      const blink::LocalFrameToken& frame_token) override {}
+ 
+  private:
+   raw_ptr<Log> log_;
+diff --git a/third_party/blink/public/platform/web_content_settings_client.h b/third_party/blink/public/platform/web_content_settings_client.h
+--- a/third_party/blink/public/platform/web_content_settings_client.h
++++ b/third_party/blink/public/platform/web_content_settings_client.h
+@@ -69,6 +69,24 @@ class WebContentSettingsClient {
+   // frame.
+   virtual bool ShouldAutoupgradeMixedContent() { return true; }
+ 
++  // davidium: the per-site canvas read-back permission of the top-level site,
++  // pushed by the browser together with the other renderer content setting
++  // rules (ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION). kAsk is the
++  // default: pixels stay hidden and the user can allow the site. Safe to call
++  // from the thread the client lives on, including worker threads.
++  enum class CanvasExtractionSetting { kAsk, kAllow, kBlock };
++  virtual CanvasExtractionSetting GetCanvasExtractionSetting() {
++    return CanvasExtractionSetting::kAsk;
++  }
++
++  // davidium: a canvas read-back returned placeholder data because the site is
++  // not allowed (setting kAsk). `handling_user_gesture` is true if the frame
++  // has transient user activation, in which case the browser may open the
++  // allow bubble by itself; otherwise it only shows the location bar icon.
++  // Called on every blocked read; implementations send at most one message to
++  // the browser per document.
++  virtual void DidBlockCanvasExtraction(bool handling_user_gesture) {}
++
+   virtual ~WebContentSettingsClient() = default;
+ };
+ 
+diff --git a/third_party/blink/renderer/core/svg/davidium_policy.cc b/third_party/blink/renderer/core/svg/davidium_policy.cc
+--- a/third_party/blink/renderer/core/svg/davidium_policy.cc
++++ b/third_party/blink/renderer/core/svg/davidium_policy.cc
+@@ -10,9 +10,14 @@
+ #include "base/compiler_specific.h"
+ #include "base/rand_util.h"
+ #include "base/strings/string_number_conversions.h"
++#include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
++#include "third_party/blink/public/platform/web_content_settings_client.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/workers/worker_global_scope.h"
+ #include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+@@ -78,6 +83,57 @@ bool IsPrivilegedDocument(const Document& document) {
+          IsPrivilegedUrl(document.Url());
+ }
+ 
++// The origin of the top-level frame an execution context belongs to, or null
++// if there is none (shared and service workers). Used to tell third-party
++// frames from first-party ones, as Tor Browser does with
++// WindowContext::GetIsThirdPartyWindow / WorkerPrivate::IsThirdPartyContext.
++const SecurityOrigin* TopLevelSecurityOrigin(const ExecutionContext* context) {
++  if (const auto* window = DynamicTo<LocalDOMWindow>(context)) {
++    const LocalFrame* frame = window->GetFrame();
++    if (!frame) {
++      return nullptr;
++    }
++    return frame->Tree().Top().GetSecurityContext()->GetSecurityOrigin();
++  }
++  if (const auto* worker = DynamicTo<WorkerGlobalScope>(context)) {
++    return worker->top_level_frame_security_origin();
++  }
++  return nullptr;
++}
++
++// The content settings client of the frame (window) or of the worker thread.
++// The pointer is only valid on the thread of `context`, like the context.
++WebContentSettingsClient* ContentSettingsClientOf(
++    const ExecutionContext* context) {
++  if (const auto* window = DynamicTo<LocalDOMWindow>(context)) {
++    LocalFrame* frame = window->GetFrame();
++    return frame ? frame->GetContentSettingsClient() : nullptr;
++  }
++  if (const auto* worker = DynamicTo<WorkerGlobalScope>(context)) {
++    return worker->ContentSettingsClient();
++  }
++  return nullptr;
++}
++
++// True while the frame has transient user activation, Blink's equivalent of
++// Tor Browser's dom::UserActivation::IsHandlingUserInput() in
++// CanvasUtils.cpp IsImageExtractionAllowed_impl. Workers never have it (Tor
++// Browser: `!NS_IsMainThread() || !IsHandlingUserInput()`).
++bool IsHandlingUserGesture(const ExecutionContext* context) {
++  const auto* window = DynamicTo<LocalDOMWindow>(context);
++  return window && LocalFrame::HasTransientUserActivation(window->GetFrame());
++}
++
++// Console messages are deduplicated by the console (discard_duplicates), so a
++// page that reads canvas data in a loop logs each message once.
++void ReportCanvasExtraction(const ExecutionContext* context,
++                            const String& message) {
++  const_cast<ExecutionContext*>(context)->AddConsoleMessage(
++      mojom::blink::ConsoleMessageSource::kSecurity,
++      mojom::blink::ConsoleMessageLevel::kWarning, message,
++      /*discard_duplicates=*/true);
++}
++
+ }  // namespace
+ 
+ int SecurityLevel() {
+@@ -134,14 +190,68 @@ bool IsCanvasExtractionBlocked(const ExecutionContext* context) {
+   if (!RuntimeEnabledFeatures::DavidiumCanvasExtractionProtectionEnabled()) {
+     return false;
+   }
+-  // Tor Browser: nsRFPService / RFPTargets.inc (CanvasImageExtractionPrompt,
+-  // CanvasExtractionBeforeUserInputIsBlocked,
+-  // CanvasExtractionFromThirdPartiesIsBlocked) and CanvasUtils.cpp
+-  // IsImageExtractionAllowed(): everything but the browser's own pages and
+-  // extensions gets placeholder data until the user allows the site in a
+-  // permission prompt. davidium has no such prompt yet, so there is no
+-  // "allowed" path here: web content is always blocked.
+-  return !IsPrivilegedContext(context);
++  // Tor Browser: CanvasUtils.cpp IsImageExtractionAllowed_impl() with the RFP
++  // targets CanvasImageExtractionPrompt,
++  // CanvasExtractionBeforeUserInputIsBlocked and
++  // CanvasExtractionFromThirdPartiesIsBlocked (all three are on under
++  // privacy.resistFingerprinting, RFPTargets.inc / nsRFPService.cpp
++  // IsTargetActiveForMode). Same order of checks:
++  if (!context) {
++    return true;  // "Don't proceed if we don't have a document or JS context".
++  }
++  // 1. The browser's own pages and extensions are never restricted
++  //    (IsUnrestrictedPrincipal).
++  if (IsPrivilegedContext(context)) {
++    return false;
++  }
++  const SecurityOrigin* origin = context->GetSecurityOrigin();
++  const String origin_string =
++      origin ? origin->ToString() : String("unknown");
++
++  // 2. Third parties are blocked without a prompt, whatever the setting of
++  //    the top-level site is. A worker uses the top-level origin of the
++  //    document that created it; a shared or service worker has none and
++  //    simply has no allow rule (below).
++  const SecurityOrigin* top_origin = TopLevelSecurityOrigin(context);
++  if (origin && top_origin && !top_origin->IsSameSiteWith(origin)) {
++    ReportCanvasExtraction(context,
++                           "Blocked " + origin_string +
++                               " third party from extracting canvas data.");
++    return true;
++  }
++
++  // 3. The per-site permission: allow returns real pixels, block returns
++  //    placeholder data without any prompt (nsIPermissionManager
++  //    ALLOW_ACTION / DENY_ACTION). The rule was pushed by the browser, so
++  //    there is no IPC here. Without a client (frames the browser does not
++  //    manage) nothing can be allowed.
++  WebContentSettingsClient* client = ContentSettingsClientOf(context);
++  const WebContentSettingsClient::CanvasExtractionSetting setting =
++      client ? client->GetCanvasExtractionSetting()
++             : WebContentSettingsClient::CanvasExtractionSetting::kAsk;
++  switch (setting) {
++    case WebContentSettingsClient::CanvasExtractionSetting::kAllow:
++      return false;
++    case WebContentSettingsClient::CanvasExtractionSetting::kBlock:
++      return true;
++    case WebContentSettingsClient::CanvasExtractionSetting::kAsk:
++      break;
++  }
++
++  // 4. Not decided yet: block, log, and let the browser show its icon. The
++  //    bubble opens by itself only when the read happens while handling a
++  //    user gesture; reads without one (a page that fingerprints on load) only
++  //    get the icon, as in Tor Browser (hidePermissionDoorhanger).
++  const bool handling_user_gesture = IsHandlingUserGesture(context);
++  ReportCanvasExtraction(
++      context, "Blocked " + origin_string + " from extracting canvas data" +
++                   (handling_user_gesture
++                        ? " but prompting the user."
++                        : " because no user input was detected."));
++  if (client) {
++    client->DidBlockCanvasExtraction(handling_user_gesture);
++  }
++  return true;
+ }
+ 
+ void FillCanvasPlaceholder(base::span<uint8_t> buffer) {
+diff --git a/third_party/blink/renderer/core/svg/davidium_policy.h b/third_party/blink/renderer/core/svg/davidium_policy.h
+--- a/third_party/blink/renderer/core/svg/davidium_policy.h
++++ b/third_party/blink/renderer/core/svg/davidium_policy.h
+@@ -64,8 +64,12 @@ CORE_EXPORT bool IsSVGImageDisabled(const KURL& image_url);
+ // Tor Browser RFP targets CanvasImageExtractionPrompt,
+ // CanvasExtractionBeforeUserInputIsBlocked and
+ // CanvasExtractionFromThirdPartiesIsBlocked (RFPTargets.inc): web content
+-// cannot read canvas pixels back. True means: return placeholder data instead
+-// of the real pixels. `context` may be null (then it is blocked).
++// cannot read canvas pixels back unless the user allowed the top-level site
++// (ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, read through
++// WebContentSettingsClient). True means: return placeholder data instead of
++// the real pixels. `context` may be null (then it is blocked). Besides
++// deciding, this logs to the console and tells the browser to offer the
++// permission (once per document), so call it only for a real read-back.
+ CORE_EXPORT bool IsCanvasExtractionBlocked(const ExecutionContext* context);
+ 
+ // nsRFPService / GeneratePlaceholderCanvasData.h: the placeholder is 32 random
+diff --git a/tools/metrics/histograms/enums.xml b/tools/metrics/histograms/enums.xml
+--- a/tools/metrics/histograms/enums.xml
++++ b/tools/metrics/histograms/enums.xml
+@@ -2379,6 +2379,7 @@ Called by update_net_error_codes.py.-->
+   <int value="145" label="Add Sub Apps without prompts"/>
+   <int value="146" label="Inline cue menu"/>
+   <int value="147" label="Suspicious site warning data"/>
++  <int value="148" label="Davidium canvas extraction"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//components/content_settings/core/common/content_settings_uma_constants.h:kContentSettingsTypeToHistogramValue) -->

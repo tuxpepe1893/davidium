@@ -841,7 +841,7 @@ class Tools:
     def davidium_new_identity(self, args):
         self._require_tor()
         self._settings_call("chrome.send('davidiumNewCircuit'); true")
-        return _text('Tor is restarting with new relays and a new exit node.')
+        return _text('Tor was asked for new circuits (NEWNYM); new connections use new relays.')
 
     def davidium_set_exit_country(self, args):
         self._require_tor()
@@ -979,8 +979,9 @@ TOOL_DEFS = {
                          }, ['tab_id', 'expression']), False),
     'davidium_status': ('Network mode (tor or direct), security level, Tor exit mode, host country '
                         'and Tor bootstrap progress.', _schema(), True),
-    'davidium_new_identity': ('Restart Tor to get new relays and a new exit node. Returns an error '
-                              'in direct (no-Tor) mode.', _schema(), False),
+    'davidium_new_identity': ('Ask Tor for new circuits (NEWNYM), so new connections use new '
+                              'relays and a new exit node. Browser data is not cleared. Returns an '
+                              'error in direct (no-Tor) mode.', _schema(), False),
     'davidium_set_exit_country': (
         'Set where Tor exits: "auto" (same country as this computer, the default), "random", '
         'or a two-letter country code. Falls back to random if the country has no exit relay. '

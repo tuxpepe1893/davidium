@@ -3,7 +3,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 #
-# Builds the davidium Flatpak inside Docker. Nothing runs on the host but docker.
+# Builds the davidium Flatpak inside Docker. flatpak-builder runs in a container;
+# the host only stages files (bash, coreutils, python3) and runs docker.
 # See --help.
 
 set -euo pipefail

@@ -1,0 +1,862 @@
+# Wave 3 (W3B): enforce Tor Browser's common WebGL limits in Blink, hide every WebGPU interface and navigator.deviceMemory, and deny service workers to web content (extensions and browser UI keep them), as in Tor Browser 16.0.
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -59,6 +59,7 @@
+ #include "build/config/chromebox_for_meetings/buildflags.h"  // PLATFORM_CFM
+ #include "chrome/browser/accessibility/caption_settings_dialog.h"
+ #include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/fingerprinting.h"
+ #include "chrome/browser/accessibility/page_colors_controller.h"
+ #include "chrome/browser/actor/actor_commit_deferring_condition.h"
+ #include "chrome/browser/after_startup_task_utils.h"
+@@ -3434,6 +3435,14 @@ ChromeContentBrowserClient::AllowServiceWorker(
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+   GURL first_party_url = top_frame_origin ? top_frame_origin->GetURL() : GURL();
+ 
++  // davidium: Tor Browser has dom.serviceWorkers.enabled=false
++  // (001-base-profile.js). Only extension and browser-UI scopes may use
++  // service workers; every web scope is refused here, which covers
++  // registration, lookup of registrations and controlling of pages.
++  if (!davidium::IsServiceWorkerScopeAllowed(scope)) {
++    return content::AllowServiceWorkerResult::No();
++  }
++
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   // Check if this is an extension-related service worker, and, if so, if it's
+   // allowed (this can return false if, e.g., the extension is disabled).
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
++#include "url/gurl.h"
+ 
+ namespace davidium {
+ 
+@@ -77,6 +78,17 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+                                "RemoveClientHints");
+ }
+ 
++bool IsServiceWorkerScopeAllowed(const GURL& scope) {
++  // Tor Browser: browser/app/profile/001-base-profile.js,
++  // dom.serviceWorkers.enabled=false ("Disable ServiceWorkers by default").
++  // Gecko applies the pref to content only; extension and chrome: documents are
++  // not affected, so the same exemption is made here. The schemes are
++  // extensions::kExtensionScheme, content::kChromeUIScheme and
++  // content::kChromeUIUntrustedScheme, spelled out to avoid new dependencies.
++  return scope.SchemeIs("chrome-extension") || scope.SchemeIs("chrome") ||
++         scope.SchemeIs("chrome-untrusted");
++}
++
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+                                           int security_level) {
+   // Always written, also for level 0, so that a renderer without the switch
+diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/fingerprinting.h
+--- a/chrome/browser/davidium/fingerprinting.h
++++ b/chrome/browser/davidium/fingerprinting.h
+@@ -9,6 +9,8 @@ namespace base {
+ class CommandLine;
+ }
+ 
++class GURL;
++
+ // Tor Browser style fingerprinting resistance and security-level switches.
+ // davidium.cc calls these; the switches themselves are defined here so that
+ // fingerprinting work does not need to touch davidium.cc.
+@@ -24,6 +26,14 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line);
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+                                           int security_level);
+ 
++// Tor Browser 001-base-profile.js sets dom.serviceWorkers.enabled=false, so web
++// pages cannot register or use service workers. Browser process, called from
++// ChromeContentBrowserClient::AllowServiceWorker(). Returns false for every
++// scope except those of extensions (the bundled Manifest V3 extensions use an
++// extension service worker as their background page) and of the browser's own
++// chrome: and chrome-untrusted: pages.
++bool IsServiceWorkerScopeAllowed(const GURL& scope);
++
+ }  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_DAVIDIUM_FINGERPRINTING_H_
+diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.idl b/third_party/blink/renderer/core/frame/navigator_device_memory.idl
+--- a/third_party/blink/renderer/core/frame/navigator_device_memory.idl
++++ b/third_party/blink/renderer/core/frame/navigator_device_memory.idl
+@@ -5,6 +5,10 @@
+ // https://github.com/w3c/device-memory#the-web-exposed-api
+ 
+ interface mixin NavigatorDeviceMemory {
+-    [MeasureAs=NavigatorDeviceMemory,SecureContext]
++    // davidium: Firefox and Tor Browser have no navigator.deviceMemory
++    // (dom/webidl/Navigator.webidl and WorkerNavigator.webidl list no such
++    // attribute), so it is hidden on Navigator and WorkerNavigator.
++    [RuntimeEnabled=DavidiumExposeDeviceMemory, MeasureAs=NavigatorDeviceMemory,
++     SecureContext]
+     readonly attribute float deviceMemory;
+ };
+diff --git a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
+--- a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
++++ b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
+@@ -10,6 +10,7 @@
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+@@ -21,6 +22,18 @@ ServiceWorkerContainer* NavigatorServiceWorker::From(
+   if (!execution_context.GetSecurityOrigin()->CanAccessServiceWorkers()) {
+     return nullptr;
+   }
++  // davidium: Tor Browser has dom.serviceWorkers.enabled=false
++  // (001-base-profile.js), which removes navigator.serviceWorker for web
++  // content. Blink has no per-context way to hide an attribute (see
++  // [ContextEnabled], which can only opt contexts in and needs a hook in the
++  // extension renderer), so web content is treated like a context that may not
++  // use service workers: serviceWorker() below throws the SecurityError
++  // Chromium already uses for opaque origins. Extension and chrome: pages keep
++  // the container. The browser refuses every web scope as well
++  // (ChromeContentBrowserClient::AllowServiceWorker).
++  if (!davidium::IsPrivilegedContext(&execution_context)) {
++    return nullptr;
++  }
+   return ServiceWorkerContainer::From(execution_context);
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.cc b/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.cc
+--- a/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.cc
++++ b/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.cc
+@@ -10,6 +10,7 @@
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
+ #include "third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+@@ -28,6 +29,12 @@ ServiceWorkerContainer* WorkerNavigatorServiceWorker::serviceWorker(
+   if (!execution_context->GetSecurityOrigin()->CanAccessServiceWorkers()) {
+     return nullptr;
+   }
++  // davidium: same rule as NavigatorServiceWorker::From(): dedicated workers of
++  // web pages get no service worker container (Tor Browser,
++  // 001-base-profile.js, dom.serviceWorkers.enabled=false).
++  if (!davidium::IsPrivilegedContext(execution_context)) {
++    return nullptr;
++  }
+ 
+   auto* container = ServiceWorkerContainer::From(*execution_context);
+   CHECK(container);
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -304,6 +304,13 @@ void WebGL2RenderingContextBase::InitializeNewContext() {
+   unpack_skip_images_ = 0;
+ 
+   WebGLRenderingContextBase::InitializeNewContext();
++
++  // davidium: the base class clamps texture_units_ to Tor Browser's
++  // kCommonMaxCombinedTextureImageUnits (WebGLContextValidate.cpp). Keep the
++  // sampler units in step, so bindSampler() fails past the same unit.
++  if (sampler_units_.size() > texture_units_.size()) {
++    sampler_units_.resize(texture_units_.size());
++  }
+ }
+ 
+ void WebGL2RenderingContextBase::bufferData(
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -331,6 +331,33 @@ bool CopyVideoFrameTexturesToGLTextureViaIntermediateSI(
+ constexpr base::TimeDelta kDurationBetweenRestoreAttempts = base::Seconds(1);
+ const int kMaxGLErrorsAllowedToConsole = 256;
+ 
++// davidium: the "common" WebGL limits Tor Browser restricts web content to
++// when resistFingerprinting is on. Tor Browser:
++// dom/canvas/WebGLContextValidate.cpp, the kCommon* constants and the
++// `mResistFingerprinting` branch of WebGLContext::InitAndValidateGL().
++constexpr GLint kDavidiumMaxTextureSize = 2048;         // kCommonMaxTextureSize
++constexpr GLint kDavidiumMaxCubeMapTextureSize = 2048;  // ...CubeMapTextureSize
++constexpr GLint kDavidiumMaxRenderbufferSize = 2048;    // ...RenderbufferSize
++constexpr GLint kDavidiumMaxVertexTextureImageUnits = 8;
++constexpr GLint kDavidiumMaxFragmentTextureImageUnits = 8;
++constexpr GLint kDavidiumMaxCombinedTextureImageUnits = 16;
++constexpr GLint kDavidiumMaxVertexAttribs = 16;
++constexpr GLint kDavidiumMaxVertexUniformVectors = 256;
++constexpr GLint kDavidiumMaxFragmentUniformVectors = 224;
++constexpr GLint kDavidiumMaxVaryingVectors = 8;
++constexpr GLint kDavidiumMaxViewportDims = 4096;  // kCommonMaxViewportDims
++
++// True when `host`'s document gets Tor Browser's common WebGL limits: every
++// document except the browser's own pages and extensions (Tor Browser applies
++// resistFingerprinting to content principals only, see
++// CanvasUtils.cpp IsUnrestrictedPrincipal; IsPrivilegedContext is the Chromium
++// equivalent). The one place that decides, so getParameter() and the limits
++// the context enforces cannot disagree.
++bool DavidiumLimitsApply(const CanvasRenderingContextHost* host) {
++  return RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled() && host &&
++         !davidium::IsPrivilegedContext(host->GetTopExecutionContext());
++}
++
+ base::Lock& WebGLContextLimitLock() {
+   DEFINE_THREAD_SAFE_STATIC_LOCAL(base::Lock, lock, ());
+   return lock;
+@@ -1526,20 +1553,44 @@ void WebGLRenderingContextBase::InitializeNewContext() {
+   GLint num_combined_texture_image_units = 0;
+   ContextGL()->GetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
+                            &num_combined_texture_image_units);
++  const bool davidium_limits = DavidiumLimitsApply(Host());
++  if (davidium_limits) {
++    // davidium: kCommonMaxCombinedTextureImageUnits (Tor Browser,
++    // WebGLContextValidate.cpp). activeTexture() rejects units past this.
++    num_combined_texture_image_units =
++        std::min(num_combined_texture_image_units,
++                 kDavidiumMaxCombinedTextureImageUnits);
++  }
+   texture_units_.clear();
+   texture_units_.resize(num_combined_texture_image_units);
+ 
+   GLint num_vertex_attribs = 0;
+   ContextGL()->GetIntegerv(GL_MAX_VERTEX_ATTRIBS, &num_vertex_attribs);
++  if (davidium_limits) {
++    // davidium: kCommonMaxVertexAttribs. Every vertex attrib entry point
++    // checks its index against max_vertex_attribs_.
++    num_vertex_attribs =
++        std::min(num_vertex_attribs, kDavidiumMaxVertexAttribs);
++  }
+   max_vertex_attribs_ = num_vertex_attribs;
+ 
+   max_texture_size_ = 0;
+   ContextGL()->GetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size_);
++  if (davidium_limits) {
++    // davidium: kCommonMaxTextureSize. Done before the level counts below,
++    // which derive from it. texImage2D and friends compare against it.
++    max_texture_size_ = std::min(max_texture_size_, kDavidiumMaxTextureSize);
++  }
+   max_texture_level_ =
+       WebGLTexture::ComputeLevelCount(max_texture_size_, max_texture_size_, 1);
+   max_cube_map_texture_size_ = 0;
+   ContextGL()->GetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE,
+                            &max_cube_map_texture_size_);
++  if (davidium_limits) {
++    // davidium: kCommonMaxCubeMapTextureSize.
++    max_cube_map_texture_size_ =
++        std::min(max_cube_map_texture_size_, kDavidiumMaxCubeMapTextureSize);
++  }
+   max3d_texture_size_ = 0;
+   max3d_texture_level_ = 0;
+   max_array_texture_layers_ = 0;
+@@ -1554,6 +1605,12 @@ void WebGLRenderingContextBase::InitializeNewContext() {
+       max_cube_map_texture_size_, max_cube_map_texture_size_, 1);
+   max_renderbuffer_size_ = 0;
+   ContextGL()->GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer_size_);
++  if (davidium_limits) {
++    // davidium: kCommonMaxRenderbufferSize (renderbufferStorage and
++    // drawingBufferStorage compare against it).
++    max_renderbuffer_size_ =
++        std::min(max_renderbuffer_size_, kDavidiumMaxRenderbufferSize);
++  }
+ 
+   // These two values from EXT_draw_buffers are lazily queried.
+   max_draw_buffers_ = 0;
+@@ -2499,6 +2556,21 @@ void WebGLRenderingContextBase::Reshape(gfx::Size old_size,
+   // This is an approximation because at WebGLRenderingContextBase level we
+   // don't know if the underlying FBO uses textures or renderbuffers.
+   GLint max_size = std::min(max_texture_size_, max_renderbuffer_size_);
++  if (DavidiumLimitsApply(Host())) {
++    // davidium: max_texture_size_ and max_renderbuffer_size_ were lowered to
++    // Tor Browser's common limits for validation. The default framebuffer is
++    // not subject to them: Tor Browser creates it at the requested size and
++    // only halves it when allocation fails (WebGLContext.cpp,
++    // EnsureDefaultFB). Size it from the real GPU limits so a web canvas
++    // wider than 2048 px keeps its drawing buffer (client side cached state,
++    // no GPU round trip).
++    GLint gpu_max_texture_size = 0;
++    GLint gpu_max_renderbuffer_size = 0;
++    ContextGL()->GetIntegerv(GL_MAX_TEXTURE_SIZE, &gpu_max_texture_size);
++    ContextGL()->GetIntegerv(GL_MAX_RENDERBUFFER_SIZE,
++                             &gpu_max_renderbuffer_size);
++    max_size = std::min(gpu_max_texture_size, gpu_max_renderbuffer_size);
++  }
+   GLint max_width = std::min(max_size, max_viewport_dims_[0]);
+   GLint max_height = std::min(max_size, max_viewport_dims_[1]);
+   width = Clamp(width, 1, max_width);
+@@ -7772,6 +7844,18 @@ void WebGLRenderingContextBase::viewport(GLint x,
+                                          GLsizei height) {
+   if (isContextLost())
+     return;
++  if (DavidiumLimitsApply(Host())) {
++    // davidium: Tor Browser clamps the viewport size to the (restricted)
++    // maximum before calling GL (WebGLContextGL.cpp, WebGLContext::Viewport,
++    // `std::min(width, limits.maxViewportDim)`). Negative sizes are left for
++    // the GPU process to reject.
++    // max_viewport_dims_ stays the real GPU value (it sizes the drawing
++    // buffer); the cap applies here and in getParameter() only.
++    width = std::min(width, std::min(max_viewport_dims_[0],
++                                     kDavidiumMaxViewportDims));
++    height = std::min(height, std::min(max_viewport_dims_[1],
++                                       kDavidiumMaxViewportDims));
++  }
+   ContextGL()->Viewport(x, y, width, height);
+ }
+ 
+@@ -8091,30 +8175,44 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
+   GLint value = 0;
+   if (!isContextLost()) {
+     ContextGL()->GetIntegerv(pname, &value);
+-    if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++    if (DavidiumLimitsApply(Host())) {
+       // davidium: report the "common" limits Tor Browser restricts WebGL to
+-      // (WebGLContextValidate.cpp, kCommon* constants). Reporting only: the
+-      // GPU limits are not enforced.
++      // (WebGLContextValidate.cpp, kCommon* constants). The limits Blink
++      // validates itself (texture, cube map and renderbuffer size, combined
++      // texture units, vertex attribs) are enforced with the same numbers in
++      // InitializeNewContext(). The per-stage texture units, uniform vectors
++      // and varyings are checked by the GPU process (shader translator and
++      // command decoder), so for those only the reported value changes.
+       switch (pname) {
+         case GL_MAX_TEXTURE_SIZE:
++          value = std::min(value, kDavidiumMaxTextureSize);
++          break;
+         case GL_MAX_CUBE_MAP_TEXTURE_SIZE:
++          value = std::min(value, kDavidiumMaxCubeMapTextureSize);
++          break;
+         case GL_MAX_RENDERBUFFER_SIZE:
+-          value = std::min(value, 2048);
++          value = std::min(value, kDavidiumMaxRenderbufferSize);
+           break;
+         case GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
++          value = std::min(value, kDavidiumMaxVertexTextureImageUnits);
++          break;
+         case GL_MAX_TEXTURE_IMAGE_UNITS:
++          value = std::min(value, kDavidiumMaxFragmentTextureImageUnits);
++          break;
+         case GL_MAX_VARYING_VECTORS:
+-          value = std::min(value, 8);
++          value = std::min(value, kDavidiumMaxVaryingVectors);
+           break;
+         case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
++          value = std::min(value, kDavidiumMaxCombinedTextureImageUnits);
++          break;
+         case GL_MAX_VERTEX_ATTRIBS:
+-          value = std::min(value, 16);
++          value = std::min(value, kDavidiumMaxVertexAttribs);
+           break;
+         case GL_MAX_VERTEX_UNIFORM_VECTORS:
+-          value = std::min(value, 256);
++          value = std::min(value, kDavidiumMaxVertexUniformVectors);
+           break;
+         case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
+-          value = std::min(value, 224);
++          value = std::min(value, kDavidiumMaxFragmentUniformVectors);
+           break;
+         default:
+           break;
+@@ -8160,9 +8258,10 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+   std::array<GLfloat, 4> value = {0};
+   if (!isContextLost())
+     ContextGL()->GetFloatv(pname, value.data());
+-  if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++  if (DavidiumLimitsApply(Host())) {
+     // davidium: Tor Browser "common" aliased ranges (WebGLContextValidate.cpp,
+-    // kCommonAliased*). Reporting only.
++    // kCommonAliased*). Reporting only: the GPU process draws with the real
++    // ranges.
+     if (pname == GL_ALIASED_POINT_SIZE_RANGE) {
+       value[0] = value[0] <= 1.0f ? 1.0f : value[0];
+       value[1] = std::min(value[1], 63.0f);
+@@ -8195,11 +8294,11 @@ ScriptValue WebGLRenderingContextBase::GetWebGLIntArrayParameter(
+   std::array<GLint, 4> value = {0};
+   if (!isContextLost())
+     ContextGL()->GetIntegerv(pname, value.data());
+-  if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled() &&
+-      pname == GL_MAX_VIEWPORT_DIMS) {
+-    // davidium: kCommonMaxViewportDims in WebGLContextValidate.cpp.
+-    value[0] = std::min(value[0], 4096);
+-    value[1] = std::min(value[1], 4096);
++  if (pname == GL_MAX_VIEWPORT_DIMS && DavidiumLimitsApply(Host())) {
++    // davidium: kCommonMaxViewportDims (WebGLContextValidate.cpp); the same
++    // cached value viewport() and ClampedCanvasSize() enforce.
++    value[0] = std::min(value[0], kDavidiumMaxViewportDims);
++    value[1] = std::min(value[1], kDavidiumMaxViewportDims);
+   }
+   unsigned length = 0;
+   switch (pname) {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.idl b/third_party/blink/renderer/modules/webgpu/gpu_adapter.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUAdapter {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.idl b/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUAdapterInfo {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_bind_group.idl b/third_party/blink/renderer/modules/webgpu/gpu_bind_group.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_bind_group.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_bind_group.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUBindGroup {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_bind_group_layout.idl b/third_party/blink/renderer/modules/webgpu/gpu_bind_group_layout.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_bind_group_layout.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_bind_group_layout.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUBindGroupLayout {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_buffer.idl b/third_party/blink/renderer/modules/webgpu/gpu_buffer.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_buffer.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_buffer.idl
+@@ -7,6 +7,7 @@
+ typedef unsigned long long GPUSize64Out;
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUBuffer {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_buffer_usage.idl b/third_party/blink/renderer/modules/webgpu/gpu_buffer_usage.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_buffer_usage.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_buffer_usage.idl
+@@ -6,6 +6,7 @@
+ 
+ typedef [EnforceRange] unsigned long GPUBufferUsageFlags;
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] namespace GPUBufferUsage {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.idl b/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext,
+     ActiveScriptWrappable
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_color_write.idl b/third_party/blink/renderer/modules/webgpu/gpu_color_write.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_color_write.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_color_write.idl
+@@ -6,6 +6,7 @@
+ 
+ typedef [EnforceRange] unsigned long GPUColorWriteFlags;
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] namespace GPUColorWrite {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_command_buffer.idl b/third_party/blink/renderer/modules/webgpu/gpu_command_buffer.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_command_buffer.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_command_buffer.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUCommandBuffer {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_command_encoder.idl b/third_party/blink/renderer/modules/webgpu/gpu_command_encoder.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_command_encoder.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_command_encoder.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUCommandEncoder {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_compilation_info.idl b/third_party/blink/renderer/modules/webgpu/gpu_compilation_info.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_compilation_info.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_compilation_info.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUCompilationInfo {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_compilation_message.idl b/third_party/blink/renderer/modules/webgpu/gpu_compilation_message.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_compilation_message.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_compilation_message.idl
+@@ -11,6 +11,7 @@ enum GPUCompilationMessageType {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUCompilationMessage {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_compute_pass_encoder.idl b/third_party/blink/renderer/modules/webgpu/gpu_compute_pass_encoder.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_compute_pass_encoder.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_compute_pass_encoder.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUComputePassEncoder {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_compute_pipeline.idl b/third_party/blink/renderer/modules/webgpu/gpu_compute_pipeline.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_compute_pipeline.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_compute_pipeline.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUComputePipeline {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_device.idl b/third_party/blink/renderer/modules/webgpu/gpu_device.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_device.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_device.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUDevice : EventTarget {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.idl b/third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.idl
+@@ -10,6 +10,7 @@ enum GPUDeviceLostReason {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUDeviceLostInfo {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_error.idl b/third_party/blink/renderer/modules/webgpu/gpu_error.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_error.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_error.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUError {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_external_texture.idl b/third_party/blink/renderer/modules/webgpu/gpu_external_texture.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_external_texture.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_external_texture.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUExternalTexture {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_internal_error.idl b/third_party/blink/renderer/modules/webgpu/gpu_internal_error.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_internal_error.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_internal_error.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUInternalError : GPUError {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_map_mode.idl b/third_party/blink/renderer/modules/webgpu/gpu_map_mode.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_map_mode.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_map_mode.idl
+@@ -6,6 +6,7 @@
+ 
+ typedef [EnforceRange] unsigned long GPUMapModeFlags;
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] namespace GPUMapMode {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_out_of_memory_error.idl b/third_party/blink/renderer/modules/webgpu/gpu_out_of_memory_error.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_out_of_memory_error.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_out_of_memory_error.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUOutOfMemoryError : GPUError {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_pipeline_error.idl b/third_party/blink/renderer/modules/webgpu/gpu_pipeline_error.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_pipeline_error.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_pipeline_error.idl
+@@ -14,6 +14,7 @@ dictionary GPUPipelineErrorInit {
+ };
+ 
+ [
++  RuntimeEnabled=DavidiumExposeWebGPU,
+   Exposed=(Window, Worker),
+   SecureContext,
+   Serializable
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_pipeline_layout.idl b/third_party/blink/renderer/modules/webgpu/gpu_pipeline_layout.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_pipeline_layout.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_pipeline_layout.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUPipelineLayout {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_query_set.idl b/third_party/blink/renderer/modules/webgpu/gpu_query_set.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_query_set.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_query_set.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUQuerySet {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_queue.idl b/third_party/blink/renderer/modules/webgpu/gpu_queue.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_queue.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_queue.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUQueue {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_render_bundle.idl b/third_party/blink/renderer/modules/webgpu/gpu_render_bundle.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_render_bundle.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_render_bundle.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPURenderBundle {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_render_bundle_encoder.idl b/third_party/blink/renderer/modules/webgpu/gpu_render_bundle_encoder.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_render_bundle_encoder.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_render_bundle_encoder.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPURenderBundleEncoder {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_render_pass_encoder.idl b/third_party/blink/renderer/modules/webgpu/gpu_render_pass_encoder.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_render_pass_encoder.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_render_pass_encoder.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPURenderPassEncoder {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_render_pipeline.idl b/third_party/blink/renderer/modules/webgpu/gpu_render_pipeline.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_render_pipeline.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_render_pipeline.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPURenderPipeline {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_sampler.idl b/third_party/blink/renderer/modules/webgpu/gpu_sampler.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_sampler.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_sampler.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUSampler {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_shader_module.idl b/third_party/blink/renderer/modules/webgpu/gpu_shader_module.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_shader_module.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_shader_module.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUShaderModule {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_shader_stage.idl b/third_party/blink/renderer/modules/webgpu/gpu_shader_stage.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_shader_stage.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_shader_stage.idl
+@@ -6,6 +6,7 @@
+ 
+ typedef [EnforceRange] unsigned long GPUShaderStageFlags;
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] namespace GPUShaderStage {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_features.idl b/third_party/blink/renderer/modules/webgpu/gpu_supported_features.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_features.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_features.idl
+@@ -39,6 +39,7 @@ enum GPUFeatureName {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUSupportedFeatures {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.idl b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUSupportedLimits {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_texture.idl b/third_party/blink/renderer/modules/webgpu/gpu_texture.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_texture.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_texture.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUTexture {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_texture_usage.idl b/third_party/blink/renderer/modules/webgpu/gpu_texture_usage.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_texture_usage.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_texture_usage.idl
+@@ -6,6 +6,7 @@
+ 
+ typedef [EnforceRange] unsigned long GPUTextureUsageFlags;
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] namespace GPUTextureUsage {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_texture_view.idl b/third_party/blink/renderer/modules/webgpu/gpu_texture_view.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_texture_view.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_texture_view.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUTextureView {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_uncaptured_error_event.idl b/third_party/blink/renderer/modules/webgpu/gpu_uncaptured_error_event.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_uncaptured_error_event.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_uncaptured_error_event.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUUncapturedErrorEvent : Event {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_validation_error.idl b/third_party/blink/renderer/modules/webgpu/gpu_validation_error.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu_validation_error.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu_validation_error.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPUValidationError : GPUError {
+diff --git a/third_party/blink/renderer/modules/webgpu/wgsl_language_features.idl b/third_party/blink/renderer/modules/webgpu/wgsl_language_features.idl
+--- a/third_party/blink/renderer/modules/webgpu/wgsl_language_features.idl
++++ b/third_party/blink/renderer/modules/webgpu/wgsl_language_features.idl
+@@ -5,6 +5,7 @@
+ // https://gpuweb.github.io/gpuweb/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface WGSLLanguageFeatures {
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3331,7 +3331,15 @@
+       name: "DavidiumExposeWebGL2",
+     },
+     {
+-      // Tor Browser 001-base-profile.js: dom.webgpu.enabled=false.
++      // Tor Browser 001-base-profile.js: dom.webgpu.enabled=false
++      // (tor-browser#44763). dom/webidl/WebGPU.webidl gates every WebGPU
++      // interface with Func="mozilla::webgpu::Instance::PrefEnabled", so the
++      // whole API surface disappears: navigator.gpu and the GPU, GPUAdapter,
++      // GPUDevice, GPUBuffer ... interfaces and the GPUBufferUsage,
++      // GPUColorWrite, GPUMapMode, GPUShaderStage and GPUTextureUsage
++      // namespaces. Used by every interface in modules/webgpu/*.idl that has
++      // no RuntimeEnabled of its own (the developer and experimental ones are
++      // off already) and by navigator_gpu.idl, gpu_canvas_context.cc.
+       name: "DavidiumExposeWebGPU",
+     },
+     {
+@@ -3400,6 +3408,13 @@
+       // Used by core/geolocation/navigator_geolocation.idl.
+       name: "DavidiumExposeGeolocation",
+     },
++    {
++      // Firefox, and so Tor Browser, has no navigator.deviceMemory
++      // (dom/webidl/Navigator.webidl and WorkerNavigator.webidl). Used by
++      // core/frame/navigator_device_memory.idl, which both Navigator and
++      // WorkerNavigator include.
++      name: "DavidiumExposeDeviceMemory",
++    },
+     {
+       // Firefox, and so Tor Browser, has no navigator.userAgentData
+       // (NavigatorUAData). Used by core/frame/navigator_ua.idl and

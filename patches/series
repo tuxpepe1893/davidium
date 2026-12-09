@@ -140,3 +140,5 @@ davidium/first-run-page.patch
 davidium/credits.patch
 davidium/security-level-strings.patch
 davidium/fingerprinting-renderer-2.patch
+davidium/fingerprinting-web-apis-3.patch
+davidium/canvas-permission.patch
