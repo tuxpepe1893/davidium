@@ -1,0 +1,1148 @@
+# Connection Assist controller: drives Moat and temporary bridges, keeps the bridges that worked; plus TorService path accessors and small follow-ups.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1013,6 +1013,8 @@ source_set("core") {
+     "chrome_browser_main.cc",
+     "davidium/circuit_isolation.cc",
+     "davidium/circuit_isolation.h",
++    "davidium/connection_assist_controller.cc",
++    "davidium/connection_assist_controller.h",
+     "davidium/davidium.cc",
+     "davidium/davidium.h",
+     "davidium/fingerprinting.cc",
+@@ -1072,6 +1074,8 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//chrome/browser/davidium:connection_assist",
++    "//chrome/browser/davidium:connection_assist_regions",
+     "//chrome/browser/davidium:crypto_address_matcher",
+     "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:moat_json",
+diff --git a/chrome/browser/davidium/connection_assist_controller.cc b/chrome/browser/davidium/connection_assist_controller.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_controller.cc
+@@ -0,0 +1,637 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/connection_assist_controller.h"
++
++#include <optional>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/task_traits.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/moat_json.h"
++#include "chrome/browser/davidium/tor_pt_config.h"
++#include "components/prefs/pref_service.h"
++
++namespace davidium {
++
++namespace {
++
++// pt_config.json is a few kilobytes; the same limit as everywhere else.
++constexpr size_t kMaxPtConfigBytes = 1024 * 1024;
++
++// How long to wait for a Tor that was restarted by something else, right after
++// an attempt succeeded, to be at 100% again so that its bridges can be kept.
++// A restart takes seconds and Tor then needs the time of a normal bootstrap.
++constexpr base::TimeDelta kCommitWait = base::Seconds(90);
++
++ConnectionAssistController* g_instance = nullptr;
++
++const char* MoatErrorDetail(MoatClientError error) {
++  switch (error) {
++    case MoatClientError::kNone:
++      return "";
++    case MoatClientError::kDirectMode:
++      return "direct-mode";
++    case MoatClientError::kBusy:
++      return "moat-busy";
++    case MoatClientError::kNeedsNotice:
++      return "needs-notice";
++    case MoatClientError::kTransportUnavailable:
++      return "moat-transport-unavailable";
++    case MoatClientError::kTransportFailed:
++      return "moat-transport-failed";
++    case MoatClientError::kNetwork:
++      return "moat-network";
++    case MoatClientError::kCancelled:
++      return "moat-network";
++  }
++  return "moat-network";
++}
++
++}  // namespace
++
++ConnectionAssistController::Status::Status() = default;
++ConnectionAssistController::Status::Status(const Status&) = default;
++ConnectionAssistController::Status&
++ConnectionAssistController::Status::operator=(const Status&) = default;
++ConnectionAssistController::Status::~Status() = default;
++
++// static
++ConnectionAssistController::PtTypes ConnectionAssistController::ReadPtTypes(
++    base::FilePath tor_dir) {
++  PtTypes result;
++  std::string json;
++  PtConfig config;
++  if (tor_dir.empty() ||
++      !base::ReadFileToStringWithMaxSize(
++          tor_dir.AppendASCII(kPluggableTransportsDirName)
++              .AppendASCII(kPtConfigFileName),
++          &json, kMaxPtConfigBytes) ||
++      !ParsePtConfig(json, &config)) {
++    return result;
++  }
++  result.ok = true;
++  result.types = AssistBuiltinTypes(config);
++  return result;
++}
++
++// static
++ConnectionAssistController& ConnectionAssistController::Get() {
++  // Never destroyed: ShutdownIfCreated() ends what it does.
++  if (!g_instance) {
++    g_instance = new ConnectionAssistController();
++  }
++  return *g_instance;
++}
++
++// static
++void ConnectionAssistController::ShutdownIfCreated() {
++  if (g_instance) {
++    g_instance->Shutdown();
++  }
++}
++
++// static
++AssistRegionList ConnectionAssistController::GetRegions() {
++  return GetAssistRegions(g_browser_process
++                              ? g_browser_process->GetApplicationLocale()
++                              : std::string("en-US"));
++}
++
++ConnectionAssistController::ConnectionAssistController()
++    : direct_mode_(IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++  if (direct_mode_) {
++    // Nothing to watch: Tor is not started and there is nothing to assist.
++    return;
++  }
++  bootstrap_subscription_ =
++      TorService::Get().AddBootstrapCallback(base::BindRepeating(
++          &ConnectionAssistController::OnTorChanged, base::Unretained(this)));
++  net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
++  // Tor may have failed before the first call of Get().
++  OnTorChanged();
++}
++
++ConnectionAssistController::~ConnectionAssistController() {
++  Shutdown();
++}
++
++void ConnectionAssistController::Shutdown() {
++  if (shut_down_) {
++    return;
++  }
++  shut_down_ = true;
++  ++generation_;
++  commit_timer_.Stop();
++  waiting_for_commit_ = false;
++  if (moat_) {
++    moat_->Cancel();
++    moat_.reset();
++  }
++  bootstrap_subscription_ = base::CallbackListSubscription();
++  if (!direct_mode_) {
++    net::NetworkChangeNotifier::RemoveNetworkChangeObserver(this);
++  }
++}
++
++ConnectionAssistController::Status ConnectionAssistController::GetStatus()
++    const {
++  Status status;
++  status.direct_mode = direct_mode_;
++  if (direct_mode_) {
++    status.default_region = kAssistRegionAutomatic;
++    return status;
++  }
++  status.stage = state_.stage;
++  status.error = state_.error;
++  status.error_detail = error_detail_;
++  status.potentially_blocked = state_.potentially_blocked;
++  status.offline = net::NetworkChangeNotifier::IsOffline();
++  status.default_region = state_.default_region;
++  status.detected_region = state_.stage == AssistStage::kBootstrapping
++                               ? attempt_detected_
++                               : state_.detected_region;
++  status.attempt_region = state_.attempt_region;
++  status.step = step_;
++  if (state_.stage == AssistStage::kBootstrapping) {
++    status.entry_index = step_ == Step::kTryingBridges ? entry_index_ + 1 : 0;
++    status.entry_count = entries_.size();
++  }
++  status.bridges_saved = bridges_saved_;
++  status.bootstrap = TorService::Get().bootstrap_info();
++  return status;
++}
++
++base::CallbackListSubscription ConnectionAssistController::AddObserver(
++    base::RepeatingClosure callback) {
++  return observers_.Add(std::move(callback));
++}
++
++void ConnectionAssistController::NotifyObservers() {
++  if (notify_pending_ || shut_down_ ||
++      !base::SequencedTaskRunner::HasCurrentDefault()) {
++    return;
++  }
++  notify_pending_ = true;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&ConnectionAssistController::RunNotification,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void ConnectionAssistController::RunNotification() {
++  notify_pending_ = false;
++  observers_.Notify();
++}
++
++void ConnectionAssistController::Apply(const AssistEvent& event) {
++  state_ = Transition(state_, event);
++  NotifyObservers();
++}
++
++void ConnectionAssistController::OnNetworkChanged(
++    net::NetworkChangeNotifier::ConnectionType type) {
++  OnTorChanged();
++}
++
++void ConnectionAssistController::OnTorChanged() {
++  if (direct_mode_ || shut_down_) {
++    return;
++  }
++  TorService& tor = TorService::Get();
++  const TorService::BootstrapInfo info = tor.bootstrap_info();
++
++  // Temporary bridges that nothing is managing: left over by a change of
++  // settings that was not followed by TorService::SetConnectionSettings() (see
++  // OnConnectionSettingsWillChange()). They must not stay: they were never
++  // stored, and the user has not agreed to them. Not while an attempt is
++  // running, nor while it waits to keep its bridges.
++  if (state_.stage != AssistStage::kBootstrapping &&
++      tor.has_temporary_bridges()) {
++    tor.ClearTemporaryBridges();
++  }
++
++  if (waiting_for_commit_) {
++    if (info.done) {
++      TryCommit(generation_);
++    }
++    NotifyObservers();
++    return;
++  }
++  if (step_ == Step::kTryingBridges) {
++    // The attempt reports its own end (OnEntryResult()); until then only the
++    // progress changes.
++    NotifyObservers();
++    return;
++  }
++  if (state_.stage == AssistStage::kBootstrapping && info.done) {
++    // Tor got there by itself while the list was being fetched: nothing to try.
++    DropAttemptWork();
++    step_ = Step::kNone;
++  }
++  Apply(AssistEvent::TorStatus(info.done, info.failed,
++                               net::NetworkChangeNotifier::IsOffline()));
++}
++
++// ---- Entry points ---------------------------------------------------------
++
++ConnectionAssistController::StartResult ConnectionAssistController::Start(
++    std::string_view region,
++    bool allow_meek) {
++  // Direct mode first: no process, no request, and no look at anything else.
++  if (direct_mode_) {
++    return StartResult::kDirectMode;
++  }
++  if (shut_down_ || TorService::Get().tor_directory().empty()) {
++    return StartResult::kUnavailable;
++  }
++  const std::optional<std::string> normalized = NormalizeAssistRegion(region);
++  if (!normalized) {
++    return StartResult::kInvalidRegion;
++  }
++  if (state_.stage == AssistStage::kBootstrapping) {
++    return StartResult::kBusy;
++  }
++  if (!CanBeginAssist(state_, *normalized)) {
++    return StartResult::kWrongStage;
++  }
++  // The request to the Tor Project leaves Tor (meek). It only goes out when
++  // the user has just been told, and every request of the attempt carries that.
++  if (!allow_meek) {
++    return StartResult::kNeedsNotice;
++  }
++
++  ++generation_;
++  types_.clear();
++  entries_.clear();
++  entry_index_ = 0;
++  attempt_detected_.clear();
++  error_detail_.clear();
++  bridges_saved_ = false;
++  waiting_for_commit_ = false;
++  step_ = Step::kLookingUp;
++  Apply(AssistEvent::BeginAssist(*normalized));
++  if (state_.stage != AssistStage::kBootstrapping) {
++    // CanBeginAssist() said yes, so this does not happen; fail closed.
++    step_ = Step::kNone;
++    return StartResult::kWrongStage;
++  }
++
++  // pt_config.json is read off the UI thread.
++  const int generation = generation_;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      base::BindOnce(&ReadPtTypes, TorService::Get().tor_directory()),
++      base::BindOnce(&ConnectionAssistController::OnPtTypes,
++                     weak_factory_.GetWeakPtr(), generation));
++  return StartResult::kStarted;
++}
++
++void ConnectionAssistController::Cancel() {
++  if (direct_mode_ || state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  DropAttemptWork();
++  // Back to the stored settings, by a restart. Tor Browser:
++  // clearTemporaryBridges. A no-op if no temporary bridges were applied yet.
++  TorService::Get().ClearTemporaryBridges();
++  step_ = Step::kNone;
++  error_detail_.clear();
++  Apply(AssistEvent::AssistCancelled(attempt_detected_));
++}
++
++bool ConnectionAssistController::ChooseRegion() {
++  if (direct_mode_ || shut_down_) {
++    return false;
++  }
++  Apply(AssistEvent::ChooseRegion());
++  return state_.stage == AssistStage::kChooseRegion;
++}
++
++void ConnectionAssistController::OnConnectionSettingsWillChange() {
++  if (direct_mode_ || shut_down_) {
++    return;
++  }
++  if (state_.stage == AssistStage::kBootstrapping) {
++    // No ClearTemporaryBridges(): the caller's SetConnectionSettings() ends the
++    // temporary bridges and restarts Tor once with the new settings.
++    DropAttemptWork();
++  }
++  step_ = Step::kNone;
++  error_detail_.clear();
++  waiting_for_commit_ = false;
++  Apply(AssistEvent::SettingsChanged());
++}
++
++// ---- The attempt
++// -------------------------------------------------------------
++
++void ConnectionAssistController::DropMoat() {
++  if (!moat_) {
++    return;
++  }
++  // Tears down the request, the transport process and the network context.
++  // This can run from inside the client's own callback, which still touches
++  // the client after it returns, so it is destroyed later.
++  moat_->Cancel();
++  if (base::SequencedTaskRunner::HasCurrentDefault()) {
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++        FROM_HERE, std::move(moat_));
++  } else {
++    moat_.reset();
++  }
++}
++
++void ConnectionAssistController::DropAttemptWork() {
++  ++generation_;
++  commit_timer_.Stop();
++  waiting_for_commit_ = false;
++  DropMoat();
++}
++
++void ConnectionAssistController::OnPtTypes(int generation, PtTypes types) {
++  if (generation != generation_ ||
++      state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  if (!types.ok) {
++    Fail(AssistError::kExternalError, "pt-config");
++    return;
++  }
++  types_ = std::move(types.types);
++  PostSettingsRequest();
++}
++
++void ConnectionAssistController::SetDetected(std::string_view country) {
++  const std::optional<std::string> normalized = NormalizeAssistRegion(country);
++  attempt_detected_ = normalized && *normalized != kAssistRegionAutomatic
++                          ? *normalized
++                          : std::string();
++}
++
++void ConnectionAssistController::PostSettingsRequest() {
++  if (!moat_) {
++    moat_ = std::make_unique<MoatClient>();
++  }
++  std::optional<std::string> country;
++  if (state_.attempt_region != kAssistRegionAutomatic) {
++    country = state_.attempt_region;
++  }
++  // `true`: Start() only gets here when the page has said that the user was
++  // told, and MoatClient sends nothing outside Tor without it. (With Tor at
++  // 100% the request goes through Tor anyway.)
++  moat_->Post(kMoatProcedureSettings,
++              BuildSettingsBody(AssistMoatTransports(types_), country),
++              /*allow_meek=*/true,
++              base::BindOnce(&ConnectionAssistController::OnSettingsReply,
++                             weak_factory_.GetWeakPtr(), generation_));
++}
++
++void ConnectionAssistController::OnSettingsReply(int generation,
++                                                 MoatClientResult result) {
++  if (generation != generation_ ||
++      state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  if (result.error != MoatClientError::kNone) {
++    Fail(AssistError::kExternalError, MoatErrorDetail(result.error));
++    return;
++  }
++  const SettingsResult parsed = ParseSettingsResponse(result.body, types_);
++  std::vector<BridgeSettings> entries;
++  switch (parsed.status) {
++    case MoatStatus::kOk:
++      SetDetected(parsed.country);
++      entries = PlanAssistEntries(parsed.bridges, types_);
++      break;
++    case MoatStatus::kError:
++      if (!parsed.cannot_determine_country) {
++        Fail(AssistError::kExternalError, "moat-error");
++        return;
++      }
++      // Moat could not tell where the user is: not an error, no region.
++      attempt_detected_.clear();
++      break;
++    case MoatStatus::kMalformed:
++      Fail(AssistError::kExternalError, "moat-malformed");
++      return;
++  }
++  if (!entries.empty()) {
++    FinishLookup(std::move(entries));
++    return;
++  }
++  // Nothing from the settings call: ask for the defaults, over the same route
++  // (TorConnect.sys.mjs :576-598).
++  PostDefaultsRequest();
++}
++
++void ConnectionAssistController::PostDefaultsRequest() {
++  moat_->Post(kMoatProcedureDefaults,
++              BuildDefaultsBody(AssistMoatTransports(types_)),
++              /*allow_meek=*/true,
++              base::BindOnce(&ConnectionAssistController::OnDefaultsReply,
++                             weak_factory_.GetWeakPtr(), generation_));
++}
++
++void ConnectionAssistController::OnDefaultsReply(int generation,
++                                                 MoatClientResult result) {
++  if (generation != generation_ ||
++      state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  if (result.error != MoatClientError::kNone) {
++    Fail(AssistError::kExternalError, MoatErrorDetail(result.error));
++    return;
++  }
++  const SettingsResult parsed = ParseDefaultsResponse(result.body, types_);
++  switch (parsed.status) {
++    case MoatStatus::kOk:
++      FinishLookup(PlanAssistEntries(parsed.bridges, types_));
++      return;
++    case MoatStatus::kError:
++      Fail(AssistError::kExternalError, "moat-error");
++      return;
++    case MoatStatus::kMalformed:
++      Fail(AssistError::kExternalError, "moat-malformed");
++      return;
++  }
++}
++
++void ConnectionAssistController::FinishLookup(
++    std::vector<BridgeSettings> entries) {
++  // Moat is not needed any more. Tor Browser un-inits it here too, before the
++  // bridges are tried (TorConnect.sys.mjs :599-602): the transport process
++  // would otherwise run beside the ones of Tor.
++  DropMoat();
++  if (entries.empty()) {
++    Fail(ErrorForEmptyList(state_.attempt_region, attempt_detected_), "");
++    return;
++  }
++  entries_ = std::move(entries);
++  TryEntry(0);
++}
++
++void ConnectionAssistController::TryEntry(size_t index) {
++  entry_index_ = index;
++  step_ = Step::kTryingBridges;
++  NotifyObservers();
++  // Tor restarts with these bridges instead of the stored ones. Nothing is
++  // written anywhere (Tor Browser: applyTemporaryBridges).
++  TorService::Get().TryTemporaryBridges(
++      entries_[index],
++      base::BindOnce(&ConnectionAssistController::OnEntryResult,
++                     weak_factory_.GetWeakPtr(), generation_, index));
++}
++
++void ConnectionAssistController::OnEntryResult(
++    int generation,
++    size_t index,
++    TorService::TemporaryBridgesResult result) {
++  if (generation != generation_ ||
++      state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  using Outcome = TorService::TemporaryBridgesResult::Outcome;
++  AssistEntryOutcome outcome = AssistEntryOutcome::kOtherError;
++  const char* detail = "tor-failed";
++  switch (result.outcome) {
++    case Outcome::kBootstrapped:
++      outcome = AssistEntryOutcome::kBootstrapped;
++      break;
++    case Outcome::kBootstrapFailed:
++    case Outcome::kTimedOut:
++      outcome = AssistEntryOutcome::kBootstrapFailed;
++      break;
++    case Outcome::kInvalidSettings:
++      // Not started, nothing changed: the next entry may be fine.
++      outcome = AssistEntryOutcome::kNotTried;
++      break;
++    case Outcome::kCancelled:
++      outcome = AssistEntryOutcome::kCancelled;
++      break;
++    case Outcome::kTorFailed:
++      detail = "tor-failed";
++      break;
++    case Outcome::kUnavailable:
++    case Outcome::kBusy:
++      detail = "tor-unavailable";
++      break;
++  }
++
++  const AssistEntryDecision decision =
++      DecideAfterEntry(index, entries_.size(), outcome);
++  switch (decision.action) {
++    case AssistEntryDecision::Action::kNextEntry:
++      // Settings are not restored between entries (:652-654).
++      TryEntry(index + 1);
++      return;
++    case AssistEntryDecision::Action::kSucceeded:
++      TryCommit(generation);
++      return;
++    case AssistEntryDecision::Action::kEnd:
++      Fail(decision.error,
++           decision.error == AssistError::kExternalError ? detail : "");
++      return;
++    case AssistEntryDecision::Action::kStop:
++      // Something else ended the temporary bridges (a change of the stored
++      // settings, or Tor being stopped): the attempt is over. As when the
++      // bridge settings change, the stage starts again.
++      DropAttemptWork();
++      step_ = Step::kNone;
++      Apply(AssistEvent::SettingsChanged());
++      return;
++  }
++}
++
++void ConnectionAssistController::TryCommit(int generation) {
++  if (generation != generation_ ||
++      state_.stage != AssistStage::kBootstrapping) {
++    return;
++  }
++  TorService& tor = TorService::Get();
++  if (const std::optional<BridgeSettings> committed =
++          tor.CommitTemporaryBridges()) {
++    commit_timer_.Stop();
++    waiting_for_commit_ = false;
++    SaveAndFinish(*committed);
++    return;
++  }
++  if (!tor.has_temporary_bridges()) {
++    // Ended by something else: nothing to keep.
++    DropAttemptWork();
++    step_ = Step::kNone;
++    Apply(AssistEvent::SettingsChanged());
++    return;
++  }
++  // Tor was restarted since it reached 100% (CommitTemporaryBridges() says so
++  // right after a restart): wait for the next 100%, see OnTorChanged().
++  if (!waiting_for_commit_) {
++    waiting_for_commit_ = true;
++    commit_timer_.Start(
++        FROM_HERE, kCommitWait,
++        base::BindOnce(&ConnectionAssistController::OnCommitTimeout,
++                       base::Unretained(this), generation));
++  }
++}
++
++void ConnectionAssistController::OnCommitTimeout(int generation) {
++  if (generation != generation_ || !waiting_for_commit_) {
++    return;
++  }
++  waiting_for_commit_ = false;
++  Fail(AssistError::kExternalError, "commit-failed");
++}
++
++void ConnectionAssistController::SaveAndFinish(
++    const BridgeSettings& committed) {
++  // The bridges that worked become the user's bridges, as in Tor Browser
++  // (saveTemporaryBridges()). Written directly: TorService::
++  // SetConnectionSettings() would restart the Tor that already runs with them.
++  bool saved = false;
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (local_state) {
++    TorConnectionSettings settings = ReadConnectionSettings(local_state);
++    if (!settings.invalid) {
++      settings.bridges = committed;
++      settings.bridges.enabled = true;
++      if (NormalizeConnectionSettings(&settings).ok()) {
++        WriteConnectionSettings(local_state, settings);
++        saved = true;
++      }
++    }
++  }
++  if (!saved) {
++    LOG(WARNING) << "davidium: Connection Assist: the bridges that worked "
++                    "could not be saved";
++  }
++  bridges_saved_ = saved;
++  // The attempt is over: nothing of it may report again.
++  ++generation_;
++  step_ = Step::kNone;
++  error_detail_.clear();
++  Apply(AssistEvent::AssistSucceeded(attempt_detected_));
++}
++
++void ConnectionAssistController::Fail(AssistError error, const char* detail) {
++  DropAttemptWork();
++  // Back to the stored settings, by a restart; a no-op when no temporary
++  // bridges were applied (Tor Browser: clearTemporaryBridges() on every end
++  // that is not a success).
++  TorService::Get().ClearTemporaryBridges();
++  step_ = Step::kNone;
++  error_detail_ = detail ? detail : "";
++  Apply(AssistEvent::AssistFailed(error, attempt_detected_));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/connection_assist_controller.h b/chrome/browser/davidium/connection_assist_controller.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_controller.h
+@@ -0,0 +1,307 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_CONTROLLER_H_
++#define CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_CONTROLLER_H_
++
++#include <cstddef>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/davidium/connection_assist.h"
++#include "chrome/browser/davidium/connection_assist_regions.h"
++#include "chrome/browser/davidium/moat_client.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "net/base/network_change_notifier.h"
++
++namespace davidium {
++
++// Connection Assist: when Tor cannot connect, ask the Tor Project's Moat
++// service for bridges that work where the user is, try them one by one, and
++// keep the one that worked. It is Tor Browser's TorConnect.sys.mjs
++// (AutoBootstrapAttempt) on top of davidium's TorService and MoatClient; the
++// rules (stages, errors, how the list is walked) are in connection_assist.h and
++// are tested there. This class only connects them to the browser.
++//
++// One controller for the browser process, for the UI thread. The settings page
++// and the home page read Status() and listen for changes; only the settings
++// page starts anything.
++//
++// What it does, step by step (Start()):
++//   1. Reads tor/pluggable_transports/pt_config.json and keeps the built-in
++//      bridge types it has lines for (a type with no lines would leave Tor
++//      stopped: TorService::TryTemporaryBridges() cannot check).
++//   2. Asks Moat for circumvention/settings with those types and "vanilla"
++//      and the region (no region for "automatic"), and, if that gives nothing
++//      usable, for circumvention/defaults. Moat is then torn down, as Tor
++//      Browser un-inits it. The request leaves Tor, through lyrebird's meek
++//      (see moat_client.h); that is the one reason `allow_meek` exists.
++//   3. Tries the entries in order with TorService::TryTemporaryBridges()
++//      (Tor restarts with the bridges; nothing is saved). Only a bootstrap
++//      failure or a timeout moves on to the next entry; any other error ends
++//      the attempt.
++//   4. When Tor reaches 100%, keeps the bridges that worked
++//      (TorService::CommitTemporaryBridges()) and writes them to Local State
++//      with WriteConnectionSettings(), like Tor Browser's
++//      saveTemporaryBridges(): "Use bridges" is on from then on, with the
++//      built-in type or the "requested" lines. It does not call
++//      TorService::SetConnectionSettings(), which would restart Tor.
++//   5. On any failure, and on Cancel(), the stored settings are put back by
++//      restarting Tor (TorService::ClearTemporaryBridges()).
++//
++// It never starts by itself. There is no timer that starts an attempt and no
++// retry after a failure: Start() is the only way in, and the caller passes
++// `allow_meek` only when the user has just clicked through the notice that the
++// request to the Tor Project leaves Tor (the same notice as the captcha dialog
++// of "Request bridges"). Without it, nothing is started and nothing is sent.
++//
++// Direct (no-Tor) mode: no attempt can exist there. Status().direct_mode is
++// true, the stage stays kStart, and Start() answers kDirectMode before anything
++// is created. Everything else is a no-op. It adds no observers there.
++//
++// What the stage means for a UI (connection_assist.h has the full story):
++//   kStart            nothing to show (Tor is still trying).
++//   kOffline          "Internet not reachable".
++//   kChooseRegion     "Tor could not connect": the location list (with
++//                     "Automatic" first) and "Try a Bridge". The settings page
++//                     shows its banner from here on; the home page says Tor
++//                     could not connect.
++//   kBootstrapping    an attempt runs: show `step`, `entry_index` of
++//                     `entry_count` and `bootstrap.progress`, and Cancel.
++//   kRegionNotFound   "couldn't locate you": the list starts with the empty
++//                     "Select Country or Region" option, no "Automatic".
++//   kConfirmRegion    "Are these location settings correct?": the same list,
++//                     with `default_region` (the detected region) selected,
++//                     and "Try Again".
++//   kFinalError       "still cannot connect" and `error`.
++//   kBootstrapped     Tor is connected.
++class ConnectionAssistController
++    : public net::NetworkChangeNotifier::NetworkChangeObserver {
++ public:
++  // What an attempt is doing while the stage is kBootstrapping.
++  enum class Step {
++    kNone,
++    // Waiting for pt_config.json and Moat (the meek request).
++    kLookingUp,
++    // Tor runs with entry number `entry_index` and has not decided yet.
++    kTryingBridges,
++  };
++
++  // Everything a UI needs, as plain values.
++  struct Status {
++    Status();
++    Status(const Status&);
++    Status& operator=(const Status&);
++    ~Status();
++
++    // True in direct (no-Tor) mode: no Connection Assist, show nothing.
++    bool direct_mode = false;
++
++    AssistStage stage = AssistStage::kStart;
++    // Why the stage is an error stage; kNone otherwise.
++    AssistError error = AssistError::kNone;
++    // A short token for kExternalError, for the log and for choosing a
++    // sentence; never Tor's or Moat's own text. One of: "pt-config" (the list
++    // of transports could not be read), "moat-network", "moat-transport-
++    // unavailable", "moat-transport-failed", "moat-busy", "moat-error" (Moat
++    // answered with an error), "moat-malformed", "tor-failed" (Tor could not
++    // run with a bridge), "tor-unavailable", "commit-failed" (Tor reached
++    // 100% but the bridges could not be kept), "direct-mode",
++    // "needs-notice". Empty otherwise.
++    std::string error_detail;
++    // Tor Browser's potentiallyBlocked: Tor has failed to connect and has not
++    // connected since. The banner of the settings page is for this.
++    bool potentially_blocked = false;
++    // The operating system says there is no network.
++    bool offline = false;
++
++    // The region the location list starts on: "automatic", the last region
++    // the user chose, or the region Moat found. A lower-case region code.
++    std::string default_region;
++    // The region Moat said the user is in during the last attempt, or empty.
++    std::string detected_region;
++    // While kBootstrapping: the region the attempt was started with.
++    std::string attempt_region;
++
++    // While kBootstrapping.
++    Step step = Step::kNone;
++    // Which entry of the list Tor runs with (counting from 1) and how many
++    // there are. 0 until the list is known.
++    size_t entry_index = 0;
++    size_t entry_count = 0;
++
++    // After a successful attempt: whether the bridges that worked were written
++    // to the stored settings. False if they could not be (the stored settings
++    // were not valid); Tor runs with them until it is restarted.
++    bool bridges_saved = false;
++
++    // Tor's bootstrap now (progress 0 to 100, phase tag, first failure), live
++    // also while an attempt runs, for "Connecting to Tor... N%" and the phase
++    // in words. See TorService::BootstrapInfo.
++    TorService::BootstrapInfo bootstrap;
++  };
++
++  enum class StartResult {
++    // The attempt has begun: the stage is kBootstrapping now. The end comes as
++    // a change of the stage.
++    kStarted,
++    // Direct mode. Nothing was done.
++    kDirectMode,
++    // `allow_meek` was false: the page has not shown the notice that the
++    // request leaves Tor. Nothing was done; show it and call again.
++    kNeedsNotice,
++    // `region` is neither "automatic" nor a two-letter region code (the empty
++    // option "Select Country or Region" is not a region).
++    kInvalidRegion,
++    // An attempt cannot begin in this stage: see CanBeginAssist() (it needs
++    // kChooseRegion, or kRegionNotFound or kConfirmRegion with an explicit
++    // region).
++    kWrongStage,
++    // An attempt is running already.
++    kBusy,
++    // Tor is not run by the browser, or the browser is shutting down.
++    kUnavailable,
++  };
++
++  // The controller of this browser process, made on first use. UI thread.
++  static ConnectionAssistController& Get();
++
++  // Browser shutdown (davidium::OnBrowserShutdown()): stops what is running and
++  // answers kUnavailable from then on. Does nothing if Get() was never called.
++  static void ShutdownIfCreated();
++
++  // Every region for the location list, named in the browser's language,
++  // sorted (GetAssistRegions()). Fine to call in any mode.
++  static AssistRegionList GetRegions();
++
++  ConnectionAssistController(const ConnectionAssistController&) = delete;
++  ConnectionAssistController& operator=(const ConnectionAssistController&) =
++      delete;
++  ~ConnectionAssistController() override;
++
++  // The state now. Reads memory only.
++  Status GetStatus() const;
++
++  // Calls `callback` (UI thread) after anything in GetStatus() changed: the
++  // stage, the step, the entry, Tor's bootstrap progress, the network. It is
++  // always called from a task of its own, never from inside a call into this
++  // class, and calls that come together are reported once.
++  base::CallbackListSubscription AddObserver(base::RepeatingClosure callback);
++
++  // Begins an attempt: "Try a Bridge" and "Try Again". `region` is
++  // "automatic" or a region code of GetRegions(). `allow_meek` must be true
++  // only if the page has shown the notice that asking the Tor Project leaves
++  // Tor and the user has clicked through it, for this click. Returns at once;
++  // see StartResult. Never starts anything by itself and is not called again by
++  // the controller after a failure.
++  StartResult Start(std::string_view region, bool allow_meek);
++
++  // Ends a running attempt (the Cancel button): the request to Moat is
++  // dropped, Tor goes back to the stored settings (a restart), and the stage
++  // returns to where the attempt began. Does nothing when no attempt runs.
++  void Cancel();
++
++  // "Connection Assist" link of the settings banner (Tor Browser's
++  // chooseRegion()): moves to kChooseRegion from any other stage that follows a
++  // failure, so that the panel shows the location list. Returns false when
++  // that is not possible (direct mode, Tor has not failed, Tor is connected,
++  // or an attempt runs). Starts nothing.
++  bool ChooseRegion();
++
++  // The bridge settings are about to change (the user saved them in
++  // chrome://settings/system, or the Moat dialog's Request bridges saved its
++  // lines). Tor Browser resets Connection Assist to Start when that happens
++  // (TorConnect.sys.mjs, SettingsChanged, :1103-1130): a running attempt is
++  // cancelled without a restart of its own, its temporary bridges are not kept
++  // and the stage becomes kStart.
++  //
++  // Call it from the handler of the save, before the settings are written to
++  // Local State, and only on the path that goes on to write them and to call
++  // TorService::SetConnectionSettings(): that restart is the one that ends the
++  // temporary bridges (a call that is not followed by it leaves them applied,
++  // though the controller removes them at the next change of the bootstrap
++  // state). Safe to call when nothing runs, and in direct mode.
++  void OnConnectionSettingsWillChange();
++
++ private:
++  // What pt_config.json offers, read on the thread pool.
++  struct PtTypes {
++    bool ok = false;
++    std::vector<std::string> types;
++  };
++
++  ConnectionAssistController();
++
++  // net::NetworkChangeNotifier::NetworkChangeObserver:
++  void OnNetworkChanged(
++      net::NetworkChangeNotifier::ConnectionType type) override;
++
++  static PtTypes ReadPtTypes(base::FilePath tor_dir);
++  void Shutdown();
++  // Feeds `event` to the stage machine and tells the observers.
++  void Apply(const AssistEvent& event);
++  // Reads Tor's bootstrap state and the network and feeds the machine.
++  void OnTorChanged();
++  void NotifyObservers();
++  void RunNotification();
++
++  // The attempt, in the order it happens.
++  void OnPtTypes(int generation, PtTypes types);
++  void PostSettingsRequest();
++  void OnSettingsReply(int generation, MoatClientResult result);
++  void PostDefaultsRequest();
++  void OnDefaultsReply(int generation, MoatClientResult result);
++  void FinishLookup(std::vector<BridgeSettings> entries);
++  void TryEntry(size_t index);
++  void OnEntryResult(int generation,
++                     size_t index,
++                     TorService::TemporaryBridgesResult result);
++  void TryCommit(int generation);
++  void OnCommitTimeout(int generation);
++  void SaveAndFinish(const BridgeSettings& committed);
++
++  // Ends the attempt with `error` (and restores the stored settings).
++  void Fail(AssistError error, const char* detail);
++  // Drops the work of the running attempt: callbacks that are still to come
++  // are ignored, the Moat client is torn down.
++  void DropAttemptWork();
++  void DropMoat();
++  void SetDetected(std::string_view country);
++
++  const bool direct_mode_;
++  bool shut_down_ = false;
++  AssistState state_;
++  Step step_ = Step::kNone;
++  std::string error_detail_;
++  bool bridges_saved_ = false;
++
++  // Counts attempts; a callback of an attempt that has ended is dropped.
++  int generation_ = 0;
++  // The attempt.
++  std::vector<std::string> types_;
++  std::string attempt_detected_;
++  std::vector<BridgeSettings> entries_;
++  size_t entry_index_ = 0;
++  bool waiting_for_commit_ = false;
++  base::OneShotTimer commit_timer_;
++  std::unique_ptr<MoatClient> moat_;
++
++  base::CallbackListSubscription bootstrap_subscription_;
++  base::RepeatingClosureList observers_;
++  bool notify_pending_ = false;
++
++  base::WeakPtrFactory<ConnectionAssistController> weak_factory_{this};
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_CONTROLLER_H_
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -27,6 +27,7 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
++#include "chrome/browser/davidium/connection_assist_controller.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"
+@@ -445,6 +446,9 @@ void OnBrowserStartup(PrefService* local_state,
+ }
+ 
+ void OnBrowserShutdown() {
++  // A Connection Assist that is running goes first: it holds a Moat client
++  // (a transport process and a network context) and answers to Tor.
++  ConnectionAssistController::ShutdownIfCreated();
+   TorService::Get().Stop();
+   PurgeCrashReports();
+ }
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -40,7 +40,8 @@ inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
+ // Browser. Bridge lines and the proxy password are stored as plain text, as
+ // they are there.
+ inline constexpr char kBridgesEnabledPref[] = "davidium.tor.bridges.enabled";
+-// "builtin" or "custom".
++// "builtin", "custom" (the user's own lines) or "requested" (lines that came
++// from the Tor Project: Request bridges, or Connection Assist).
+ inline constexpr char kBridgesSourcePref[] = "davidium.tor.bridges.source";
+ // "obfs4", "meek" or "snowflake".
+ inline constexpr char kBridgesBuiltinTypePref[] =
+diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/moat_client.cc
+--- a/chrome/browser/davidium/moat_client.cc
++++ b/chrome/browser/davidium/moat_client.cc
+@@ -10,7 +10,6 @@
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+-#include "base/path_service.h"
+ #include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+@@ -21,7 +20,6 @@
+ #include "chrome/browser/davidium/moat_pt_parse.h"
+ #include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/browser/net/system_network_context_manager.h"
+-#include "chrome/common/chrome_paths.h"
+ #include "content/public/browser/network_service_instance.h"
+ #include "net/base/isolation_info.h"
+ #include "net/base/load_flags.h"
+@@ -224,22 +222,17 @@ void MoatClient::UseMeek() {
+     return;
+   }
+ 
+-  // The same places Tor has: davidium.cc starts it from <exe dir>/tor, with
+-  // its data directory in <user data dir>/davidium/tor/data, and tor puts the
+-  // state of its transports in pt_state there.
++  // The same places Tor has (TorService::tor_directory() and
++  // pt_state_directory()): tor puts the state of its transports in pt_state in
++  // its data directory. Empty when Tor was never started by the browser, and
++  // then there is no transport to start either.
+   MoatPtOptions options;
+-  base::FilePath exe_dir;
+-  base::FilePath user_data_dir;
+-  if (!base::PathService::Get(base::DIR_EXE, &exe_dir) ||
+-      !base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir)) {
++  options.tor_dir = TorService::Get().tor_directory();
++  options.state_dir = TorService::Get().pt_state_directory();
++  if (options.tor_dir.empty() || options.state_dir.empty()) {
+     Finish(MoatClientError::kTransportUnavailable);
+     return;
+   }
+-  options.tor_dir = exe_dir.AppendASCII("tor");
+-  options.state_dir = user_data_dir.AppendASCII("davidium")
+-                          .AppendASCII("tor")
+-                          .AppendASCII("data")
+-                          .AppendASCII("pt_state");
+   // The proxy the user has set for Tor is the one the transport uses too
+   // (TOR_PT_PROXY), as in Tor Browser. If the stored settings are not valid,
+   // or the proxy is on and cannot be turned into an address, nothing is
+diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
+--- a/chrome/browser/davidium/tor_connection_config.h
++++ b/chrome/browser/davidium/tor_connection_config.h
+@@ -20,8 +20,11 @@
+ // (writeBridgeSettings, writeProxySettings and writeFirewallSettings, which
+ // say which tor options they become). Bridges the user asked the Tor Project
+ // for (Moat, moat_client.h) are stored as the "requested" source, like Tor
+-// Browser's BridgeDB source. Lox and Connection Assist (trying bridges from the
+-// Tor Project automatically) are not part of this.
++// Browser's BridgeDB source. This file is only the settings; asking Moat is
++// moat_client.h, and Connection Assist (connection_assist_controller.h) is
++// what tries the bridges that Moat sends and keeps the ones that worked: a
++// built-in type as the "builtin" source, or the lines as "requested". Lox is
++// not implemented (it is switched off in Tor Browser 16.0).
+ //
+ // The settings live in Local State. Local State is not part of the profile that
+ // is deleted when the browser exits, so they stay across runs, as Tor
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -621,7 +621,7 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+               probe.problem = FindBootstrapProblemInLog(log);
+             }
+             const base::FilePath consensus_path =
+-                config.work_dir.AppendASCII("data").AppendASCII(
++                config.work_dir.AppendASCII(kTorDataDirName).AppendASCII(
+                     kConsensusFileName);
+             base::File::Info info;
+             if (base::GetFileInfo(consensus_path, &info) &&
+@@ -1078,7 +1078,7 @@ std::string BuildTorrcForLaunch(const TorService::Config& config,
+       return "Bridges are on, but there is no bridge line to use for " +
+              (settings.bridges.source == kBridgeSourceBuiltin
+                   ? "the built-in type " + settings.bridges.builtin_type
+-                  : std::string("the custom bridges"));
++                  : std::string("the custom or requested bridges"));
+     case TorrcResult::kInvalid:
+       break;
+   }
+@@ -1101,7 +1101,7 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+     return result;
+   }
+ 
+-  const base::FilePath data_dir = config.work_dir.AppendASCII("data");
++  const base::FilePath data_dir = config.work_dir.AppendASCII(kTorDataDirName);
+   if (!base::CreateDirectory(data_dir)) {
+     result.error = "Could not create " + data_dir.AsUTF8Unsafe();
+     return result;
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+--- a/chrome/browser/davidium/tor_service.h
++++ b/chrome/browser/davidium/tor_service.h
+@@ -27,6 +27,12 @@
+ 
+ namespace davidium {
+ 
++// Tor's data directory is <work_dir>/data, and the pluggable transports keep
++// their state in pt_state inside it (TOR_PT_STATE_LOCATION). Moat's meek
++// transport (moat_client.cc) uses the same directory as the Tor it replaces.
++inline constexpr char kTorDataDirName[] = "data";
++inline constexpr char kTorPtStateDirName[] = "pt_state";
++
+ // Owns the bundled Tor client process. All traffic from the browser is sent to
+ // the SOCKS port this process listens on, so if Tor is not running every
+ // request fails instead of going out directly.
+@@ -347,6 +353,25 @@ class TorService {
+   // Asks the process to exit. Safe to call more than once.
+   void Stop();
+ 
++  // Where the bundled Tor lives, as Start() was given it, for the code that
++  // starts programs of the same bundle (Moat's meek transport). Empty until
++  // Start() has run, which it never does in direct mode.
++  //
++  // The directory of the tor executable: it has pluggable_transports/ with
++  // pt_config.json and the transports, and is their working directory.
++  base::FilePath tor_directory() const {
++    return config_.tor_binary.empty() ? base::FilePath()
++                                      : config_.tor_binary.DirName();
++  }
++  // Tor's data directory plus pt_state (kTorDataDirName, kTorPtStateDirName),
++  // where Tor gives its transports a place to keep their state.
++  base::FilePath pt_state_directory() const {
++    return config_.work_dir.empty()
++               ? base::FilePath()
++               : config_.work_dir.AppendASCII(kTorDataDirName)
++                     .AppendASCII(kTorPtStateDirName);
++  }
++
+   // Collects the current status. The callback runs on the UI thread.
+   void QueryStatus(base::OnceCallback<void(Status)> callback);
+ 
