@@ -1,0 +1,627 @@
+# Tor Browser web API surface follow-ups: WebRTC interfaces, media devices (navigator.mediaDevices, getUserMedia) hidden, screen.orientation from the spoofed viewport, AudioContext values, Global Privacy Control forced on, runtime features for geolocation, userAgentData and SharedArrayBuffer. Apply after fingerprinting-web-apis.patch.
+diff --git a/third_party/blink/renderer/modules/mediastream/input_device_info.idl b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
+--- a/third_party/blink/renderer/modules/mediastream/input_device_info.idl
++++ b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
+@@ -4,7 +4,7 @@
+ 
+ // https://w3c.github.io/mediacapture-main/#dom-inputdeviceinfo
+ 
+-[Exposed=Window]
++[RuntimeEnabled=DavidiumExposeMediaDevices, Exposed=Window]
+ interface InputDeviceInfo : MediaDeviceInfo {
+     MediaTrackCapabilities getCapabilities();
+ };
+diff --git a/third_party/blink/renderer/modules/mediastream/media_device_info.idl b/third_party/blink/renderer/modules/mediastream/media_device_info.idl
+--- a/third_party/blink/renderer/modules/mediastream/media_device_info.idl
++++ b/third_party/blink/renderer/modules/mediastream/media_device_info.idl
+@@ -32,6 +32,7 @@ enum MediaDeviceKind {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeMediaDevices,
+     Exposed=Window,
+     SecureContext
+ ] interface MediaDeviceInfo {
+diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.idl b/third_party/blink/renderer/modules/mediastream/media_devices.idl
+--- a/third_party/blink/renderer/modules/mediastream/media_devices.idl
++++ b/third_party/blink/renderer/modules/mediastream/media_devices.idl
+@@ -7,6 +7,7 @@
+ // https://w3c.github.io/mediacapture-main/#mediadevices-interface-extensions
+ 
+ [
++    RuntimeEnabled=DavidiumExposeMediaDevices,
+     Exposed=Window,
+     ActiveScriptWrappable,
+     SecureContext
+diff --git a/third_party/blink/renderer/modules/mediastream/media_stream_event.idl b/third_party/blink/renderer/modules/mediastream/media_stream_event.idl
+--- a/third_party/blink/renderer/modules/mediastream/media_stream_event.idl
++++ b/third_party/blink/renderer/modules/mediastream/media_stream_event.idl
+@@ -27,6 +27,7 @@
+ // https://www.w3.org/TR/2015/WD-webrtc-20150210/#mediastreamevent
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface MediaStreamEvent : Event {
+     constructor(DOMString type, optional MediaStreamEventInit eventInitDict = {});
+diff --git a/third_party/blink/renderer/modules/mediastream/navigator_media_stream.idl b/third_party/blink/renderer/modules/mediastream/navigator_media_stream.idl
+--- a/third_party/blink/renderer/modules/mediastream/navigator_media_stream.idl
++++ b/third_party/blink/renderer/modules/mediastream/navigator_media_stream.idl
+@@ -19,7 +19,8 @@
+ 
+ // https://w3c.github.io/mediacapture-main/#navigatorusermedia-interface-extensions
+ [
+-    ImplementedAs=NavigatorMediaStream
++    ImplementedAs=NavigatorMediaStream,
++    RuntimeEnabled=DavidiumExposeMediaDevices
+ ] partial interface Navigator {
+     [RaisesException,
+      SecureContext,
+diff --git a/third_party/blink/renderer/modules/mediastream/navigator_user_media.idl b/third_party/blink/renderer/modules/mediastream/navigator_user_media.idl
+--- a/third_party/blink/renderer/modules/mediastream/navigator_user_media.idl
++++ b/third_party/blink/renderer/modules/mediastream/navigator_user_media.idl
+@@ -5,7 +5,8 @@
+ // https://w3c.github.io/mediacapture-main/#navigatorusermedia
+ 
+ [
+-    ImplementedAs=MediaDevices
++    ImplementedAs=MediaDevices,
++    RuntimeEnabled=DavidiumExposeMediaDevices
+ ] partial interface Navigator {
+     [SameObject, SecureContext] readonly attribute MediaDevices mediaDevices;
+ };
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_certificate.idl b/third_party/blink/renderer/modules/peerconnection/rtc_certificate.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_certificate.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_certificate.idl
+@@ -29,7 +29,7 @@
+  */
+ 
+ // https://w3c.github.io/webrtc-pc/#rtccertificate-interface
+-[Exposed=Window, Serializable]
++[RuntimeEnabled=DavidiumExposeWebRTC, Exposed=Window, Serializable]
+ interface RTCCertificate {
+     // The expiration time in ms relative to epoch, 1970-01-01T00:00:00Z.
+     readonly attribute DOMTimeStamp expires;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_data_channel_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_data_channel_event.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_data_channel_event.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_data_channel_event.idl
+@@ -26,6 +26,7 @@
+ // https://w3c.github.io/webrtc-pc/#rtcdatachannelevent
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCDataChannelEvent : Event {
+     constructor(DOMString type, RTCDataChannelEventInit eventInitDict);
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_dtls_transport.idl b/third_party/blink/renderer/modules/peerconnection/rtc_dtls_transport.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_dtls_transport.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_dtls_transport.idl
+@@ -13,6 +13,7 @@ enum RTCDtlsTransportState {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCDtlsTransport : EventTarget {
+     readonly attribute RTCIceTransport iceTransport;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame.idl b/third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_encoded_audio_frame.idl
+@@ -6,6 +6,7 @@
+ 
+ // TODO(crbug.com/1052765): Align with WebCodecs definition once it is stable.
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=(Window, DedicatedWorker)
+ ] interface RTCEncodedAudioFrame {
+     [Measure, CallWith=ExecutionContext, RaisesException]
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame.idl b/third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_encoded_video_frame.idl
+@@ -12,6 +12,7 @@ enum RTCEncodedVideoFrameType {
+ 
+ // TODO(crbug.com/1052765): Align with WebCodecs definition once it is stable.
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=(Window, DedicatedWorker)
+ ] interface RTCEncodedVideoFrame {
+     [Measure, RaisesException, CallWith=ExecutionContext]
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_error.idl b/third_party/blink/renderer/modules/peerconnection/rtc_error.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_error.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_error.idl
+@@ -26,6 +26,7 @@ enum RTCErrorDetailType {
+ 
+ // https://w3c.github.io/webrtc-pc/#dfn-rtcerror
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCError : DOMException {
+     constructor(RTCErrorInit init, optional DOMString message = "");
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_error_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_error_event.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_error_event.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_error_event.idl
+@@ -4,6 +4,7 @@
+ 
+ // https://w3c.github.io/webrtc-pc/#dom-rtcerrorevent
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCErrorEvent : Event {
+     constructor(DOMString type, RTCErrorEventInit eventInitDict);
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_ice_candidate.idl b/third_party/blink/renderer/modules/peerconnection/rtc_ice_candidate.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_ice_candidate.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_ice_candidate.idl
+@@ -57,6 +57,7 @@ enum RTCIceTcpCandidateType {
+ 
+ // https://w3c.github.io/webrtc-pc/#rtcicecandidate-interface
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCIceCandidate {
+     [CallWith=ExecutionContext, RaisesException] constructor(optional RTCIceCandidateInit candidateInitDict = {});
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
+@@ -62,6 +62,7 @@ enum RTCPeerConnectionState {
+ 
+ [
+     ActiveScriptWrappable,
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window,
+     LegacyWindowAlias=webkitRTCPeerConnection,
+     LegacyWindowAlias_Measure
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
+@@ -5,6 +5,7 @@
+ //https://w3c.github.io/webrtc-pc/#rtcpeerconnectioniceerrorevent
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCPeerConnectionIceErrorEvent : Event {
+   constructor (DOMString type, RTCPeerConnectionIceErrorEventInit eventInitDict);
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_event.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_event.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_event.idl
+@@ -24,6 +24,7 @@
+  */
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCPeerConnectionIceEvent : Event {
+     constructor(DOMString type, optional RTCPeerConnectionIceEventInit eventInitDict = {});
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_receiver.idl b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_receiver.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_receiver.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_receiver.idl
+@@ -3,7 +3,7 @@
+ // found in the LICENSE file.
+ 
+ // https://w3c.github.io/webrtc-pc/#rtcrtpreceiver-interface
+-[Exposed=Window]
++[RuntimeEnabled=DavidiumExposeWebRTC, Exposed=Window]
+ interface RTCRtpReceiver {
+     readonly attribute MediaStreamTrack track;
+     readonly attribute RTCDtlsTransport? transport;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender.idl b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender.idl
+@@ -3,7 +3,7 @@
+ // found in the LICENSE file.
+ 
+ // https://w3c.github.io/webrtc-pc/#rtcrtpsender-interface
+-[Exposed=Window]
++[RuntimeEnabled=DavidiumExposeWebRTC, Exposed=Window]
+ interface RTCRtpSender {
+     readonly attribute MediaStreamTrack? track;
+     readonly attribute RTCDtlsTransport? transport;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_transceiver.idl b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_transceiver.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_transceiver.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_transceiver.idl
+@@ -12,7 +12,7 @@ enum RTCRtpTransceiverDirection {
+ };
+ 
+ // https://w3c.github.io/webrtc-pc/#dom-rtcrtptransceiver
+-[Exposed=Window]
++[RuntimeEnabled=DavidiumExposeWebRTC, Exposed=Window]
+ interface RTCRtpTransceiver {
+     readonly attribute DOMString? mid;
+     [SameObject] readonly attribute RTCRtpSender sender;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_sctp_transport.idl b/third_party/blink/renderer/modules/peerconnection/rtc_sctp_transport.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_sctp_transport.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_sctp_transport.idl
+@@ -12,6 +12,7 @@ enum RTCSctpTransportState {
+ // http://w3c.github.io/webrtc-pc/#rtcdtlstransport-interface
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCSctpTransport : EventTarget {
+     readonly        attribute RTCDtlsTransport transport;
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_session_description.idl b/third_party/blink/renderer/modules/peerconnection/rtc_session_description.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_session_description.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_session_description.idl
+@@ -38,6 +38,7 @@ enum RTCSdpType {
+ };
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCSessionDescription {
+     [CallWith=ExecutionContext] constructor(optional RTCSessionDescriptionInit descriptionInitDict = {});
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_stats_report.idl b/third_party/blink/renderer/modules/peerconnection/rtc_stats_report.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_stats_report.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_stats_report.idl
+@@ -3,7 +3,7 @@
+ // found in the LICENSE file.
+ 
+ // https://w3c.github.io/webrtc-pc/#rtcstatsreport-object
+-[Exposed=Window]
++[RuntimeEnabled=DavidiumExposeWebRTC, Exposed=Window]
+ interface RTCStatsReport {
+   readonly maplike<DOMString, object>;
+ };
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_track_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_track_event.idl
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_track_event.idl
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_track_event.idl
+@@ -4,6 +4,7 @@
+ 
+ // https://w3c.github.io/webrtc-pc/#rtctrackevent
+ [
++    RuntimeEnabled=DavidiumExposeWebRTC,
+     Exposed=Window
+ ] interface RTCTrackEvent : Event {
+     constructor(DOMString type, RTCTrackEventInit eventInitDict);
+diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
+--- a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
++++ b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
+@@ -13,14 +13,58 @@
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_orientation_lock_type.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/modules/event_target_modules.h"
+ #include "third_party/blink/renderer/modules/screen_orientation/lock_orientation_callback.h"
+ #include "third_party/blink/renderer/modules/screen_orientation/screen_orientation_controller.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/wtf/assertions.h"
++#include "ui/gfx/geometry/size.h"
+ 
+ namespace blink {
+ 
++namespace {
++
++// davidium: values for web content, like Tor Browser with
++// privacy.resistFingerprinting. They come from the size of the top frame's
++// viewport (the same spoofed size screen.width and screen.height report), never
++// from the real display orientation.
++//
++// Tor Browser: toolkit/components/resistfingerprinting/nsRFPService.cpp,
++//   nsRFPService::ViewportSizeToOrientationType: width > height is
++//     landscape-primary, anything else portrait-primary.
++//   nsRFPService::ViewportSizeToAngle (desktop): width > height is 0, anything
++//     else 90 (so portrait-primary reports an angle of 90).
++//   nsRFPService::GetDefaultOrientationType (desktop): landscape-primary, used
++//     when there is no browsing context; the angle is 0 there
++//     (ScreenOrientation::DeviceAngle).
++// dom/base/ScreenOrientation.cpp (GetType, GetAngle) applies these when
++// nsContentUtils::ShouldResistFingerprinting(RFPTarget::ScreenOrientation)
++// holds and no orientation lock is active.
++bool GetSpoofedOrientation(const ExecutionContext* context,
++                           display::mojom::blink::ScreenOrientation* type,
++                           uint16_t* angle) {
++  const auto* window = DynamicTo<LocalDOMWindow>(context);
++  const LocalFrame* frame = window ? window->GetFrame() : nullptr;
++  if (!frame || !frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
++  const gfx::Size size = frame->TopInnerSizeForWebExposedValues();
++  if (size.IsEmpty()) {
++    *type = display::mojom::blink::ScreenOrientation::kLandscapePrimary;
++    *angle = 0;
++  } else if (size.width() > size.height()) {
++    *type = display::mojom::blink::ScreenOrientation::kLandscapePrimary;
++    *angle = 0;
++  } else {
++    *type = display::mojom::blink::ScreenOrientation::kPortraitPrimary;
++    *angle = 90;
++  }
++  return true;
++}
++
++}  // namespace
++
+ V8OrientationType::Enum ScreenOrientation::OrientationTypeToV8Enum(
+     display::mojom::blink::ScreenOrientation orientation) {
+   switch (orientation) {
+@@ -88,10 +132,22 @@ ExecutionContext* ScreenOrientation::GetExecutionContext() const {
+ }
+ 
+ V8OrientationType ScreenOrientation::type() const {
++  display::mojom::blink::ScreenOrientation spoofed_type;
++  uint16_t spoofed_angle;
++  if (GetSpoofedOrientation(GetExecutionContext(), &spoofed_type,
++                            &spoofed_angle)) {
++    return V8OrientationType(OrientationTypeToV8Enum(spoofed_type));
++  }
+   return V8OrientationType(OrientationTypeToV8Enum(type_));
+ }
+ 
+ uint16_t ScreenOrientation::angle() const {
++  display::mojom::blink::ScreenOrientation spoofed_type;
++  uint16_t spoofed_angle;
++  if (GetSpoofedOrientation(GetExecutionContext(), &spoofed_type,
++                            &spoofed_angle)) {
++    return spoofed_angle;
++  }
+   return angle_;
+ }
+ 
+@@ -129,6 +185,21 @@ ScriptPromise<IDLUndefined> ScreenOrientation::lock(
+   auto* resolver =
+       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(state);
+   auto promise = resolver->Promise();
++  // davidium: Tor Browser desktop cannot lock the orientation, lock() rejects
++  // with NotSupportedError (dom/base/ScreenOrientation.cpp, LockInternal,
++  // "#if !defined(MOZ_WIDGET_ANDROID) && !defined(XP_WIN)"). Do not ask the
++  // browser, so nothing about the real display is learned from the answer.
++  {
++    display::mojom::blink::ScreenOrientation spoofed_type;
++    uint16_t spoofed_angle;
++    if (GetSpoofedOrientation(GetExecutionContext(), &spoofed_type,
++                              &spoofed_angle)) {
++      resolver->RejectWithDOMException(
++          DOMExceptionCode::kNotSupportedError,
++          "screen.orientation.lock() is not available on this device.");
++      return promise;
++    }
++  }
+   Controller()->lock(V8EnumToOrientationLock(orientation.AsEnum()),
+                      std::make_unique<LockOrientationCallback>(resolver));
+   return promise;
+diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orientation_controller.cc b/third_party/blink/renderer/modules/screen_orientation/screen_orientation_controller.cc
+--- a/third_party/blink/renderer/modules/screen_orientation/screen_orientation_controller.cc
++++ b/third_party/blink/renderer/modules/screen_orientation/screen_orientation_controller.cc
+@@ -149,6 +149,11 @@ void ScreenOrientationController::BuildMojoConnection() {
+ void ScreenOrientationController::PageVisibilityChanged() {
+   if (!IsActiveAndVisible())
+     return;
++  // davidium: no change events for web content, see
++  // NotifyOrientationChangedInternal().
++  if (DomWindow()->GetFrame()->ShouldSpoofWebExposedValues()) {
++    return;
++  }
+ 
+   DCHECK(GetPage());
+ 
+@@ -194,6 +199,16 @@ void ScreenOrientationController::NotifyOrientationChangedInternal() {
+   if (!IsActiveAndVisible())
+     return;
+ 
++  // davidium: Tor Browser never fires screen.orientation "change" for web
++  // content, because the reported orientation comes from the spoofed viewport
++  // size, not from the display (dom/base/ScreenOrientation.cpp,
++  // ScreenOrientation::MaybeChanged returns early when
++  // Document::ShouldResistFingerprinting(RFPTarget::ScreenOrientation)). An
++  // event fired when the real display rotates would reveal that rotation.
++  if (DomWindow()->GetFrame()->ShouldSpoofWebExposedValues()) {
++    return;
++  }
++
+   UpdateOrientation();
+   GetExecutionContext()
+       ->GetTaskRunner(TaskType::kMiscPlatformAPI)
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/third_party/blink/renderer/modules/webaudio/audio_context.cc
+--- a/third_party/blink/renderer/modules/webaudio/audio_context.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_context.cc
+@@ -90,6 +90,20 @@ constexpr double kOutputLatencyQuatizingFactor = 0.008;
+ // 1ms precision.
+ constexpr double kOutputLatencyMaxPrecisionFactor = 0.001;
+ 
++// davidium: values Tor Browser reports on Linux when
++// privacy.resistFingerprinting is on (RFPTarget::AudioSampleRate and
++// RFPTarget::AudioContext), from dom/media/webaudio/AudioContext.cpp and
++// dom/media/CubebUtils.cpp in tor-browser-153.9.0esr-16.0-1:
++//  * AudioContext.sampleRate defaults to 44100 (CubebUtils::
++//    PreferredSampleRate with aShouldResistFingerprinting).
++//  * AudioContext.outputLatency is 0.025 seconds (AudioContext::OutputLatency,
++//    the catch-all branch for Linux).
++//  * AudioContext.baseLatency is always 0 in Gecko (AudioContext::BaseLatency
++//    in AudioContext.h), whatever the audio device.
++constexpr float kSpoofedSampleRate = 44100.0f;
++constexpr double kSpoofedOutputLatencySeconds = 0.025;
++constexpr double kSpoofedBaseLatencySeconds = 0.0;
++
+ // The threshold of continuous silence (in seconds) before the audio
+ // context is considered silent and the audibility change is reported.
+ constexpr double kSilenceThresholdSeconds = 2.0;
+@@ -460,6 +474,14 @@ AudioContext* AudioContext::Create(ExecutionContext* context,
+   std::optional<float> sample_rate;
+   if (context_options->hasSampleRate()) {
+     sample_rate = context_options->sampleRate();
++  } else if (window.GetFrame() &&
++             window.GetFrame()->ShouldSpoofWebExposedValues()) {
++    // davidium: Tor Browser uses 44100 Hz instead of the sample rate of the
++    // audio device when the page does not ask for one (dom/media/webaudio/
++    // AudioContext.cpp, GetSampleRateForAudioContext, and dom/media/
++    // CubebUtils.cpp, PreferredSampleRate, for RFPTarget::AudioSampleRate).
++    // The audio output is resampled to the device rate.
++    sample_rate = kSpoofedSampleRate;
+   }
+ 
+   std::optional<uint32_t> render_quantum_frames = 128;
+@@ -1029,6 +1051,20 @@ AudioTimestamp* AudioContext::getOutputTimestamp(
+   WindowPerformance* performance = DOMWindowPerformance::performance(*window);
+   DCHECK(performance);
+ 
++  // davidium: Tor Browser derives the timestamp from the (fixed) output
++  // latency instead of the audio device (dom/media/webaudio/AudioContext.cpp,
++  // AudioContext::GetOutputTimestamp): contextTime is currentTime minus the
++  // output latency, performanceTime is performance.now() minus the output
++  // latency in milliseconds, both not below 0.
++  if (LocalFrame* frame = window->GetFrame();
++      frame && frame->ShouldSpoofWebExposedValues()) {
++    result->setContextTime(
++        std::max(0.0, currentTime() - kSpoofedOutputLatencySeconds));
++    result->setPerformanceTime(std::max(
++        0.0, performance->now() - kSpoofedOutputLatencySeconds * 1000.0));
++    return result;
++  }
++
+   DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
+   double performance_time = performance->MonotonicTimeToDOMHighResTimeStamp(
+       base::TimeTicks() + base::Seconds(output_position_.timestamp));
+@@ -1334,6 +1370,10 @@ double AudioContext::baseLatency() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
+   DCHECK(destinationNode());
+ 
++  if (LocalFrame* frame = GetLocalFrame();
++      frame && frame->ShouldSpoofWebExposedValues()) {
++    return kSpoofedBaseLatencySeconds;
++  }
+   return base_latency_;
+ }
+ 
+@@ -1341,6 +1381,10 @@ double AudioContext::outputLatency() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
+   DCHECK(destinationNode());
+ 
++  if (LocalFrame* frame = GetLocalFrame();
++      frame && frame->ShouldSpoofWebExposedValues()) {
++    return kSpoofedOutputLatencySeconds;
++  }
+   DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
+ 
+   double factor = GetOutputLatencyQuantizingFactor();
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_destination_node.cc b/third_party/blink/renderer/modules/webaudio/audio_destination_node.cc
+--- a/third_party/blink/renderer/modules/webaudio/audio_destination_node.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_destination_node.cc
+@@ -25,6 +25,8 @@
+ 
+ #include "third_party/blink/renderer/modules/webaudio/audio_destination_node.h"
+ 
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_destination_handler.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_graph_tracer.h"
+ 
+@@ -39,6 +41,15 @@ AudioDestinationHandler& AudioDestinationNode::GetAudioDestinationHandler()
+ }
+ 
+ uint32_t AudioDestinationNode::maxChannelCount() const {
++  // davidium: Tor Browser reports 2 for every AudioContext and
++  // OfflineAudioContext (dom/media/webaudio/AudioContext.cpp,
++  // AudioContext::MaxChannelCount with RFPTarget::AudioContext), not the
++  // number of channels of the audio device.
++  const auto* window = DynamicTo<LocalDOMWindow>(GetExecutionContext());
++  const LocalFrame* frame = window ? window->GetFrame() : nullptr;
++  if (frame && frame->ShouldSpoofWebExposedValues()) {
++    return 2;
++  }
+   return GetAudioDestinationHandler().MaxChannelCount();
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3364,6 +3364,54 @@
+       // events.
+       name: "DavidiumExposeSensors",
+     },
++    {
++      // Tor Browser 001-base-profile.js: media.peerconnection.enabled=false.
++      // dom/webidl/*.webidl hides every interface that carries
++      // Pref="media.peerconnection.enabled": RTCPeerConnection (and with it
++      // webkitRTCPeerConnection), RTCCertificate, RTCDataChannelEvent,
++      // RTCDtlsTransport, RTCEncodedAudioFrame, RTCEncodedVideoFrame, RTCError,
++      // RTCErrorEvent, RTCIceCandidate, RTCPeerConnectionIceErrorEvent,
++      // RTCPeerConnectionIceEvent, RTCRtpReceiver, RTCRtpScriptTransform,
++      // RTCRtpScriptTransformer, RTCRtpSender, RTCRtpTransceiver,
++      // RTCSctpTransport, RTCSessionDescription, RTCStatsReport,
++      // RTCTrackEvent, RTCTransformEvent, MediaStreamEvent and
++      // DedicatedWorkerGlobalScope.onrtctransform. RTCDataChannel,
++      // RTCDTMFSender, RTCDTMFToneChangeEvent and RTCIceTransport carry no
++      // Pref there and stay exposed, as in Tor Browser. Enable to expose WebRTC.
++      name: "DavidiumExposeWebRTC",
++    },
++    {
++      // Tor Browser 001-base-profile.js: media.navigator.enabled=false (and
++      // media.peerconnection.enabled=false). Navigator::HasUserMediaSupport in
++      // dom/base/Navigator.cpp is false, which hides navigator.mediaDevices,
++      // MediaDevices and MediaDeviceInfo (MediaDevices.webidl,
++      // MediaDeviceInfo.webidl, Navigator.webidl). Firefox has no
++      // navigator.getUserMedia either, so the Blink legacy
++      // navigator.getUserMedia and webkitGetUserMedia go with it.
++      name: "DavidiumExposeMediaDevices",
++    },
++    {
++      // Tor Browser 001-base-profile.js: geo.enabled=false. Navigator.webidl
++      // gates readonly attribute Geolocation geolocation on Pref="geo.enabled".
++      // Used by core/geolocation/navigator_geolocation.idl.
++      name: "DavidiumExposeGeolocation",
++    },
++    {
++      // Firefox, and so Tor Browser, has no navigator.userAgentData
++      // (NavigatorUAData). Used by core/frame/navigator_ua.idl and
++      // core/frame/navigator_ua_data.idl.
++      name: "DavidiumExposeUserAgentData",
++    },
++    {
++      // Tor Browser 001-base-profile.js:
++      // dom.postMessage.sharedArrayBuffer.withCOOP_COEP=false ("Disable SAB,
++      // no matter if the sites are cross-origin isolated."). With it,
++      // nsGlobalWindowInner::IsSharedMemoryAllowedInternal and
++      // WorkerPrivate::IsSharedMemoryAllowed are false, so SharedArrayBuffer
++      // is never defined. Used by ExecutionContext::
++      // SharedArrayBufferTransferAllowed.
++      name: "DavidiumExposeSharedArrayBuffer",
++    },
+     {
+       name: "Fledge",
+       public: true,
+@@ -3634,9 +3682,12 @@
+     },
+     {
+       // Tracking bug for the implementation: https://crbug.com/430204832
++      // davidium: the <geolocation> element does not exist in Firefox. It is
++      // hidden together with navigator.geolocation (Tor Browser geo.enabled).
+       name: "GeolocationElement",
+       status: "stable",
+       public: true,
++      depends_on: ["DavidiumExposeGeolocation"],
+     },
+     {
+       // A feature flag that controls whether the geometry mapper singular
+@@ -3734,7 +3785,18 @@
+       status: "experimental",
+     },
+     {
++      // davidium: Tor Browser 001-base-profile.js sets
++      // privacy.globalprivacycontrol.enabled=true and
++      // privacy.globalprivacycontrol.pbmode.enabled=true. This feature is also
++      // the base::Feature blink::features::kGlobalPrivacyControlForce, which
++      // makes IsGlobalPrivacyControlFeatureAndSettingEnabled() true in every
++      // process: Sec-GPC: 1 on navigations (content/browser/loader/
++      // browser_initiated_resource_request.cc), subresources
++      // (content/renderer/render_frame_impl.cc), workers and service workers,
++      // and navigator.globalPrivacyControl is true (it implies
++      // GlobalPrivacyControl). It ignores the profile setting on purpose.
+       name: "GlobalPrivacyControlForce",
++      status: "stable",
+     },
+     {
+       name: "GraphemeClusterBoundsCheck",
+@@ -5783,8 +5845,12 @@
+       status: "stable",
+     },
+     {
++      // davidium: Firefox hides RTCRtpScriptTransform, RTCRtpScriptTransformer,
++      // RTCTransformEvent and onrtctransform together with the rest of WebRTC
++      // (media.peerconnection.enabled).
+       name: "RTCRtpScriptTransform",
+       status: "stable",
++      depends_on: ["DavidiumExposeWebRTC"],
+     },
+     {
+       name: "RTCRtpTransport",
