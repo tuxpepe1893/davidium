@@ -1,0 +1,558 @@
+# Removes the direct country lookup (issue #4), the built-in MCP launcher and the --custom-ntp default; exit mode defaults to random; adds DAVIDIUM_ALLOW_HOSTS for direct mode (issue #20).
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -4,8 +4,11 @@
+ 
+ #include "chrome/browser/davidium/davidium.h"
+ 
++#include <algorithm>
+ #include <optional>
+ #include <string>
++#include <string_view>
++#include <utility>
+ #include <vector>
+ 
+ #include "base/base_paths.h"
+@@ -14,18 +17,15 @@
+ #include "base/files/file_util.h"
+ #include "base/logging.h"
+ #include "base/path_service.h"
+-#include "base/process/launch.h"
+-#include "base/process/process.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+-#include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
+ #include "chrome/browser/davidium/tor_service.h"
+-#include "base/functional/bind.h"
+ #include "components/prefs/pref_registry_simple.h"
+ #include "components/prefs/pref_service.h"
+ 
+@@ -88,7 +88,6 @@ bool GetBundledDir(base::FilePath* dir) {
+ }
+ 
+ int g_startup_security_level = kSecurityLevelSafe;
+-base::Process g_mcp_process;
+ 
+ int ClampSecurityLevel(int level) {
+   if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
+@@ -143,31 +142,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+ 
+ }  // namespace
+ 
+-bool IsMcpEnabled(const base::CommandLine& command_line) {
+-  if (command_line.HasSwitch(kMcpDisableSwitch)) {
+-    return false;
++bool IsDirectMode(const base::CommandLine& command_line) {
++  if (command_line.HasSwitch(kNoTorSwitch)) {
++    return true;
+   }
+   std::optional<std::string> value =
+-      base::Environment::Create()->GetVar(kMcpEnvVar);
+-  if (value && *value == "0") {
++      base::Environment::Create()->GetVar(kTorEnvVar);
++  return value && *value == "0";
++}
++
++namespace {
++
++// True if `host` is a plain, lower-case host name that is safe to put in an
++// EXCLUDE host-resolver rule. Rule patterns accept '*' and '?', and the
++// resolver rules also see IP literals, so neither is allowed. The last label
++// must contain a letter: that rejects "1.2.3.4" and the short forms such as
++// "127.1" that URL parsing turns into IP addresses.
++bool IsPlainHostName(std::string_view host) {
++  if (host.empty() || host.size() > 253) {
+     return false;
+   }
+-  // Do not open the DevTools port for a build that has no server to guard it.
+-  base::FilePath exe_dir;
+-  if (!GetBundledDir(&exe_dir)) {
+-    return false;
++  const std::vector<std::string_view> labels =
++      base::SplitStringPiece(host, ".", base::KEEP_WHITESPACE,
++                             base::SPLIT_WANT_ALL);
++  for (std::string_view label : labels) {
++    if (label.empty() || label.size() > 63 || label.front() == '-' ||
++        label.back() == '-') {
++      return false;
++    }
++    for (char c : label) {
++      const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++                      c == '-';
++      if (!ok) {
++        return false;
++      }
++    }
+   }
+-  return base::PathExists(
+-      exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py"));
++  return std::ranges::any_of(labels.back(),
++                             [](char c) { return c >= 'a' && c <= 'z'; });
+ }
+ 
+-bool IsDirectMode(const base::CommandLine& command_line) {
+-  if (command_line.HasSwitch(kNoTorSwitch)) {
+-    return true;
++}  // namespace
++
++std::string BuildDirectModeHostRules(std::string_view allow_hosts) {
++  if (base::TrimWhitespaceASCII(allow_hosts, base::TRIM_ALL).empty()) {
++    return std::string();
+   }
+-  std::optional<std::string> value =
+-      base::Environment::Create()->GetVar(kTorEnvVar);
+-  return value && *value == "0";
++  std::vector<std::string> hosts;
++  for (std::string_view entry : base::SplitStringPiece(
++           allow_hosts, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    std::string host = base::ToLowerASCII(entry);
++    if (IsPlainHostName(host) && !std::ranges::contains(hosts, host)) {
++      hosts.push_back(std::move(host));
++    }
++  }
++  // With no valid host the rules still block everything: failing closed is
++  // the safe reading of a setting meant to limit access.
++  std::string rules = "MAP * ~NOTFOUND";
++  for (const std::string& host : hosts) {
++    rules += " , EXCLUDE " + host;
++  }
++  return rules;
+ }
+ 
+ int GetStartupSecurityLevel() {
+@@ -189,9 +224,10 @@ int GetSocksPort(const base::CommandLine& command_line) {
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
+-  registry->RegisterStringPref(kExitModePref, kExitModeAuto);
+-  registry->RegisterStringPref(kHostCountryPref, std::string());
+-  registry->RegisterTimePref(kHostCountryCheckedPref, base::Time());
++  // Tor Browser picks exits at random, so that is the default.
++  registry->RegisterStringPref(kExitModePref, kExitModeRandom);
++  registry->RegisterStringPref(kLegacyHostCountryPref, std::string());
++  registry->RegisterTimePref(kLegacyHostCountryCheckedPref, base::Time());
+ }
+ 
+ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -203,6 +239,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+     // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
+     // switches already given are left alone; --no-proxy-server overrides them.
+     command_line->AppendSwitch("no-proxy-server");
++    // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
++    // to, and never enables, anything else. IP literals are resolved through
++    // the same rules, so with the allowlist set they fail like any other
++    // host that is not listed.
++    const std::optional<std::string> allow_hosts =
++        base::Environment::Create()->GetVar(kAllowHostsEnvVar);
++    if (allow_hosts) {
++      const std::string rules = BuildDirectModeHostRules(*allow_hosts);
++      if (!rules.empty()) {
++        command_line->AppendSwitchASCII("host-resolver-rules", rules);
++      }
++    }
+   } else {
+     // Replace any proxy settings given on the command line. These are the only
+     // ones that could send traffic around Tor.
+@@ -225,150 +273,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+   // Tor carries TCP only. QUIC stays off in direct mode too.
+   command_line->AppendSwitch("disable-quic");
+ 
+-  // The MCP server talks to the browser over DevTools. Use a random port on
+-  // the loopback interface; Chromium writes it to DevToolsActivePort in the
+-  // profile directory. Web pages cannot connect: DevTools refuses WebSocket
+-  // connections that carry an Origin header unless --remote-allow-origins is
+-  // set, and it is never set here.
+-  if (IsMcpEnabled(*command_line) &&
+-      !command_line->HasSwitch("remote-debugging-port") &&
+-      !command_line->HasSwitch("remote-debugging-pipe")) {
+-    command_line->AppendSwitchASCII("remote-debugging-port", "0");
+-    command_line->AppendSwitchASCII("remote-debugging-address", "127.0.0.1");
+-  }
++  // Keep shader caches off the disk. They live in the user data directory,
++  // outside the profile that is deleted at exit. Tor Browser keeps no such
++  // cache either.
++  command_line->AppendSwitch("disable-gpu-shader-disk-cache");
+ 
+-  // New tabs open the default home page.
+-  if (!command_line->HasSwitch("custom-ntp")) {
+-    command_line->AppendSwitchASCII("custom-ntp", kDefaultHomepage);
+-  }
++  // The browser does not open a DevTools port on its own. Tools that drive it
++  // (see mcp/davidium_mcp.py) start it with --remote-debugging-pipe.
+ 
+   AppendFingerprintingSwitches(command_line);
+ }
+ 
+-namespace {
+-
+-// Asks Cloudflare's trace page which country this computer is in. curl makes the
+-// request itself, so it does NOT go through the browser's Tor proxy; that is the
+-// point, since Tor would answer with the exit relay's country.
+-std::string RunHostCountryLookup() {
+-  base::CommandLine curl(base::FilePath(FILE_PATH_LITERAL("/usr/bin/curl")));
+-  curl.AppendArg("-fsS");
+-  curl.AppendArg("--max-time");
+-  curl.AppendArg("8");
+-  curl.AppendArg("https://1.1.1.1/cdn-cgi/trace");
+-  std::string output;
+-  if (!base::GetAppOutput(curl, &output)) {
+-    return std::string();
+-  }
+-  return ParseTraceCountry(output);
+-}
+-
+-void OnHostCountryLookup(PrefService* local_state, std::string country) {
+-  if (country.empty()) {
+-    return;  // Offline or blocked: keep what is known.
+-  }
+-  local_state->SetString(kHostCountryPref, country);
+-  local_state->SetTime(kHostCountryCheckedPref, base::Time::Now());
+-  TorService::Get().SetHostCountry(country);
+-}
+-
+-// Looks the country up in the background when it is not known from the
+-// environment and has not been checked in the last day.
+-void MaybeLookUpHostCountry(const base::CommandLine& command_line,
+-                            PrefService* local_state) {
+-  std::unique_ptr<base::Environment> env = base::Environment::Create();
+-  if (command_line.HasSwitch(kNoGeoLookupSwitch) ||
+-      env->GetVar(kHostCountryEnvVar).has_value() ||
+-      env->GetVar(kGeoLookupEnvVar) == std::optional<std::string>("0")) {
+-    return;
+-  }
+-  if (!NormalizeCountryCode(local_state->GetString(kHostCountryPref)).empty() &&
+-      base::Time::Now() - local_state->GetTime(kHostCountryCheckedPref) <
+-          base::Days(1)) {
+-    return;
+-  }
+-  // GetAppOutput waits for the process, which needs the sync-primitives trait.
+-  base::ThreadPool::PostTaskAndReplyWithResult(
+-      FROM_HERE,
+-      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+-       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+-      base::BindOnce(&RunHostCountryLookup),
+-      base::BindOnce(&OnHostCountryLookup, local_state));
+-}
+-
+-// Launches the MCP server next to the browser. Failure to start it is logged
+-// and never stops the browser.
+-void StartMcp(const base::CommandLine& command_line,
+-              const base::FilePath& exe_dir,
+-              const base::FilePath& user_data_dir,
+-              const base::FilePath& work_dir) {
+-  if (!IsMcpEnabled(command_line)) {
+-    return;
+-  }
+-  const base::FilePath script =
+-      exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py");
+-  if (!base::PathExists(script)) {
+-    LOG(ERROR) << "davidium: MCP was requested but " << script << " is missing";
+-    return;
+-  }
+-  int port = kDefaultMcpPort;
+-  if (command_line.HasSwitch(kMcpPortSwitch)) {
+-    int value = 0;
+-    if (base::StringToInt(command_line.GetSwitchValueASCII(kMcpPortSwitch),
+-                          &value) &&
+-        value > 0 && value < 65536) {
+-      port = value;
+-    }
+-  }
+-  std::string host = command_line.GetSwitchValueASCII(kMcpHostSwitch);
+-  if (host.empty()) {
+-    host = "127.0.0.1";
+-  }
+-
+-#if BUILDFLAG(IS_WIN)
+-  base::CommandLine mcp(base::FilePath(FILE_PATH_LITERAL("python")));
+-#else
+-  base::CommandLine mcp(base::FilePath(FILE_PATH_LITERAL("python3")));
+-#endif
+-  mcp.AppendArgPath(script);
+-  mcp.AppendArg("--host");
+-  mcp.AppendArg(host);
+-  mcp.AppendArg("--port");
+-  mcp.AppendArg(base::NumberToString(port));
+-  mcp.AppendArg("--devtools-active-port-file");
+-  mcp.AppendArgPath(user_data_dir.AppendASCII("DevToolsActivePort"));
+-  mcp.AppendArg("--token-file");
+-  mcp.AppendArgPath(work_dir.AppendASCII("mcp").AppendASCII("token"));
+-  mcp.AppendArg("--user-data-dir");
+-  mcp.AppendArgPath(user_data_dir);
+-  mcp.AppendArg("--tor-log");
+-  mcp.AppendArgPath(work_dir.AppendASCII("tor").AppendASCII("notice.log"));
+-  mcp.AppendArg("--parent-pid");
+-  mcp.AppendArg(base::NumberToString(base::GetCurrentProcId()));
+-  if (command_line.HasSwitch(kMcpAllowHostSwitch)) {
+-    mcp.AppendArg("--allow-host");
+-    mcp.AppendArg(command_line.GetSwitchValueASCII(kMcpAllowHostSwitch));
+-  }
+-  if (command_line.HasSwitch(kMcpReadOnlySwitch)) {
+-    mcp.AppendArg("--read-only");
+-  }
+-  if (IsDirectMode(command_line)) {
+-    mcp.AppendArg("--direct");
+-  }
+-
+-  base::LaunchOptions options;
+-#if BUILDFLAG(IS_WIN)
+-  options.start_hidden = true;
+-#endif
+-  g_mcp_process = base::LaunchProcess(mcp, options);
+-  if (!g_mcp_process.IsValid()) {
+-    LOG(ERROR) << "davidium: could not start the MCP server (is python3 "
+-                  "installed?)";
+-  }
+-}
+-
+-}  // namespace
+-
+ void OnBrowserStartup(PrefService* local_state,
+                       const base::FilePath& user_data_dir) {
+   // One-time startup work, before any profile or window exists.
+@@ -401,19 +316,17 @@ void OnBrowserStartup(PrefService* local_state,
+     command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
+   }
+ 
+-  // The country of this machine, from the launcher. Remembered so a restart
+-  // that was not started through the launcher still has it.
++  // Old versions kept the looked-up country of this computer in Local State.
++  local_state->ClearPref(kLegacyHostCountryPref);
++  local_state->ClearPref(kLegacyHostCountryCheckedPref);
++
++  // Only a country the user gave us is used, and only for the "auto" exit mode.
++  // davidium never makes a connection outside Tor to find it out.
+   std::string host_country;
+   std::optional<std::string> from_env =
+       base::Environment::Create()->GetVar(kHostCountryEnvVar);
+   if (from_env) {
+     host_country = NormalizeCountryCode(*from_env);
+-    if (!host_country.empty()) {
+-      local_state->SetString(kHostCountryPref, host_country);
+-    }
+-  }
+-  if (host_country.empty()) {
+-    host_country = NormalizeCountryCode(local_state->GetString(kHostCountryPref));
+   }
+ 
+   TorService::Config config;
+@@ -431,20 +344,16 @@ void OnBrowserStartup(PrefService* local_state,
+     LOG(WARNING) << "davidium: DIRECT MODE (--" << kNoTorSwitch << " or "
+                  << kTorEnvVar << "=0): Tor is NOT started and traffic does "
+                  << "NOT go through Tor";
++    if (base::Environment::Create()->HasVar(kAllowHostsEnvVar)) {
++      LOG(WARNING) << "davidium: direct mode is limited to the hosts in "
++                   << kAllowHostsEnvVar;
++    }
+   } else {
+     TorService::Get().Start(config);
+   }
+-
+-  StartMcp(*command_line, exe_dir, user_data_dir, work_dir);
+-  if (!direct) {
+-    MaybeLookUpHostCountry(*command_line, local_state);
+-  }
+ }
+ 
+ void OnBrowserShutdown() {
+-  if (g_mcp_process.IsValid()) {
+-    g_mcp_process.Terminate(0, /*wait=*/false);
+-  }
+   TorService::Get().Stop();
+ }
+ 
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_DAVIDIUM_DAVIDIUM_H_
+ 
+ #include <string>
++#include <string_view>
+ 
+ #include "base/files/file_path.h"
+ 
+@@ -28,8 +29,10 @@ namespace davidium {
+ // Local State (browser-wide) preferences.
+ inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
+ inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
+-inline constexpr char kHostCountryPref[] = "davidium.tor.host_country";
+-inline constexpr char kHostCountryCheckedPref[] =
++// Older versions stored the looked-up country of this computer under these two
++// names. They are registered only so OnBrowserStartup() can clear them.
++inline constexpr char kLegacyHostCountryPref[] = "davidium.tor.host_country";
++inline constexpr char kLegacyHostCountryCheckedPref[] =
+     "davidium.tor.host_country_checked";
+ 
+ // Security levels, matching Tor Browser's Standard, Safer and Safest.
+@@ -43,48 +46,44 @@ inline constexpr int kDefaultSocksPort = 9250;
+ // Command-line switch to use a different port.
+ inline constexpr char kSocksPortSwitch[] = "davidium-tor-socks-port";
+ 
+-// Environment variable set by the launcher with the two-letter country of this
+-// machine's public IP address. Used to pick the default exit country.
++// Optional environment variable with a two-letter country code. Only used when
++// the exit mode is "auto" (see exit_country.h): the exit is then that country,
++// if Tor has an exit relay there. Without it, "auto" means "random". Tor
++// Browser picks its exits at random, and so does davidium by default.
++// davidium never looks the country up itself.
+ inline constexpr char kHostCountryEnvVar[] = "DAVIDIUM_HOST_COUNTRY";
+-// Set to 0, or pass --davidium-no-geolookup, to never look the country up. The
+-// exit is then random. The lookup is the one connection made outside Tor: a
+-// single request to Cloudflare's trace page, repeated at most once a day.
+-inline constexpr char kGeoLookupEnvVar[] = "DAVIDIUM_GEOLOOKUP";
+-inline constexpr char kNoGeoLookupSwitch[] = "davidium-no-geolookup";
+-
+-// Built-in MCP server for external agents. On by default. When on, the browser
+-// opens DevTools on a random loopback port and launches mcp/davidium_mcp.py
+-// next to the executable, which listens on 127.0.0.1 with a bearer token. Turn
+-// it off with --davidium-no-mcp or DAVIDIUM_MCP=0. It is also off when the
+-// script is not part of the build. See docker/mcp/davidium_mcp.py.
+-inline constexpr char kMcpDisableSwitch[] = "davidium-no-mcp";
+-inline constexpr char kMcpPortSwitch[] = "davidium-mcp-port";
+-inline constexpr char kMcpHostSwitch[] = "davidium-mcp-host";
+-inline constexpr char kMcpAllowHostSwitch[] = "davidium-mcp-allow-host";
+-inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
+-inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
+-inline constexpr int kDefaultMcpPort = 9251;
+ 
+ // Direct (no-Tor) mode. OFF by default: Tor stays the only route unless
+ // someone asks for this explicitly, with --davidium-no-tor or DAVIDIUM_TOR=0
+ // (exactly "0"; any other value, or none, keeps Tor on). In this mode Tor is
+-// not started, the browser gets --no-proxy-server, the Tor host-resolver rule
+-// and the country lookup are skipped, and the MCP server is started with
+-// --direct. QUIC stays off. The browser logs one line at start-up saying it is
+-// in this mode.
++// not started, the browser gets --no-proxy-server and the Tor host-resolver
++// rule is skipped. QUIC stays off. The browser logs one line at start-up saying
++// it is in this mode.
+ inline constexpr char kNoTorSwitch[] = "davidium-no-tor";
+ inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
+ 
+-inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
++// Direct mode only: comma-separated host names (no wildcards, no IP addresses)
++// that the browser may reach. Everything else, IP literals included, fails to
++// resolve. Unset or empty means no limit. A value with no valid host name
++// blocks everything. This variable does not turn direct mode on and has no
++// effect in Tor mode. See BuildDirectModeHostRules().
++inline constexpr char kAllowHostsEnvVar[] = "DAVIDIUM_ALLOW_HOSTS";
+ 
+-void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++// Start page and home page, like Tor Browser's about:tor: the new tab page,
++// which is local and searches with DuckDuckGo.
++inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
+ 
+-// True if the built-in MCP server should run in this browser.
+-bool IsMcpEnabled(const base::CommandLine& command_line);
++void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+ 
+ // True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
+ bool IsDirectMode(const base::CommandLine& command_line);
+ 
++// Builds the --host-resolver-rules value for direct mode from the value of
++// kAllowHostsEnvVar: "MAP * ~NOTFOUND , EXCLUDE host , ...". Entries that are
++// not plain host names are dropped. Returns an empty string if `allow_hosts`
++// is empty, which means "no limit".
++std::string BuildDirectModeHostRules(std::string_view allow_hosts);
++
+ // Forces every connection through Tor (in direct mode: through no proxy at
+ // all). Runs in the browser process before anything else, and needs no
+ // preferences. Child processes inherit the result, so this is a no-op for
+diff --git a/chrome/browser/davidium/exit_country.cc b/chrome/browser/davidium/exit_country.cc
+--- a/chrome/browser/davidium/exit_country.cc
++++ b/chrome/browser/davidium/exit_country.cc
+@@ -210,17 +210,6 @@ void ForEachExit(std::string_view consensus_text,
+ 
+ }  // namespace
+ 
+-std::string ParseTraceCountry(std::string_view trace) {
+-  std::string_view line;
+-  while (NextLine(&trace, &line)) {
+-    constexpr std::string_view kPrefix = "loc=";
+-    if (line.substr(0, kPrefix.size()) == kPrefix) {
+-      return NormalizeCountryCode(line.substr(kPrefix.size()));
+-    }
+-  }
+-  return std::string();
+-}
+-
+ bool HasExitInCountry(std::string_view consensus_text,
+                       const GeoIpTable& geoip,
+                       std::string_view country_code) {
+diff --git a/chrome/browser/davidium/exit_country.h b/chrome/browser/davidium/exit_country.h
+--- a/chrome/browser/davidium/exit_country.h
++++ b/chrome/browser/davidium/exit_country.h
+@@ -66,14 +66,12 @@ bool HasExitInCountry(std::string_view consensus_text,
+ std::vector<std::string> ExitCountries(std::string_view consensus_text,
+                                        const GeoIpTable& geoip);
+ 
+-// Extracts the two-letter country from the text Cloudflare's
+-// https://1.1.1.1/cdn-cgi/trace returns ("...\nloc=DE\n..."). Returns an empty
+-// string if there is none or it is not a valid country code.
+-std::string ParseTraceCountry(std::string_view trace);
+-
+ // Exit-mode values stored in the exit country preference.
+-inline constexpr char kExitModeAuto[] = "auto";      // Match the host country.
+-inline constexpr char kExitModeRandom[] = "random";  // Let Tor choose.
++// "auto": the country in DAVIDIUM_HOST_COUNTRY (see davidium.h) if the user set
++// one and Tor has an exit there, otherwise random. davidium never looks the
++// country up itself. "random": let Tor choose, like Tor Browser (the default).
++inline constexpr char kExitModeAuto[] = "auto";
++inline constexpr char kExitModeRandom[] = "random";
+ 
+ struct ExitChoice {
+   // Country code to hand to Tor's ExitNodes, or empty to let Tor choose.
+@@ -87,8 +85,8 @@ struct ExitChoice {
+ // Decides which exit country to ask Tor for.
+ //
+ // `mode` is kExitModeAuto, kExitModeRandom or a two-letter country code.
+-// `host_country` is the country of the machine's own IP address, used for
+-// auto mode. A requested country is only returned if it has at least one exit
++// `host_country` is the country the user gave in DAVIDIUM_HOST_COUNTRY, or
++// empty. It is only used for auto mode; without it auto means random. A requested country is only returned if it has at least one exit
+ // relay; otherwise the answer is "let Tor choose", because Tor treats
+ // ExitNodes as a hard requirement and would otherwise build no circuits.
+ ExitChoice ChooseExit(std::string_view mode,
+diff --git a/chrome/browser/davidium/exit_country_unittest.cc b/chrome/browser/davidium/exit_country_unittest.cc
+--- a/chrome/browser/davidium/exit_country_unittest.cc
++++ b/chrome/browser/davidium/exit_country_unittest.cc
+@@ -104,12 +104,13 @@ TEST(DavidiumExitCountryTest, ExitCountries) {
+ TEST(DavidiumExitCountryTest, ChooseExit) {
+   GeoIpTable table = GeoIpTable::Parse(kGeoIp);
+ 
+-  // Auto follows the host country when it has exits.
++  // Auto follows the country the user gave (DAVIDIUM_HOST_COUNTRY) when it has
++  // exits.
+   EXPECT_EQ("AU", ChooseExit("auto", "au", kConsensus, table).country);
+   // Auto falls back to Tor's own choice when the host country has none.
+   EXPECT_EQ("", ChooseExit("auto", "CN", kConsensus, table).country);
+   EXPECT_FALSE(ChooseExit("auto", "CN", kConsensus, table).needs_consensus);
+-  // Auto with an unknown host country.
++  // Auto without a country is random, and never waits for a consensus.
+   EXPECT_EQ("", ChooseExit("auto", "", kConsensus, table).country);
+   EXPECT_FALSE(ChooseExit("auto", "", kConsensus, table).needs_consensus);
+   // Random never restricts.
+@@ -129,16 +130,6 @@ TEST(DavidiumExitCountryTest, ChooseExit) {
+   EXPECT_FALSE(no_geoip.needs_consensus);
+ }
+ 
+-TEST(DavidiumExitCountryTest, ParseTraceCountry) {
+-  EXPECT_EQ("DE", ParseTraceCountry("fl=1\nip=1.2.3.4\nloc=DE\ntls=TLSv1.3\n"));
+-  EXPECT_EQ("US", ParseTraceCountry("loc=us\r\nwarp=off\r\n"));
+-  EXPECT_EQ("", ParseTraceCountry("loc=XXX\n"));
+-  EXPECT_EQ("", ParseTraceCountry("loc=??\n"));
+-  EXPECT_EQ("", ParseTraceCountry("ip=1.2.3.4\n"));
+-  EXPECT_EQ("", ParseTraceCountry(""));
+-  EXPECT_EQ("", ParseTraceCountry("<html>blocked</html>"));
+-}
+-
+ TEST(DavidiumExitCountryTest, EmptyInputs) {
+   GeoIpTable empty;
+   EXPECT_FALSE(HasExitInCountry(kConsensus, empty, "AU"));

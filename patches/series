@@ -125,3 +125,7 @@ davidium/tor-browser-defaults.patch
 davidium/settings-polish.patch
 davidium/disable-ai-features.patch
 davidium/letterboxing.patch
+davidium/tor-control.patch
+davidium/startup-cleanup.patch
+davidium/session-reset.patch
+davidium/new-identity.patch

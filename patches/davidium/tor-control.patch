@@ -1,0 +1,527 @@
+# Tor control port (Unix socket, cookie auth): async SIGNAL NEWNYM via TorService::NewCircuits(), restart kept as fallback and for exit-country changes. Torrc parity with Tor Browser.
+diff --git a/chrome/browser/davidium/tor_control.cc b/chrome/browser/davidium/tor_control.cc
+--- a/chrome/browser/davidium/tor_control.cc
++++ b/chrome/browser/davidium/tor_control.cc
+@@ -4,4 +4,212 @@
+ 
+ #include "chrome/browser/davidium/tor_control.h"
+ 
+-namespace davidium {}  // namespace davidium
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_POSIX)
++#include <errno.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include "base/files/scoped_file.h"
++#include "base/posix/eintr_wrapper.h"
++#endif
++
++namespace davidium {
++
++namespace {
++
++// Tor's cookie is 32 random bytes. Refuse anything much larger.
++constexpr size_t kMaxCookieBytes = 256;
++// Longest wait for a single read or write, and for a whole conversation.
++constexpr base::TimeDelta kIoTimeout = base::Seconds(5);
++constexpr base::TimeDelta kTotalTimeout = base::Seconds(10);
++// Tor's reply to one of these commands is a single short line. Anything beyond
++// this is not Tor.
++constexpr size_t kMaxReplyBytes = 4096;
++
++constexpr char kSignalNewnymCommand[] = "SIGNAL NEWNYM\r\n";
++
++#if BUILDFLAG(IS_POSIX)
++
++// Opens a connection to the Unix domain socket at `path`. Returns an invalid
++// descriptor on failure.
++base::ScopedFD ConnectToSocket(const base::FilePath& path) {
++  sockaddr_un address = {};
++  const std::string& native = path.value();
++  if (native.size() >= sizeof(address.sun_path)) {
++    return base::ScopedFD();
++  }
++  address.sun_family = AF_UNIX;
++  memcpy(address.sun_path, native.data(), native.size());
++
++  base::ScopedFD fd(socket(AF_UNIX, SOCK_STREAM, 0));
++  if (!fd.is_valid()) {
++    return base::ScopedFD();
++  }
++  base::SetCloseOnExec(fd.get());
++
++  // Bound every read and write so a stuck Tor cannot hang the task.
++  const timeval timeout = {
++      static_cast<time_t>(kIoTimeout.InSeconds()), 0};
++  setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++  setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
++
++  if (HANDLE_EINTR(connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
++                           sizeof(address))) != 0) {
++    return base::ScopedFD();
++  }
++  return fd;
++}
++
++// Sends `command` and waits for Tor's complete reply. Returns the status code
++// of the reply, or nullopt on any error.
++std::optional<int> RunCommand(int fd,
++                              std::string_view command,
++                              const base::TimeTicks& deadline) {
++  if (!base::WriteFileDescriptor(fd, command)) {
++    return std::nullopt;
++  }
++  std::string reply;
++  char chunk[512];
++  while (base::TimeTicks::Now() < deadline && reply.size() < kMaxReplyBytes) {
++    int status_code = 0;
++    if (ParseControlReply(reply, &status_code)) {
++      return status_code;
++    }
++    const ssize_t n = HANDLE_EINTR(read(fd, chunk, sizeof(chunk)));
++    if (n <= 0) {
++      // Closed by Tor, timed out (EAGAIN), or failed.
++      return std::nullopt;
++    }
++    reply.append(chunk, static_cast<size_t>(n));
++  }
++  int status_code = 0;
++  if (ParseControlReply(reply, &status_code)) {
++    return status_code;
++  }
++  return std::nullopt;
++}
++
++// Runs on a thread-pool task.
++bool SignalNewnymBlocking(const TorControlEndpoint& endpoint) {
++  if (endpoint.empty()) {
++    return false;
++  }
++  std::string cookie;
++  if (!base::ReadFileToStringWithMaxSize(endpoint.cookie_path, &cookie,
++                                         kMaxCookieBytes) ||
++      cookie.empty()) {
++    LOG(WARNING) << "davidium: could not read Tor's control cookie";
++    return false;
++  }
++
++  base::ScopedFD fd = ConnectToSocket(endpoint.socket_path);
++  if (!fd.is_valid()) {
++    LOG(WARNING) << "davidium: could not connect to Tor's control socket";
++    return false;
++  }
++
++  const base::TimeTicks deadline = base::TimeTicks::Now() + kTotalTimeout;
++  const std::optional<int> auth =
++      RunCommand(fd.get(), BuildAuthenticateCommand(cookie), deadline);
++  if (auth != 250) {
++    LOG(WARNING) << "davidium: Tor did not accept the control cookie";
++    return false;
++  }
++  const std::optional<int> signal =
++      RunCommand(fd.get(), kSignalNewnymCommand, deadline);
++  return signal == 250;
++}
++
++#else  // !BUILDFLAG(IS_POSIX)
++
++bool SignalNewnymBlocking(const TorControlEndpoint&) {
++  // No Unix domain sockets here: the caller restarts Tor instead.
++  return false;
++}
++
++#endif  // BUILDFLAG(IS_POSIX)
++
++}  // namespace
++
++bool IsUsableControlSocketPath(const base::FilePath& path) {
++  const std::string value = path.AsUTF8Unsafe();
++  if (!path.IsAbsolute() || value.empty() ||
++      value.size() > kMaxControlSocketPathLength) {
++    return false;
++  }
++  // No control characters (a newline would end the option on Tor's side).
++  for (char c : value) {
++    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
++      return false;
++    }
++  }
++  return true;
++}
++
++std::string BuildControlPortArgument(const base::FilePath& socket_path) {
++  std::string quoted = "unix:\"";
++  for (char c : socket_path.AsUTF8Unsafe()) {
++    if (c == '"' || c == '\\') {
++      quoted.push_back('\\');
++    }
++    quoted.push_back(c);
++  }
++  quoted.push_back('"');
++  return quoted;
++}
++
++std::string BuildAuthenticateCommand(std::string_view cookie) {
++  return "AUTHENTICATE " + base::HexEncode(cookie) + "\r\n";
++}
++
++bool ParseControlReply(std::string_view buffer, int* status_code) {
++  size_t pos = 0;
++  while (pos < buffer.size()) {
++    const size_t end = buffer.find("\r\n", pos);
++    if (end == std::string_view::npos) {
++      return false;  // The last line is not complete yet.
++    }
++    const std::string_view line = buffer.substr(pos, end - pos);
++    pos = end + 2;
++    if (line.size() < 4) {
++      continue;
++    }
++    // "250 OK" ends a reply. "250-..." and "250+..." continue it.
++    if (line[3] == ' ') {
++      int code = 0;
++      if (base::StringToInt(line.substr(0, 3), &code)) {
++        *status_code = code;
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++void SignalNewnym(const TorControlEndpoint& endpoint,
++                  base::OnceCallback<void(bool success)> callback) {
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
++       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      base::BindOnce(&SignalNewnymBlocking, endpoint), std::move(callback));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_control.h b/chrome/browser/davidium/tor_control.h
+--- a/chrome/browser/davidium/tor_control.h
++++ b/chrome/browser/davidium/tor_control.h
+@@ -5,6 +5,78 @@
+ #ifndef CHROME_BROWSER_DAVIDIUM_TOR_CONTROL_H_
+ #define CHROME_BROWSER_DAVIDIUM_TOR_CONTROL_H_
+ 
+-namespace davidium {}  // namespace davidium
++#include <string>
++#include <string_view>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback_forward.h"
++
++// A small client for Tor's control protocol (control-spec.txt), just enough to
++// ask Tor for new circuits.
++//
++// Tor Browser does the same with its TorControlPort.sys.mjs: it opens a
++// control port that only the browser can use and sends "SIGNAL NEWNYM" for
++// New Identity (toolkit/components/tor-launcher/TorProvider.sys.mjs, newnym()).
++// Unlike Tor Browser, which generates a random password for a TCP or Unix
++// socket control port, davidium uses cookie authentication on a Unix domain
++// socket inside Tor's private data directory: the socket and the cookie file
++// are reachable only by the user that runs the browser, and nothing listens on
++// the network.
++//
++// The client is a blocking POSIX socket client that runs on a thread-pool task
++// (base::MayBlock). A request is a handful of bytes, it happens a few times a
++// session at most, and Chromium's net:: socket classes need an IO-capable
++// thread and a message pump that the browser UI thread does not promise, so
++// the plain blocking client is both smaller and safer here. It is not used on
++// platforms without Unix domain sockets; callers fall back to restarting Tor.
++
++namespace davidium {
++
++// Where a running Tor listens for control connections.
++struct TorControlEndpoint {
++  // The Unix domain socket Tor was told to listen on.
++  base::FilePath socket_path;
++  // The file Tor wrote its authentication cookie to.
++  base::FilePath cookie_path;
++
++  bool empty() const { return socket_path.empty() || cookie_path.empty(); }
++};
++
++// Longest socket path accepted. sockaddr_un::sun_path holds 108 bytes on Linux
++// and 104 on macOS; Tor Browser also stops at 100 (TorLauncherUtil.sys.mjs,
++// isIPCPathLengthOK).
++inline constexpr size_t kMaxControlSocketPathLength = 100;
++
++// True if `path` is absolute, short enough for a Unix socket and free of
++// characters that cannot be passed to Tor.
++bool IsUsableControlSocketPath(const base::FilePath& path);
++
++// The value for Tor's --ControlPort option: unix:"<path>". The path is quoted
++// with C escapes, which Tor accepts for Unix socket paths (tor(1), ControlPort),
++// as Tor Browser does (TorParsers.escapeString).
++std::string BuildControlPortArgument(const base::FilePath& socket_path);
++
++// The AUTHENTICATE command for cookie authentication: "AUTHENTICATE <hex>\r\n".
++// `cookie` is the raw content of the cookie file.
++std::string BuildAuthenticateCommand(std::string_view cookie);
++
++// Reads Tor's reply to one command from `buffer`, which holds everything
++// received so far. Returns false while the reply is incomplete (the last line
++// of a reply has a space after the three-digit status code; earlier lines have
++// '-' or '+'). On true, `*status_code` is that final status, 250 for success.
++bool ParseControlReply(std::string_view buffer, int* status_code);
++
++// Sends AUTHENTICATE and then SIGNAL NEWNYM to Tor and reports whether Tor
++// accepted both. Tor then treats every existing circuit as used, so new
++// streams get new circuits, and it clears its DNS cache. Tor limits NEWNYM to
++// one effective signal every ten seconds; a signal sent sooner is delayed, and
++// is still acknowledged with 250.
++//
++// Runs on a thread-pool task and replies on the calling sequence. Safe to call
++// from the UI thread.
++void SignalNewnym(const TorControlEndpoint& endpoint,
++                  base::OnceCallback<void(bool success)> callback);
++
++}  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_DAVIDIUM_TOR_CONTROL_H_
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -19,6 +19,7 @@
+ #include "base/task/thread_pool.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/tor_control.h"
+ 
+ namespace davidium {
+ 
+@@ -26,6 +27,9 @@ namespace {
+ 
+ constexpr char kConsensusFileName[] = "cached-microdesc-consensus";
+ constexpr char kLogFileName[] = "notice.log";
++// Inside Tor's data directory, which only the current user can enter.
++constexpr char kControlSocketName[] = "control.sock";
++constexpr char kControlCookieName[] = "control_auth_cookie";
+ 
+ // Longest time to wait for the old Tor process to exit before starting a new
+ // one. The new one needs the same listening port.
+@@ -98,6 +102,7 @@ struct TorService::LaunchResult {
+   base::Process process;
+   std::string effective_exit;
+   bool needs_consensus = false;
++  TorControlEndpoint control_endpoint;
+   std::string error;
+ };
+ 
+@@ -151,13 +156,42 @@ void TorService::SetExitMode(const std::string& mode) {
+   Restart();
+ }
+ 
+-void TorService::SetHostCountry(const std::string& country) {
+-  if (country == config_.host_country) {
++void TorService::NewCircuits(base::OnceCallback<void(bool)> callback) {
++  if (!started_) {
++    if (callback) {
++      std::move(callback).Run(false);
++    }
++    return;
++  }
++  if (state_ == State::kRunning && !busy_ && !control_endpoint_.empty()) {
++    SignalNewnym(control_endpoint_,
++                 base::BindOnce(&TorService::OnNewnymDone,
++                                weak_factory_.GetWeakPtr(),
++                                std::move(callback)));
++    return;
++  }
++  RestartForNewCircuits(std::move(callback));
++}
++
++void TorService::OnNewnymDone(base::OnceCallback<void(bool)> callback,
++                              bool success) {
++  if (success) {
++    if (callback) {
++      std::move(callback).Run(true);
++    }
+     return;
+   }
+-  config_.host_country = country;
+-  // Only the "match this computer" mode depends on it.
+-  if (config_.exit_mode == kExitModeAuto) {
++  LOG(WARNING) << "davidium: could not signal Tor, restarting it instead";
++  RestartForNewCircuits(std::move(callback));
++}
++
++void TorService::RestartForNewCircuits(base::OnceCallback<void(bool)> callback) {
++  if (callback) {
++    restart_callbacks_.push_back(std::move(callback));
++  }
++  // A process that is being started has no used circuits, so it needs no
++  // second restart.
++  if (!busy_) {
+     Restart();
+   }
+ }
+@@ -165,6 +199,8 @@ void TorService::SetHostCountry(const std::string& country) {
+ void TorService::Stop() {
+   consensus_timer_.Stop();
+   restart_queued_ = false;
++  // Nothing waits for Tor to come back any more.
++  restart_callbacks_.clear();
+   if (process_.IsValid()) {
+     process_.Terminate(0, /*wait=*/false);
+   }
+@@ -190,6 +226,7 @@ void TorService::OnLaunched(LaunchResult result) {
+   process_ = std::move(result.process);
+   effective_exit_ = result.effective_exit;
+   needs_consensus_ = result.needs_consensus;
++  control_endpoint_ = std::move(result.control_endpoint);
+   if (!result.error.empty() || !process_.IsValid()) {
+     state_ = State::kFailed;
+     error_ = result.error.empty() ? "Tor could not be started" : result.error;
+@@ -204,6 +241,15 @@ void TorService::OnLaunched(LaunchResult result) {
+     return;
+   }
+ 
++  // Tor has settled: everything that asked for new circuits while it was
++  // starting has them.
++  std::vector<base::OnceCallback<void(bool)>> callbacks =
++      std::move(restart_callbacks_);
++  restart_callbacks_.clear();
++  for (auto& callback : callbacks) {
++    std::move(callback).Run(state_ == State::kRunning);
++  }
++
+   // First run: no consensus yet, so an exit country could not be verified.
+   // Look again once Tor has downloaded one.
+   if (state_ == State::kRunning && needs_consensus_) {
+@@ -369,11 +415,47 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+   result.effective_exit = choice.country;
+   result.needs_consensus = choice.needs_consensus;
+ 
++  // Control port, for SIGNAL NEWNYM. Tor creates the socket, and only inside a
++  // directory that is private to this user (connection.c,
++  // check_location_for_unix_socket); the data directory is. It must be an
++  // absolute path. Any leftover from the last run is removed first.
++  const base::FilePath control_socket = data_dir.AppendASCII(kControlSocketName);
++  const base::FilePath cookie_file = data_dir.AppendASCII(kControlCookieName);
++  base::DeleteFile(control_socket);
++  base::DeleteFile(cookie_file);
++  const bool use_control = IsUsableControlSocketPath(control_socket);
++  if (!use_control) {
++    LOG(WARNING) << "davidium: " << control_socket
++                 << " is not usable for Tor's control socket (path too long?); "
++                 << "new circuits will restart Tor";
++  }
++
+   base::CommandLine command_line(config.tor_binary);
+   command_line.AppendArg("-f");
+   command_line.AppendArgPath(torrc);
++  // Same SOCKS port flags as Tor Browser's default
++  // (extensions.torlauncher.socks_port_flags in TorProcess.sys.mjs).
++  // KeepAliveIsolateSOCKSAuth keeps a circuit that has a SOCKS-auth stream
++  // alive, so the per-site circuits of davidium stay. Tor isolates streams by
++  // SOCKS credentials by default (IsolateSOCKSAuth), which is what the browser
++  // relies on for per-site circuits.
+   command_line.AppendArg("--SocksPort");
+-  command_line.AppendArg("127.0.0.1:" + base::NumberToString(config.socks_port));
++  command_line.AppendArg("127.0.0.1:" + base::NumberToString(config.socks_port) +
++                         " IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth");
++  // Tor Browser's torrc-defaults (tor-browser-build,
++  // projects/tor-expert-bundle/torrc-defaults): never start dormant. The
++  // browser starts Tor because the user opened it.
++  command_line.AppendArg("--DormantCanceledByStartup");
++  command_line.AppendArg("1");
++  if (use_control) {
++    command_line.AppendArg("--ControlPort");
++    command_line.AppendArg(BuildControlPortArgument(control_socket));
++    command_line.AppendArg("--CookieAuthentication");
++    command_line.AppendArg("1");
++    command_line.AppendArg("--CookieAuthFile");
++    command_line.AppendArgPath(cookie_file);
++    result.control_endpoint = {control_socket, cookie_file};
++  }
+   command_line.AppendArg("--DataDirectory");
+   command_line.AppendArgPath(data_dir);
+   command_line.AppendArg("--GeoIPFile");
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+--- a/chrome/browser/davidium/tor_service.h
++++ b/chrome/browser/davidium/tor_service.h
+@@ -15,6 +15,7 @@
+ #include "base/process/process.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "chrome/browser/davidium/tor_control.h"
+ 
+ namespace davidium {
+ 
+@@ -46,7 +47,8 @@ class TorService {
+     int socks_port = 0;
+     // "auto", "random" or a two-letter country code. See exit_country.h.
+     std::string exit_mode;
+-    // Country of this machine's IP address, or empty if unknown.
++    // The country the user gave in DAVIDIUM_HOST_COUNTRY, or empty. Only the
++    // "auto" exit mode uses it.
+     std::string host_country;
+   };
+ 
+@@ -84,13 +86,22 @@ class TorService {
+   // changes the relays and the exit node.
+   void Restart();
+ 
++  // Asks Tor for new circuits: every circuit that has carried traffic stops
++  // taking new streams, and Tor forgets its DNS cache. This is the "new
++  // identity" signal of Tor Browser (SIGNAL NEWNYM on the control port), and it
++  // does not interrupt Tor or its other circuits. If the control port cannot be
++  // used, Tor is restarted instead, which has the same effect but takes longer.
++  //
++  // `callback` runs on the UI thread once that is done, with true if Tor was
++  // signalled or has been restarted, and false if Tor is not running (direct
++  // mode, or never started). It may be empty.
++  void NewCircuits(
++      base::OnceCallback<void(bool)> callback = base::OnceCallback<void(bool)>());
++
+   // Changes the exit preference ("auto", "random" or a country code) and
+   // restarts Tor so it takes effect.
+   void SetExitMode(const std::string& mode);
+ 
+-  // Updates the country of this machine. Restarts Tor if that changes the exit.
+-  void SetHostCountry(const std::string& country);
+-
+   // Asks the process to exit. Safe to call more than once.
+   void Stop();
+ 
+@@ -105,6 +116,8 @@ class TorService {
+ 
+   void Launch(base::Process previous);
+   void OnLaunched(LaunchResult result);
++  void OnNewnymDone(base::OnceCallback<void(bool)> callback, bool success);
++  void RestartForNewCircuits(base::OnceCallback<void(bool)> callback);
+   void OnProbed(Status base_status,
+                 base::OnceCallback<void(Status)> callback,
+                 ProbeResult probe);
+@@ -122,6 +135,10 @@ class TorService {
+   bool busy_ = false;
+   bool restart_queued_ = false;
+   bool needs_consensus_ = false;
++  // Where Tor's control socket is, or empty if the control port is not in use.
++  TorControlEndpoint control_endpoint_;
++  // Callbacks of NewCircuits() that wait for a (re)start of Tor to finish.
++  std::vector<base::OnceCallback<void(bool)>> restart_callbacks_;
+   int consensus_polls_ = 0;
+   base::RepeatingTimer consensus_timer_;
+ 

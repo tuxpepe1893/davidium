@@ -1,0 +1,120 @@
+# Reset on exit: ephemeral profile forced on and not user-changeable, in-memory HTTP cache, crash-safe ephemeral flag.
+diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -38,7 +38,6 @@
+ #include "chrome/browser/content_settings/cookie_settings_factory.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/domain_reliability/service_factory.h"
+-#include "chrome/browser/net/disk_cache_dir_util.h"
+ #include "chrome/browser/net/system_network_context_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/signin/signin_util.h"
+@@ -1383,14 +1382,12 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
+   // default behavior (in memory storage, default sizes).
+   if (!in_memory) {
+     PrefService* local_state = g_browser_process->local_state();
+-    // Configure the HTTP cache path and size.
+-    base::FilePath base_cache_path;
+-    chrome::GetUserCacheDirectory(path, &base_cache_path);
+-    const base::FilePath disk_cache_dir =
+-        chrome_browser_net::GetDiskCacheDir(local_state);
+-    if (!disk_cache_dir.empty()) {
+-      base_cache_path = disk_cache_dir.Append(base_cache_path.BaseName());
+-    }
++    // davidium: the HTTP cache stays in memory, like Tor Browser's
++    // browser.cache.disk.enable=false: no http_cache_directory is given, and
++    // the network service then uses an in-memory cache (see
++    // network_context.mojom, NetworkContextFilePaths::http_cache_directory).
++    // Nothing about the pages visited is written to a cache directory, so a
++    // crash cannot leave any behind.
+     const int disk_cache_size = local_state->GetInteger(prefs::kDiskCacheSize);
+     network_context_params->http_cache_max_size = disk_cache_size;
+     if (disk_cache_size > 0) {
+@@ -1401,8 +1398,6 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
+     network_context_params->file_paths =
+         ::network::mojom::NetworkContextFilePaths::New();
+ 
+-    network_context_params->file_paths->http_cache_directory =
+-        base_cache_path.Append(chrome::kCacheDirname);
+     network_context_params->file_paths->data_directory =
+         path.Append(chrome::kNetworkDataDirname);
+     network_context_params->file_paths->unsandboxed_data_path = path;
+diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
+--- a/chrome/browser/profiles/profile_impl.cc
++++ b/chrome/browser/profiles/profile_impl.cc
+@@ -459,7 +459,13 @@ void ProfileImpl::RegisterProfilePrefs(
+   registry->RegisterBooleanPref(prefs::kPrintPdfAsImageDefault, false);
+ #endif
+ 
+-  registry->RegisterBooleanPref(prefs::kForceEphemeralProfiles, false);
++  // davidium: like Tor Browser's permanent private browsing
++  // (browser.privatebrowsing.autostart), the profile is always ephemeral: its
++  // directory, and its cache directory, are deleted when the browser exits, and
++  // leftovers of a crash are deleted at the next start (see
++  // DeleteProfileHelper::CleanUpEphemeralProfiles). The default is true and
++  // the places that read the value ignore it, so a policy cannot turn it off.
++  registry->RegisterBooleanPref(prefs::kForceEphemeralProfiles, true);
+   registry->RegisterBooleanPref(prefs::kEnableMediaRouter, true);
+ #if !BUILDFLAG(IS_ANDROID)
+   registry->RegisterBooleanPref(prefs::kShowCastIconInToolbar, false);
+@@ -1781,8 +1787,14 @@ void ProfileImpl::UpdateIsEphemeralInStorage() {
+   // based on the pref does not make any sense. Whenever the profile is set as
+   // non-omitted, it should also update IsEphemeral to respect this pref.
+   if (entry && !entry->IsOmitted()) {
+-    entry->SetIsEphemeral(
+-        GetPrefs()->GetBoolean(prefs::kForceEphemeralProfiles));
++    // davidium: always ephemeral, whatever the preference says.
++    entry->SetIsEphemeral(true);
++    // Write Local State now. If the browser crashes before its delayed write,
++    // the next start would not know this profile is ephemeral and would not
++    // delete it.
++    if (g_browser_process->local_state()) {
++      g_browser_process->local_state()->CommitPendingWrite();
++    }
+   }
+ }
+ 
+diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
+--- a/chrome/browser/profiles/profile_manager.cc
++++ b/chrome/browser/profiles/profile_manager.cc
+@@ -358,7 +358,9 @@ bool IsLoggedIn() {
+ #endif
+ 
+ bool IsForceEphemeralProfilesEnabled(Profile* profile) {
+-  return profile->GetPrefs()->GetBoolean(prefs::kForceEphemeralProfiles);
++  // davidium: profiles are always ephemeral (see profile_impl.cc). The
++  // preference is not consulted, so a policy cannot turn this off.
++  return true;
+ }
+ 
+ int GetTotalRefCount(const std::map<ProfileKeepAliveOrigin, int>& keep_alives) {
+@@ -1800,10 +1802,15 @@ void ProfileManager::UnloadProfile(const base::FilePath& profile_dir) {
+   // TODO(crbug.com/40756611): This can also fail if an object is holding a lock
+   // to a file in the profile directory. This happens flakily, e.g. with the
+   // LevelDB for GCMStore. The locked files don't get deleted properly.
++  //
++  // davidium: BLOCK_SHUTDOWN, so the profile directory and its cache directory
++  // are gone when the browser has exited. With the upstream SKIP_ON_SHUTDOWN
++  // a task that had not started yet was dropped, and the data stayed on disk
++  // until the next start.
+   base::ThreadPool::PostTask(
+       FROM_HERE,
+-      {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+-       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+       base::BindOnce(&NukeProfileFromDisk, profile_dir, base::OnceClosure()));
+ }
+ #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+@@ -2114,6 +2121,10 @@ void ProfileManager::AddProfileToStorage(Profile* profile) {
+       false;
+ 
+   storage.AddProfile(std::move(init_params));
++
++  // davidium: write the "ephemeral" mark to Local State right away, so that a
++  // crash cannot leave a profile behind that the next start does not delete.
++  g_browser_process->local_state()->CommitPendingWrite();
+ }
+ 
+ void ProfileManager::SetNonPersonalProfilePrefs(Profile* profile) {

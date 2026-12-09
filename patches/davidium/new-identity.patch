@@ -1,0 +1,444 @@
+# New Identity (Ctrl+Shift+U) and New Tor Circuit for this Site (Ctrl+Shift+L): command ids, strings, app menu, accelerators and the chrome/browser/ui/davidium source set.
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -36,6 +36,9 @@
+ #define IDC_NEW_WINDOW                  34000
+ #define IDC_NEW_INCOGNITO_WINDOW        34001
+ #define IDC_NEW_ISOLATED_WINDOW         34002
++// davidium: Tor Browser's "New Identity" and "New Tor circuit for this site".
++#define IDC_NEW_IDENTITY                34300
++#define IDC_NEW_TOR_CIRCUIT             34301
+ #define IDC_CLOSE_WINDOW                34012
+ #define IDC_NEW_TAB                     34014
+ #define IDC_CLOSE_TAB                   34015
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -682,6 +682,22 @@ are declared in tools/grit/grit_args.gni.
+           New &amp;Incognito window
+         </message>
+ 
++        <message name="IDS_NEW_IDENTITY" desc="The text label of a menu item that closes all windows, clears all browsing data and gets new Tor circuits (davidium, like Tor Browser's New Identity)">
++          New &amp;identity
++        </message>
++
++        <message name="IDS_NEW_TOR_CIRCUIT" desc="The text label of a menu item that gets new Tor circuits for the site of the current tab and reloads it (davidium)">
++          New &amp;Tor circuit for this site
++        </message>
++
++        <message name="IDS_NEW_IDENTITY_CONFIRM_TITLE" desc="Title of the dialog that asks the user to confirm New Identity (davidium)">
++          Reset your identity?
++        </message>
++
++        <message name="IDS_NEW_IDENTITY_CONFIRM_MESSAGE" desc="Text of the dialog that asks the user to confirm New Identity (davidium)">
++          All windows and tabs will be closed, all browsing data will be deleted and new Tor circuits will be used. Websites will not know that you were here before. Any unsaved work and downloads in progress will be lost.
++        </message>
++
+         <message name="IDS_NEW_ISOLATED_WINDOW" desc="The text label of a menu item for opening a new Isolated window">
+           New &amp;isolated window
+         </message>
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -728,6 +728,7 @@ if (!is_android) {
+       "//chrome/browser/ui/actions:actions_headers",
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/customize_chrome",
++      "//chrome/browser/ui/davidium",
+       "//chrome/browser/ui/dialogs",
+       "//chrome/browser/ui/fullscreen",
+       "//chrome/browser/ui/interaction",
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -168,8 +168,12 @@ constexpr AcceleratorMapping kDevToolsAcceleratorMap[] = {
+ constexpr AcceleratorMapping kDesktopOnlyAcceleratorMap[] = {
+     {ui::VKEY_M, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_SHOW_AVATAR_MENU},
++    // davidium: Tor Browser's shortcuts. Ctrl+Shift+L was "collapse the
++    // vertical tab strip"; davidium follows Tor Browser.
+     {ui::VKEY_L, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+-     IDC_TOGGLE_VERTICAL_TABS_COLLAPSE},
++     IDC_NEW_TOR_CIRCUIT},
++    {ui::VKEY_U, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
++     IDC_NEW_IDENTITY},
+ #if BUILDFLAG(ENABLE_PRINTING)
+     {ui::VKEY_P, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN, IDC_BASIC_PRINT},
+ #endif  // BUILDFLAG(ENABLE_PRINTING)
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -71,6 +71,7 @@
+ #include "chrome/browser/ui/bubble_anchor_util.h"
+ #include "chrome/browser/ui/chrome_pages.h"
+ #include "chrome/browser/ui/customize_chrome/side_panel_controller.h"
++#include "chrome/browser/ui/davidium/new_identity.h"
+ #include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
+ #include "chrome/browser/ui/lens/lens_overlay_controller.h"
+@@ -777,6 +778,13 @@ void BrowserCommandController::HandleCommandWithDisposition(
+     case IDC_NEW_ISOLATED_WINDOW:
+       NewIncognitoWindow(profile());
+       break;
++    // davidium: Tor Browser's New Identity and New Tor circuit for this site.
++    case IDC_NEW_IDENTITY:
++      davidium::NewIdentity(browser_);
++      break;
++    case IDC_NEW_TOR_CIRCUIT:
++      davidium::NewTorCircuitForActiveTab(browser_);
++      break;
+     case IDC_CLOSE_WINDOW:
+       base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
+       CloseWindow(browser_);
+@@ -1815,6 +1823,10 @@ void BrowserCommandController::InitCommandState() {
+                                          can_reload);
+   command_updater_->UpdateCommandEnabled(IDC_RELOAD_CLEARING_CACHE, can_reload);
+ 
++  // davidium: always available, also for incognito windows.
++  command_updater_->UpdateCommandEnabled(IDC_NEW_IDENTITY, true);
++  command_updater_->UpdateCommandEnabled(IDC_NEW_TOR_CIRCUIT, true);
++
+   // Tab group commands
+   command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_TAB_TO_GROUP, true);
+   command_updater_->UpdateCommandEnabled(IDC_CREATE_NEW_TAB_GROUP, true);
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -0,0 +1,32 @@
++# Copyright 2026 The davidium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//build/config/features.gni")
++
++assert(!is_android)
++
++# "New Identity" and "New Tor circuit for this site".
++source_set("davidium") {
++  sources = [
++    "new_identity.cc",
++    "new_identity.h",
++  ]
++  deps = [
++    "//base",
++    "//chrome/app:generated_resources",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/browsing_data:constants",
++    "//chrome/browser/lifetime",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui:browser_commands",
++    "//chrome/browser/ui:simple_message_box_headers",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//components/keep_alive_registry",
++    "//content/public/browser",
++    "//services/network/public/mojom",
++    "//ui/base",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/ui/davidium/new_identity.cc b/chrome/browser/ui/davidium/new_identity.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/davidium/new_identity.cc
+@@ -0,0 +1,238 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/davidium/new_identity.h"
++
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/browsing_data/chrome_browsing_data_remover_constants.h"
++#include "chrome/browser/davidium/circuit_isolation.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/simple_message_box.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/keep_alive_registry/keep_alive_types.h"
++#include "components/keep_alive_registry/scoped_keep_alive.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/browsing_data_remover.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/reload_type.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/base_window.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++// How often, and how many times, to look for the closed windows.
++constexpr base::TimeDelta kWindowPollInterval = base::Milliseconds(100);
++constexpr int kMaxWindowPolls = 100;
++// Longest wait for Tor. Never block the new window on a slow Tor.
++constexpr base::TimeDelta kTorTimeout = base::Seconds(20);
++
++// Tor Browser clears everything but passwords (newidentity.js, clearData():
++// CLEAR_ALL ^ CLEAR_PASSWORDS), and removes permissions too
++// (Services.perms.removeAll). Bookmarks, the reading list and the dictionary
++// are not browsing data and are not touched.
++constexpr uint64_t kRemoveMask =
++    chrome_browsing_data_remover::DATA_TYPE_SITE_DATA |
++    content::BrowsingDataRemover::DATA_TYPE_CACHE |
++    content::BrowsingDataRemover::DATA_TYPE_DOWNLOADS |
++    chrome_browsing_data_remover::DATA_TYPE_FORM_DATA |
++    chrome_browsing_data_remover::DATA_TYPE_HISTORY |
++    chrome_browsing_data_remover::DATA_TYPE_CONTENT_SETTINGS;
++
++// Web origins only. ORIGIN_TYPE_EXTENSION is left out on purpose: the storage
++// of the bundled NoScript and uBlock Origin Lite (chrome-extension:// origins)
++// keeps their settings.
++constexpr uint64_t kOriginMask =
++    content::BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB |
++    content::BrowsingDataRemover::ORIGIN_TYPE_PROTECTED_WEB;
++
++bool g_running = false;
++
++size_t CountBrowsers(Profile* original_profile) {
++  size_t count = 0;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (browser->GetProfile()->GetOriginalProfile() == original_profile) {
++          ++count;
++        }
++        return true;
++      });
++  return count;
++}
++
++// Runs New Identity. Owns itself: deleted by Finish().
++class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
++ public:
++  static void Start(Profile* profile) {
++    if (g_running) {
++      return;
++    }
++    g_running = true;
++    // Deletes itself.
++    (new NewIdentityRunner(profile->GetOriginalProfile()))->CloseWindows();
++  }
++
++  NewIdentityRunner(const NewIdentityRunner&) = delete;
++  NewIdentityRunner& operator=(const NewIdentityRunner&) = delete;
++
++ private:
++  explicit NewIdentityRunner(Profile* profile)
++      : profile_(profile),
++        // Neither the browser nor the profile may go away while there is no
++        // window. Without the profile keep-alive, closing the last window
++        // would delete the ephemeral profile.
++        keep_alive_(std::make_unique<ScopedKeepAlive>(
++            KeepAliveOrigin::BROWSING_DATA_LIFETIME_MANAGER,
++            KeepAliveRestartOption::DISABLED)),
++        profile_keep_alive_(std::make_unique<ScopedProfileKeepAlive>(
++            profile,
++            ProfileKeepAliveOrigin::kClearingBrowsingData)) {}
++
++  ~NewIdentityRunner() override { g_running = false; }
++
++  // Step 1: close every window. Unload handlers are skipped, like Tor
++  // Browser, which switches JavaScript off first.
++  void CloseWindows() {
++    chrome::CloseAllBrowsersWithProfile(profile_, /*skip_beforeunload=*/true);
++    poll_timer_.Start(FROM_HERE, kWindowPollInterval, this,
++                      &NewIdentityRunner::PollWindows);
++  }
++
++  void PollWindows() {
++    if (CountBrowsers(profile_) == 0 || ++polls_ >= kMaxWindowPolls) {
++      poll_timer_.Stop();
++      ClearData();
++    }
++  }
++
++  // Step 2: clear the browsing data.
++  void ClearData() {
++    profile_->GetBrowsingDataRemover()->RemoveAndReply(
++        base::Time(), base::Time::Max(), kRemoveMask, kOriginMask, this);
++  }
++
++  void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
++    if (failed_data_types != 0) {
++      // Like Tor Browser, never stop half way.
++      LOG(WARNING) << "davidium: New Identity could not clear all data: "
++                   << failed_data_types;
++    }
++    // Do not delete this from inside the remover's callback.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&NewIdentityRunner::ResetNetwork,
++                                  weak_factory_.GetWeakPtr()));
++  }
++
++  // Step 3 and 4: network state, then Tor.
++  void ResetNetwork() {
++    // net:prune-all-connections, the host cache and HTTP authentication
++    // (newidentity.js: clearConnections, clearHTTPAuths).
++    network::mojom::NetworkContext* network_context =
++        profile_->GetDefaultStoragePartition()->GetNetworkContext();
++    network_context->ClearHostCache(nullptr, base::DoNothing());
++    network_context->ClearHttpAuthCache(base::Time(), base::Time::Max(),
++                                        nullptr, base::DoNothing());
++    network_context->CloseAllConnections(base::DoNothing());
++
++    // New SOCKS credentials for every site, then a new identity for Tor.
++    ResetAllCircuits(profile_);
++    tor_timeout_.Start(FROM_HERE, kTorTimeout,
++                       base::BindOnce(&NewIdentityRunner::Finish,
++                                      weak_factory_.GetWeakPtr()));
++    TorService::Get().NewCircuits(base::BindOnce(
++        &NewIdentityRunner::OnTorDone, weak_factory_.GetWeakPtr()));
++  }
++
++  void OnTorDone(bool success) {
++    if (!success) {
++      LOG(WARNING) << "davidium: New Identity: Tor was not told to change "
++                      "circuits (not running, or direct mode)";
++    }
++    Finish();
++  }
++
++  // Step 5: one fresh window. Done before the keep-alives are released.
++  void Finish() {
++    chrome::NewEmptyWindow(profile_, /*should_trigger_session_restore=*/false);
++    delete this;
++  }
++
++  const raw_ptr<Profile> profile_;
++  std::unique_ptr<ScopedKeepAlive> keep_alive_;
++  std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
++  base::RepeatingTimer poll_timer_;
++  base::OneShotTimer tor_timeout_;
++  int polls_ = 0;
++  base::WeakPtrFactory<NewIdentityRunner> weak_factory_{this};
++};
++
++void OnConfirmed(base::WeakPtr<Profile> profile,
++                 chrome::MessageBoxResult result) {
++  if (result == chrome::MESSAGE_BOX_RESULT_YES && profile) {
++    RunNewIdentity(profile.get());
++  }
++}
++
++}  // namespace
++
++void NewIdentity(BrowserWindowInterface* browser) {
++  if (g_running) {
++    return;
++  }
++  // Tor Browser asks first (browser.new_identity.confirm_newnym defaults to
++  // true).
++  chrome::ShowQuestionMessageBoxAsync(
++      browser->GetWindow()->GetNativeWindow(),
++      l10n_util::GetStringUTF16(IDS_NEW_IDENTITY_CONFIRM_TITLE),
++      l10n_util::GetStringUTF16(IDS_NEW_IDENTITY_CONFIRM_MESSAGE),
++      base::BindOnce(&OnConfirmed,
++                     browser->GetProfile()->GetOriginalProfile()->GetWeakPtr()));
++}
++
++void RunNewIdentity(Profile* profile) {
++  NewIdentityRunner::Start(profile);
++}
++
++void NewTorCircuitForActiveTab(BrowserWindowInterface* browser) {
++  content::WebContents* contents =
++      browser->GetTabStripModel()->GetActiveWebContents();
++  if (!contents) {
++    return;
++  }
++  const GURL url = contents->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  // Only the first-party site of the tab changes circuits (circuit_isolation.h).
++  NewCircuitForSite(browser->GetProfile(), url);
++  // TorDomainIsolator.newCircuitForBrowser() reloads with
++  // LOAD_FLAGS_BYPASS_CACHE.
++  contents->GetController().Reload(content::ReloadType::BYPASSING_CACHE,
++                                   /*check_for_repost=*/true);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/davidium/new_identity.h b/chrome/browser/ui/davidium/new_identity.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/davidium/new_identity.h
+@@ -0,0 +1,38 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_DAVIDIUM_NEW_IDENTITY_H_
++#define CHROME_BROWSER_UI_DAVIDIUM_NEW_IDENTITY_H_
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace davidium {
++
++// "New Identity", like Tor Browser's (browser/components/newidentity/content/
++// newidentity.js). After the user confirms, this
++//   1. closes every window and tab of the profile,
++//   2. clears the profile's browsing data (history, cookies, site storage,
++//      caches, downloads list, form data, site permissions) for web origins;
++//      the storage of the bundled extensions is left alone,
++//   3. drops open connections, the host cache and HTTP authentication,
++//   4. gives every site new Tor circuits (ResetAllCircuits() and a NEWNYM
++//      signal to Tor), and
++//   5. opens one fresh window.
++// The profile is kept alive during the process, so closing the last window
++// does not delete the (ephemeral) profile or end the browser.
++void NewIdentity(BrowserWindowInterface* browser);
++
++// The same without the confirmation. Does nothing if New Identity is already
++// running.
++void RunNewIdentity(Profile* profile);
++
++// "New Tor circuit for this site", like Tor Browser's: the first-party site of
++// the active tab gets new circuits and the tab reloads, bypassing the cache.
++// Does nothing if there is no active tab or its URL is not http or https.
++void NewTorCircuitForActiveTab(BrowserWindowInterface* browser);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_DAVIDIUM_NEW_IDENTITY_H_
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -2048,6 +2048,13 @@ void AppMenuModel::Build() {
+     }
+   }
+ 
++  // davidium: Tor Browser's New Identity and New Tor circuit for this site.
++  AddItemWithStringIdAndVectorIcon(
++      this, IDC_NEW_IDENTITY, IDS_NEW_IDENTITY,
++      features::IsRoundedIconsEnabled() ? kDeleteIcon
++                                        : kTrashCanRefreshOldIcon);
++  AddItemWithStringId(IDC_NEW_TOR_CIRCUIT, IDS_NEW_TOR_CIRCUIT);
++
+   AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
