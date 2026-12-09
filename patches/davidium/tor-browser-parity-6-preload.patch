@@ -1,0 +1,423 @@
+# Tor Browser has no speculative prediction (network.prefetch-next, network.predictor, DNS prefetch all off) and no UI for it: preloading is always off whatever the pref holds, and the Preload pages settings row is removed.
+diff --git a/chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_unittest.cc b/chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_unittest.cc
+--- a/chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_unittest.cc
++++ b/chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_unittest.cc
+@@ -269,6 +269,10 @@ class NoStatePrefetchTest : public testing::Test {
+   // Needed to pass NoStatePrefetchManager's DCHECKs.
+   content::BrowserTaskEnvironment task_environment_;
+ 
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
++
+   TestingProfile profile_;
+   base::SimpleTestTickClock tick_clock_;
+   std::unique_ptr<UnitTestNoStatePrefetchManager> no_state_prefetch_manager_;
+diff --git a/chrome/browser/preloading/preloading_prefs.cc b/chrome/browser/preloading/preloading_prefs.cc
+--- a/chrome/browser/preloading/preloading_prefs.cc
++++ b/chrome/browser/preloading/preloading_prefs.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/preloading/preloading_prefs.h"
+ 
++#include "base/check.h"
+ #include "chrome/browser/battery/battery_saver.h"
+ #include "chrome/browser/data_saver/data_saver.h"
+ #include "chrome/browser/prefetch/pref_names.h"
+@@ -12,6 +13,21 @@
+ #include "content/public/browser/preloading.h"
+ 
+ namespace prefetch {
++
++namespace {
++// davidium: see GetPreloadPagesState().
++bool g_honor_pref_for_testing = false;
++}  // namespace
++
++ScopedHonorPreloadingPrefForTesting::ScopedHonorPreloadingPrefForTesting() {
++  CHECK(!g_honor_pref_for_testing);
++  g_honor_pref_for_testing = true;
++}
++
++ScopedHonorPreloadingPrefForTesting::~ScopedHonorPreloadingPrefForTesting() {
++  g_honor_pref_for_testing = false;
++}
++
+ void RegisterPredictionOptionsProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(
+@@ -21,6 +37,21 @@ void RegisterPredictionOptionsProfilePrefs(
+ }
+ 
+ PreloadPagesState GetPreloadPagesState(const PrefService& prefs) {
++  // davidium: preloading is always off, whatever the pref holds (a user, an
++  // old profile, a policy or an extension may have set it). Tor Browser turns
++  // every speculative network action off and has no UI to turn them on:
++  // 001-base-profile.js sets network.http.speculative-parallel-limit = 0,
++  // network.prefetch-next = false, network.dns.disablePrefetch = true,
++  // network.dns.disablePrefetchFromHTTPS = true,
++  // dom.prefetch_dns_for_anchor_http(s)_document = false,
++  // browser.places.speculativeConnect.enabled = false and
++  // browser.urlbar.speculativeConnect.enabled = false.
++  // Every Chromium consumer (preconnect, prefetch, prerender, search
++  // prefetch, WebPreferences::preloading_disabled) goes through this
++  // function or IsSomePreloadingEnabled(), so this one check covers them.
++  if (!g_honor_pref_for_testing) {
++    return PreloadPagesState::kNoPreloading;
++  }
+   NetworkPredictionOptions network_prediction_options =
+       static_cast<NetworkPredictionOptions>(
+           prefs.GetInteger(prefs::kNetworkPredictionOptions));
+diff --git a/chrome/browser/preloading/preloading_prefs.h b/chrome/browser/preloading/preloading_prefs.h
+--- a/chrome/browser/preloading/preloading_prefs.h
++++ b/chrome/browser/preloading/preloading_prefs.h
+@@ -49,8 +49,22 @@ enum class PreloadPagesState {
+ // setting persisted in prefs. Note that this will return the pref value
+ // regardless of whether preloading is disabled via Finch. Prefer using
+ // IsSomePreloadingEnabled in most cases.
++// davidium: always returns kNoPreloading (the pref is ignored) unless a
++// ScopedHonorPreloadingPrefForTesting is alive. See the .cc file.
+ PreloadPagesState GetPreloadPagesState(const PrefService& prefs);
+ 
++// Makes GetPreloadPagesState() read the pref again while it is alive, so unit
++// tests can exercise the preloading code paths that davidium switches off.
++class ScopedHonorPreloadingPrefForTesting {
++ public:
++  ScopedHonorPreloadingPrefForTesting();
++  ScopedHonorPreloadingPrefForTesting(
++      const ScopedHonorPreloadingPrefForTesting&) = delete;
++  ScopedHonorPreloadingPrefForTesting& operator=(
++      const ScopedHonorPreloadingPrefForTesting&) = delete;
++  ~ScopedHonorPreloadingPrefForTesting();
++};
++
+ // Converts the given PreloadPagesState to a NetworkPredictionOptions and
+ // persist it in prefs.
+ void SetPreloadPagesState(PrefService* prefs, PreloadPagesState state);
+diff --git a/chrome/browser/preloading/preloading_prefs_unittest.cc b/chrome/browser/preloading/preloading_prefs_unittest.cc
+--- a/chrome/browser/preloading/preloading_prefs_unittest.cc
++++ b/chrome/browser/preloading/preloading_prefs_unittest.cc
+@@ -15,7 +15,26 @@
+ #include "content/public/test/browser_task_environment.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
++// davidium: preloading is always off, whatever the pref holds.
++TEST(PreloadingPrefsTest, DavidiumIgnoresPref) {
++  TestingPrefServiceSimple prefs;
++  prefs.registry()->RegisterIntegerPref(
++      prefs::kNetworkPredictionOptions,
++      static_cast<int>(prefetch::NetworkPredictionOptions::kDefault));
++  EXPECT_EQ(prefetch::GetPreloadPagesState(prefs),
++            prefetch::PreloadPagesState::kNoPreloading);
++  for (auto option : {prefetch::NetworkPredictionOptions::kStandard,
++                      prefetch::NetworkPredictionOptions::kWifiOnlyDeprecated,
++                      prefetch::NetworkPredictionOptions::kExtended}) {
++    prefs.SetInteger(prefs::kNetworkPredictionOptions,
++                     static_cast<int>(option));
++    EXPECT_EQ(prefetch::GetPreloadPagesState(prefs),
++              prefetch::PreloadPagesState::kNoPreloading);
++  }
++}
++
+ TEST(PreloadingPrefsTest, GetPreloadPagesState) {
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_pref;
+   TestingPrefServiceSimple prefs;
+   prefs.registry()->RegisterIntegerPref(
+       prefs::kNetworkPredictionOptions,
+@@ -81,6 +100,9 @@ class PreloadingPrefsPreloadingTest : public ::testing::Test {
+ 
+   // IsSomePreloadingEnabled() requires a threaded environment.
+   base::test::TaskEnvironment task_environment_;
++
++  // davidium: read the pref, see GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_pref_;
+ };
+ 
+ TEST_F(PreloadingPrefsPreloadingTest, IsSomePreloadingEnabled) {
+diff --git a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
+--- a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
++++ b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
+@@ -18,7 +18,12 @@ export function getHtml(this: PerformancePageIndexElement) {
+       ?hidden="${!this.showBatterySettings_}">
+   </settings-battery-page>
+ 
+-  <settings-speed-page slot="view" id="speed"></settings-speed-page>
++  <!-- davidium: the Speed section only held the "Preload pages" setting, which
++       is removed (Tor Browser has no speculative prediction UI); it remains
++       only for the CPU performance override. -->
++  <settings-speed-page slot="view" id="speed"
++      ?hidden="${!this.showSpeedSettings_}">
++  </settings-speed-page>
+ </cr-view-manager>
+ <!--_html_template_end_-->`;
+ }
+diff --git a/chrome/browser/resources/settings/performance_page/performance_page_index.ts b/chrome/browser/resources/settings/performance_page/performance_page_index.ts
+--- a/chrome/browser/resources/settings/performance_page/performance_page_index.ts
++++ b/chrome/browser/resources/settings/performance_page/performance_page_index.ts
+@@ -12,6 +12,7 @@ import type {CrViewManagerElement} from 'chrome://resources/cr_elements/cr_view_
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
++import {loadTimeData} from '../i18n_setup.js';
+ import {PerformanceBrowserProxyImpl} from '../performance_page/performance_browser_proxy.js';
+ import {routes} from '../route.js';
+ import {RouteObserverMixinLit} from '../router.js';
+@@ -50,10 +51,14 @@ export class SettingsPerformancePageIndexElement extends
+   static override get properties() {
+     return {
+       showBatterySettings_: {type: Boolean},
++      showSpeedSettings_: {type: Boolean},
+     };
+   }
+ 
+   protected accessor showBatterySettings_: boolean = false;
++  // davidium: the Speed section is only shown when it has content.
++  protected accessor showSpeedSettings_: boolean =
++      loadTimeData.getBoolean('cpuPerformanceEnabled');
+ 
+   private showDefaultViews_() {
+     this.$.viewManager.switchViews(
+diff --git a/chrome/browser/resources/settings/performance_page/speed_page.html.ts b/chrome/browser/resources/settings/performance_page/speed_page.html.ts
+--- a/chrome/browser/resources/settings/performance_page/speed_page.html.ts
++++ b/chrome/browser/resources/settings/performance_page/speed_page.html.ts
+@@ -4,7 +4,6 @@
+ 
+ import {html} from '//resources/lit/v3_0/lit.rollup.js';
+ import type {SpeedPageElement} from './speed_page.js';
+-import {NetworkPredictionOptions} from './constants.js';
+ 
+ export function getHtml(this: SpeedPageElement) {
+   return html`<!--_html_template_start_-->
+@@ -13,98 +12,13 @@ export function getHtml(this: SpeedPageElement) {
+     @send-feedback="${this.onSendFeedback_}"
+     page-title="$i18n{speedPageTitle}">
+ 
+-  <settings-toggle-button id="preloadingToggle"
+-      pref-key="net.network_prediction_options"
+-      label="$i18n{preloadingPageTitle}"
+-      sub-label-with-link="$i18n{preloadingToggleSummary}"
+-      @sub-label-link-clicked="${this.onPreloadingSubLabelLinkClicked_}"
+-      .numericUncheckedValues="${this.numericUncheckedValues_}"
+-      .numericCheckedValue="${NetworkPredictionOptions.STANDARD}"
+-      @change="${this.onPreloadingStateChange_}">
+-  </settings-toggle-button>
+-  <cr-collapse ?opened="${this.isPreloadingEnabled_()}">
+-    <div class="cr-row continuation settings-section-bottom-padding">
+-      <settings-radio-group id="preloadingRadioGroup"
+-          pref-key="net.network_prediction_options"
+-          selectable-elements="settings-collapse-radio-button"
+-          @change="${this.onPreloadingStateChange_}">
+-        <settings-collapse-radio-button id="preloadingExtended"
+-            name="${NetworkPredictionOptions.EXTENDED}"
+-            pref-key="net.network_prediction_options"
+-            label="$i18n{preloadingPageExtendedPreloadingTitle}"
+-            sub-label="$i18n{preloadingPageExtendedPreloadingSummary}"
+-            expand-aria-label="
+-                $i18n{preloadingPageExtendedPreloadingExpandA11yLabel}"
+-            no-automatic-collapse>
+-          <div slot="collapse" class="settings-columned-section">
+-            <div class="column">
+-              <h2 class="description-header">
+-                $i18n{columnHeadingWhenOn}
+-              </h2>
+-              <ul>
+-                <li class="secondary">
+-                  $i18n{preloadingPageExtendedPreloadingWhenOnBulletOne}
+-                </li>
+-                <li class="secondary">
+-                  $i18n{preloadingPageExtendedPreloadingWhenOnBulletTwo}
+-                </li>
+-              </ul>
+-            </div>
+-            <div class="column">
+-              <h2 class="description-header">
+-                $i18n{columnHeadingConsider}
+-              </h2>
+-              <ul>
+-                <li class="secondary">
+-                  $i18n{preloadingPageThingsToConsiderBulletOne}
+-                </li>
+-                <li class="secondary">
+-                  $i18n{preloadingPageExtendedPreloadingThingsToConsiderBulletTwo}
+-                </li>
+-              </ul>
+-            </div>
+-          </div>
+-        </settings-collapse-radio-button>
+-        <settings-collapse-radio-button id="preloadingStandard"
+-            name="${NetworkPredictionOptions.STANDARD}"
+-            pref-key="net.network_prediction_options"
+-            label="$i18n{preloadingPageStandardPreloadingTitle}"
+-            sub-label="$i18n{preloadingPageStandardPreloadingSummary}"
+-            expand-aria-label="
+-                $i18n{preloadingPageStandardPreloadingExpandA11yLabel}"
+-            no-automatic-collapse>
+-          <div slot="collapse" class="settings-columned-section">
+-            <div class="column">
+-              <h2 class="description-header">
+-                $i18n{columnHeadingWhenOn}
+-              </h2>
+-              <ul>
+-                <li class="secondary">
+-                  $i18n{preloadingPageStandardPreloadingWhenOnBulletOne}
+-                </li>
+-                <li class="secondary">
+-                  $i18n{preloadingPageStandardPreloadingWhenOnBulletTwo}
+-                </li>
+-              </ul>
+-            </div>
+-            <div class="column">
+-              <h2 class="description-header">
+-                $i18n{columnHeadingConsider}
+-              </h2>
+-              <ul>
+-                <li class="secondary">
+-                  $i18n{preloadingPageThingsToConsiderBulletOne}
+-                </li>
+-              </ul>
+-            </div>
+-          </div>
+-        </settings-collapse-radio-button>
+-      </settings-radio-group>
+-    </div>
+-  </cr-collapse>
+-
++  <!-- davidium: the "Preload pages" toggle and its Standard/Extended radio
++       group are removed. Tor Browser disables every kind of speculative
++       network prediction and has no UI for it (001-base-profile.js:
++       network.http.speculative-parallel-limit = 0, network.prefetch-next =
++       false, network.dns.disablePrefetch = true), see
++       chrome/browser/preloading/preloading_prefs.cc. -->
+   ${this.cpuPerformanceEnabled_ ? html`
+-    <div class="hr"></div>
+     <div class="cr-row">
+       <div class="cpu-performance-override-header cr-padded-text">
+         <div>$i18n{cpuPerformanceOverrideTitle}</div>
+diff --git a/chrome/browser/resources/settings/performance_page/speed_page.ts b/chrome/browser/resources/settings/performance_page/speed_page.ts
+--- a/chrome/browser/resources/settings/performance_page/speed_page.ts
++++ b/chrome/browser/resources/settings/performance_page/speed_page.ts
+@@ -2,46 +2,23 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-import '../controls/collapse_radio_button.js';
+ import '../controls/settings_dropdown_menu.js';
+-import '../controls/settings_radio_group.js';
+-import '../controls/settings_toggle_button.js';
+-import 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
+ import '../settings_page/settings_section.js';
+ 
+-import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+-import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+ import {assert} from 'chrome://resources/js/assert.js';
+-import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
+ import {PluralStringProxyImpl} from 'chrome://resources/js/plural_string_proxy.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+-import type {SettingsCollapseRadioButtonElement} from '../controls/collapse_radio_button.js';
+ import type {DropdownMenuOptionList} from '../controls/settings_dropdown_menu.js';
+-import type {SettingsRadioGroupElement} from '../controls/settings_radio_group.js';
+-import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
+ import {loadTimeData} from '../i18n_setup.js';
+ 
+-import {NetworkPredictionOptions} from './constants.js';
+ import type {CpuPerformanceInfo} from './performance_browser_proxy.js';
+ import {PerformanceBrowserProxyImpl, PerformanceFeedbackCategory} from './performance_browser_proxy.js';
+ import {getCss} from './speed_page.css.js';
+ import {getHtml} from './speed_page.html.js';
+ 
+-export interface SpeedPageElement {
+-  $: {
+-    preloadingToggle: SettingsToggleButtonElement,
+-    preloadingExtended: SettingsCollapseRadioButtonElement,
+-    preloadingRadioGroup: SettingsRadioGroupElement,
+-    preloadingStandard: SettingsCollapseRadioButtonElement,
+-  };
+-}
+-
+-const SpeedPageElementBase = PrefServiceObserverMixinLit(CrLitElement);
+-export const PRELOADING_PREF = 'net.network_prediction_options';
+-
+-export class SpeedPageElement extends SpeedPageElementBase {
++export class SpeedPageElement extends CrLitElement {
+   static get is() {
+     return 'settings-speed-page';
+   }
+@@ -56,12 +33,10 @@ export class SpeedPageElement extends SpeedPageElementBase {
+ 
+   static override get properties() {
+     return {
+-      numericUncheckedValues_: {type: Array},
+       cpuPerformanceInfo_: {type: Object},
+       cpuPerformanceModelLabel_: {type: String},
+       cpuPerformanceEnabled_: {type: Boolean},
+       cpuPerformanceTierOptions_: {type: Array},
+-      preloadingStatePref_: {type: Object},
+     };
+   }
+ 
+@@ -95,30 +70,9 @@ export class SpeedPageElement extends SpeedPageElementBase {
+       name: loadTimeData.getString('cpuPerformanceTierUltra'),
+     },
+   ];
+-  protected accessor numericUncheckedValues_: NetworkPredictionOptions[] =
+-      [NetworkPredictionOptions.DISABLED];
+-  private accessor preloadingStatePref_: chrome.settingsPrivate.PrefObject|
+-      undefined;
+-
+-  override connectedCallback() {
+-    super.connectedCallback();
+-    this.mirrorPref(PRELOADING_PREF, 'preloadingStatePref_');
+-  }
+ 
+   override firstUpdated(changedProperties: PropertyValues<this>) {
+     super.firstUpdated(changedProperties);
+-    PrefService.getInstance().whenInitialized().then(() => {
+-      const prefValue = PrefService.getInstance()
+-                            .getPref<NetworkPredictionOptions>(PRELOADING_PREF)
+-                            .value;
+-      if (prefValue === NetworkPredictionOptions.WIFI_ONLY_DEPRECATED) {
+-        // The default pref value is deprecated, and is treated the same as
+-        // STANDARD. See chrome/browser/preloading/preloading_prefs.h.
+-        PrefService.getInstance().setPrefValue(
+-            PRELOADING_PREF, NetworkPredictionOptions.STANDARD);
+-      }
+-    });
+-
+     PerformanceBrowserProxyImpl.getInstance().getCpuPerformanceInfo().then(
+         async info => {
+           this.cpuPerformanceInfo_ = info;
+@@ -130,32 +84,6 @@ export class SpeedPageElement extends SpeedPageElementBase {
+         });
+   }
+ 
+-
+-  protected isPreloadingEnabled_(): boolean {
+-    if (!this.preloadingStatePref_) {
+-      return false;
+-    }
+-    return this.preloadingStatePref_.value !==
+-        NetworkPredictionOptions.DISABLED;
+-  }
+-
+-  protected onPreloadingStateChange_() {
+-    // Automatic expanding is disabled so that the radio buttons are collapsed
+-    // initially. Because of this, radio buttons' expanded states need to be
+-    // updated manually.
+-    // Defer updates to let the pref change propagate to the radio buttons
+-    // first.
+-    Promise.resolve().then(() => {
+-      this.$.preloadingExtended.updateCollapsed();
+-      this.$.preloadingStandard.updateCollapsed();
+-    });
+-  }
+-
+-  protected onPreloadingSubLabelLinkClicked_() {
+-    OpenWindowProxyImpl.getInstance().openUrl(
+-        loadTimeData.getString('preloadingLearnMoreUrl'));
+-  }
+-
+   protected showSendFeedbackButton_(): boolean {
+     // <if expr="_google_chrome">
+     return true;

@@ -161,3 +161,5 @@ davidium/tor-browser-parity-5-ui-davidium-deps.patch
 davidium/tor-circuit-and-onion-auth.patch
 davidium/davidium-home.patch
 davidium/davidium-home-spellcheck.patch
+davidium/tor-browser-parity-6-preload.patch
+davidium/tor-browser-parity-6-net-error-enum.patch

@@ -87,6 +87,9 @@ jobs:
       - name: Check the bundled component updater runs
         run: python docker/components/check_updates.py --help
 
+      - name: Test that the Dockerfile and the Flatpak manifest pin the same Tor and libevent
+        run: python docker/components/test_check_updates.py
+
   validate-with-source:
     runs-on: ubuntu-latest
     steps:

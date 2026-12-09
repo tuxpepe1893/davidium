@@ -13,10 +13,14 @@ What is pinned where, and where the latest version comes from:
     uBlock Origin Lite  docker/components.env; manifest.json of the Chromium
                         build in uBlockOrigin/uBOL-home (its version is the
                         release tag and the zip name)
-    Tor                 the Flatpak manifest (tarball URL); the newest stable
-                        tor-X.Y.Z.W.tar.gz on dist.torproject.org
-    libevent            the Flatpak manifest (tarball URL); the newest
-                        release-X.Y.Z-stable tag of libevent/libevent
+    Tor                 the Flatpak manifest (tarball URL and SHA-256, which must
+                        agree with TOR_VERSION and TOR_SHA256 in the Dockerfile);
+                        the newest stable tor-X.Y.Z.W.tar.gz on
+                        dist.torproject.org
+    libevent            the Flatpak manifest (tarball URL and SHA-256, which must
+                        agree with LIBEVENT_VERSION and LIBEVENT_SHA256 in the
+                        Dockerfile); the newest release-X.Y.Z-stable tag of
+                        libevent/libevent
     Tor pluggable       the Flatpak manifest (tor expert bundle URL, which must
     transports          agree with TOR_EXPERT_BUNDLE_VERSION in the Dockerfile);
                         the newest stable Tor Browser release directory on
@@ -31,9 +35,11 @@ What is pinned where, and where the latest version comes from:
                         spellcheck_common.cc must then name it too) or the same
                         name with other contents.
 
-The Docker image builds Tor from the tarball pinned in the Dockerfile (the same
-version and checksum as the Flatpak manifest); the transports are pinned there
-too, by the version and checksums that this script compares with the manifest.
+The Docker image builds libevent and Tor from the tarballs pinned in the
+Dockerfile and takes the transports from the tor expert bundle pinned there too.
+The Flatpak manifest pins the same versions. This script stops with an error when
+the Dockerfile and the manifest disagree: the version and SHA-256 of Tor and of
+libevent, the tor expert bundle version, or the spell-check dictionary.
 
 Exit status: 0 everything is up to date, 1 at least one pin is out of date,
 2 a latest version could not be determined (network or format problem) and
@@ -64,8 +70,17 @@ TOR_BROWSER_ARCHIVE = 'https://archive.torproject.org/tor-package-archive/torbro
 # Git's smart HTTP ref advertisement lists the tags without the GitHub API.
 LIBEVENT_REFS = 'https://github.com/libevent/libevent.git/info/refs?service=git-upload-pack'
 
-TOR_TARBALL = re.compile(r'https://dist\.torproject\.org/tor-(\d+(?:\.\d+){3})\.tar\.gz')
-LIBEVENT_TARBALL = re.compile(r'/libevent-(\d+(?:\.\d+){2})-stable\.tar\.gz')
+# A source archive of a Flatpak module: its URL, then its SHA-256 on the next line.
+TOR_ARCHIVE = re.compile(r'url: https://dist\.torproject\.org/tor-(\d+(?:\.\d+){3})\.tar\.gz\s*\n'
+                         r'\s*sha256: ([0-9a-f]{64})\b')
+LIBEVENT_ARCHIVE = re.compile(r'url: https://github\.com/libevent/libevent/releases/download/'
+                              r'release-(\d+(?:\.\d+){2})-stable/libevent-\1-stable\.tar\.gz\s*\n'
+                              r'\s*sha256: ([0-9a-f]{64})\b')
+# The same pins in the Dockerfile (version, SHA-256).
+TOR_DOCKERFILE = (re.compile(r'^ARG TOR_VERSION=(\d+(?:\.\d+){3})$', re.MULTILINE),
+                  re.compile(r'^ARG TOR_SHA256=([0-9a-f]{64})$', re.MULTILINE))
+LIBEVENT_DOCKERFILE = (re.compile(r'^ARG LIBEVENT_VERSION=(\d+(?:\.\d+){2})-stable$', re.MULTILINE),
+                       re.compile(r'^ARG LIBEVENT_SHA256=([0-9a-f]{64})$', re.MULTILINE))
 # One URL per architecture in the Flatpak manifest, so the pin is the set of versions found.
 TOR_BUNDLE_URL = re.compile(r'/torbrowser/(\d+(?:\.\d+){1,2})/tor-expert-bundle-linux-')
 TOR_BUNDLE_ARG = re.compile(r'^ARG TOR_EXPERT_BUNDLE_VERSION=(\d+(?:\.\d+){1,2})$', re.MULTILINE)
@@ -173,13 +188,22 @@ def latest_libevent():
     return newest(set(re.findall(r'refs/tags/release-(\d+(?:\.\d+){2})-stable', refs)), 'libevent')
 
 
-def pinned_in_manifest(pattern, manifest):
-    """The version in the one tarball URL of the Flatpak manifest that matches."""
-    found = set(pattern.findall(Path(manifest).read_text(encoding='utf-8')))
-    if len(found) != 1:
-        raise SystemExit(f'{manifest}: expected one pinned version for {pattern.pattern}, '
-                         f'found {sorted(found)}')
-    return found.pop()
+def pinned_source_archive(name, archive, dockerfile_pins, manifest, dockerfile):
+    """The version of a source archive that the Flatpak manifest and the Dockerfile both pin.
+
+    The version and the SHA-256 must be the same in both files, or this stops with an error.
+    """
+    in_manifest = set(archive.findall(Path(manifest).read_text(encoding='utf-8')))
+    version_pattern, sha256_pattern = dockerfile_pins
+    docker_text = Path(dockerfile).read_text(encoding='utf-8')
+    versions = version_pattern.findall(docker_text)
+    sums = sha256_pattern.findall(docker_text)
+    in_dockerfile = {(versions[0], sums[0])} if len(versions) == 1 and len(sums) == 1 else set()
+    if len(in_manifest) != 1 or in_manifest != in_dockerfile:
+        raise SystemExit(f'the {name} version or SHA-256 differs between {manifest} '
+                         f'({sorted(in_manifest)}) and {dockerfile} '
+                         f'(versions {versions}, SHA-256 sums {sums})')
+    return next(iter(in_manifest))[0]
 
 
 def pinned_tor_bundle(manifest, dockerfile):
@@ -256,8 +280,8 @@ def check_dictionary(manifest, dockerfile):
 COMPONENTS = {
     'NOSCRIPT': ('NoScript', latest_noscript),
     'UBOL': ('uBlock Origin Lite', latest_ubol),
-    'TOR': ('Tor (Flatpak)', latest_tor),
-    'LIBEVENT': ('libevent (Flatpak)', latest_libevent),
+    'TOR': ('Tor (Flatpak and Dockerfile)', latest_tor),
+    'LIBEVENT': ('libevent (Flatpak and Dockerfile)', latest_libevent),
     'TOR_PT': ('Tor pluggable transports (tor expert bundle)', latest_tor_browser),
 }
 
@@ -274,8 +298,10 @@ def main():
     pins = {
         'NOSCRIPT': env['NOSCRIPT_VERSION'],
         'UBOL': env['UBOL_VERSION'],
-        'TOR': pinned_in_manifest(TOR_TARBALL, args.flatpak_manifest),
-        'LIBEVENT': pinned_in_manifest(LIBEVENT_TARBALL, args.flatpak_manifest),
+        'TOR': pinned_source_archive('Tor', TOR_ARCHIVE, TOR_DOCKERFILE, args.flatpak_manifest,
+                                     args.dockerfile),
+        'LIBEVENT': pinned_source_archive('libevent', LIBEVENT_ARCHIVE, LIBEVENT_DOCKERFILE,
+                                          args.flatpak_manifest, args.dockerfile),
         'TOR_PT': pinned_tor_bundle(args.flatpak_manifest, args.dockerfile),
     }
 

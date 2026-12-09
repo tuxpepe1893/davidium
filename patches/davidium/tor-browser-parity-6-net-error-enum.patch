@@ -1,0 +1,34 @@
+# Histogram enum entries for the eight ERR_ONION_SERVICE_* net errors (-1000..-1007) in NetErrorCodes and CombinedHttpResponseAndNetErrorCode, as update_net_error_codes.py writes them.
+diff --git a/tools/metrics/histograms/enums.xml b/tools/metrics/histograms/enums.xml
+--- a/tools/metrics/histograms/enums.xml
++++ b/tools/metrics/histograms/enums.xml
+@@ -1753,6 +1753,14 @@ Called by update_net_error_codes.py.-->
+ <!-- LINT.IfChange(HTTPResponseAndNetErrorCodes) -->
+ 
+   <int value="-1478" label="SSL_CLIENT_AUTH_NO_COMMON_ALGORITHMS (old)"/>
++  <int value="-1007" label="ONION_SERVICE_INTRO_TIMEDOUT"/>
++  <int value="-1006" label="ONION_SERVICE_BAD_ADDRESS"/>
++  <int value="-1005" label="ONION_SERVICE_BAD_CLIENT_AUTH"/>
++  <int value="-1004" label="ONION_SERVICE_MISSING_CLIENT_AUTH"/>
++  <int value="-1003" label="ONION_SERVICE_REND_FAILED"/>
++  <int value="-1002" label="ONION_SERVICE_INTRO_FAILED"/>
++  <int value="-1001" label="ONION_SERVICE_IS_INVALID"/>
++  <int value="-1000" label="ONION_SERVICE_NOT_FOUND"/>
+   <int value="-906" label="BLOB_REFERENCED_FILE_UNAVAILABLE"/>
+   <int value="-905" label="BLOB_REFERENCED_BLOB_BROKEN"/>
+   <int value="-904" label="BLOB_DEREFERENCED_WHILE_BUILDING"/>
+@@ -23248,6 +23256,14 @@ Called by update_net_error_codes.py.-->
+   <int value="904" label="BLOB_DEREFERENCED_WHILE_BUILDING"/>
+   <int value="905" label="BLOB_REFERENCED_BLOB_BROKEN"/>
+   <int value="906" label="BLOB_REFERENCED_FILE_UNAVAILABLE"/>
++  <int value="1000" label="ONION_SERVICE_NOT_FOUND"/>
++  <int value="1001" label="ONION_SERVICE_IS_INVALID"/>
++  <int value="1002" label="ONION_SERVICE_INTRO_FAILED"/>
++  <int value="1003" label="ONION_SERVICE_REND_FAILED"/>
++  <int value="1004" label="ONION_SERVICE_MISSING_CLIENT_AUTH"/>
++  <int value="1005" label="ONION_SERVICE_BAD_CLIENT_AUTH"/>
++  <int value="1006" label="ONION_SERVICE_BAD_ADDRESS"/>
++  <int value="1007" label="ONION_SERVICE_INTRO_TIMEDOUT"/>
+   <int value="1478" label="SSL_CLIENT_AUTH_NO_COMMON_ALGORITHMS_0"/>
+ <!-- LINT.ThenChange(//net/base/net_error_list.h) -->
+ 
