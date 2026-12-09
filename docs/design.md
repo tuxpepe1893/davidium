@@ -1,118 +1,207 @@
 # Design
 
-This document contains a high-level technical description of ungoogled-chromium and its components.
+This document describes how davidium is put together. davidium is [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) plus a set of patches that send all traffic through a bundled [Tor](https://www.torproject.org/) client and make Chromium behave like [Tor Browser](https://www.torproject.org/download/) where Chromium has an equivalent feature. Tor Browser is the reference for behaviour and values. None of its code is copied (see [NOTICE](../NOTICE), section 5).
 
-## Overview
+Contents:
 
-ungoogled-chromium consists of the following major components:
-
-* [Configuration](#configuration)
+* [Overview](#overview)
+* [Inherited from ungoogled-chromium](#inherited-from-ungoogled-chromium)
     * [Configuration files](#configuration-files)
     * [Source file processors](#source-file-processors)
     * [Patches](#patches)
+* [What davidium adds](#what-davidium-adds)
+    * [The bundled Tor](#the-bundled-tor)
+    * [All traffic goes through Tor](#all-traffic-goes-through-tor)
+    * [Direct (no-Tor) mode](#direct-no-tor-mode)
+    * [Per-site circuits, new circuits and New Identity](#per-site-circuits-new-circuits-and-new-identity)
+    * [Security levels](#security-levels)
+    * [Fingerprinting](#fingerprinting)
+    * [Session reset](#session-reset)
+    * [Defaults](#defaults)
+    * [Bundled extensions](#bundled-extensions)
+    * [MCP server](#mcp-server)
 * [Packaging](#packaging)
 
-The following sections describe each component.
+## Overview
 
-## Configuration
+The repository is a patch set and build tooling. It does not contain the Chromium source. The build downloads Chromium at the version in `chromium_version.txt`, then:
 
-Configuration is a broad term that refers to patches, build flags, and metadata about Chromium source code. It consists of the following components:
+1. prunes binaries (`pruning.list`),
+2. applies the patches in `patches/series`,
+3. substitutes Google domain names (`domain_regex.list`, `domain_substitution.list`),
+4. builds with the GN arguments in `flags.gn` plus the ones `docker/build/build.sh` sets,
+5. packages the result together with Tor, NoScript, uBlock Origin Lite and the MCP launcher.
 
-* [Configuration files](#configuration-files)
-* [Source file processors](#source-file-processors)
-* [Patches](#patches)
+Steps 1 to 4 and the tools for them come from ungoogled-chromium. davidium's own changes are the patches in `patches/davidium`, the Docker build in `docker/build`, the components in `docker/components`, the MCP launcher in `docker/mcp`, the runtime image in `docker/runtime` and the Flatpak in `flatpak`. [building.md](building.md) says how to run the build.
 
-The following sections describe each component in more depth.
+## Inherited from ungoogled-chromium
 
-### Configuration Files
+This part follows ungoogled-chromium's design. The tools in `utils/` and `devutils/` are ungoogled-chromium's, with changes (see [NOTICE](../NOTICE), section 4.2).
 
-Configuration files (or config files) are files that store build configuration and source code changes for a build.
+### Configuration files
 
-**IMPORTANT**: For consistency, all config files must be encoded in UTF-8.
+Configuration files (config files) store build configuration and source code changes. All of them are UTF-8.
 
-List of configuration files:
+* `chromium_version.txt`: the Chromium version.
+* `revision.txt`: the revision of the changes on top of that Chromium version.
+* `pruning.list`, `domain_regex.list`, `domain_substitution.list`: see [Source file processors](#source-file-processors).
+* `downloads.ini`: archives to download and unpack into the source tree. At the moment it holds only the Chromium source archive. Its URL and hash URL are built from `chromium_version.txt`.
+* `flags.gn`: GN arguments to set before building. It is a subset of what the build needs. `docker/build/build.sh` adds the rest.
 
-* `chromium_version.txt` - The Chromium version used by ungoogled-chromium
-* `revision.txt` - The revision of the changes on top of the given Chromium version.
-* `pruning.list` - [See the Source File Processors section](#source-file-processors)
-* `domain_regex.list` - [See the Source File Processors section](#source-file-processors)
-* `domain_substitution.list` - [See the Source File Processors section](#source-file-processors)
-* `downloads.ini` - Archives to download and unpack into the buildspace tree. This includes code not bundled in the Chromium source code archive that is specific to a non-Linux platform. On platforms such as macOS, this also includes a pre-built LLVM toolchain for convenience (which can be removed and built from source if desired).
-* `flags.gn` - GN arguments to set before building.
+### Source file processors
 
-### Source File Processors
+Two utilities change the Chromium source tree before it is built.
 
-Source file processors are utilities that directly manipulate the Chromium source tree before building. Currently, there are two such utilities: binary pruning, and domain substitution.
+**Binary pruning** (`utils/prune_binaries.py`) strips binaries from the source tree: pre-built executables, shared libraries and other machine code. The files to remove are in `pruning.list`, which `devutils/update_lists.py` generates.
 
-**Binary Pruning**: Strips binaries from the source code. This includes pre-built executables, shared libraries, and other forms of machine code. Most are substituted with system or user-provided equivalents, or are built from source; those binaries that cannot be removed do not contain machine code.
+**Domain substitution** (`utils/domain_substitution.py`) replaces Google and several other web domain names in the source with non-existent names that end in `qjz9zk`. This is a backup measure to detect requests to Google that no patch removed. Domain substitution is crude and may not be easily undone. The files to change are in `domain_substitution.list`, also generated by `devutils/update_lists.py`. The expressions are in `domain_regex.list`, as search and replacement pairs delimited with `#`. All replacements end in the TLD `qjz9zk`. The search and replacement expressions correspond one to one: no two search expressions match the same string, and no two replacements give the same string.
 
-The list of files to remove are determined by the config file `pruning.list`. This config file is generated by `devutils/update_lists.py`.
-
-**Domain Substitution**: Replaces Google and several other web domain names in the Chromium source code with non-existent alternatives ending in `qjz9zk`. These changes are mainly used as a backup measure to detect potentially unpatched requests to Google. Note that domain substitution is a crude process, and *may not be easily undone*.
-
-With a few patches from ungoogled-chromium, any requests with these domain names sent via `net::URLRequest` in the Chromium code are blocked and notify the user via a info bar.
-
-Similar to binary pruning, the list of files to modify are listed in `domain_substitution.list`; it is also updated with `devutils/update_lists.py`.
-
-The regular expressions to use are listed in `domain_regex.list`; the search and replacement expressions are delimited with a pound (`#`) symbol. The restrictions for the entries are as follows:
-* All replacement expressions must end in the TLD `qjz9zk`.
-* The search and replacement expressions must have a one-to-one correspondence: no two search expressions can match the same string, and no two replacement expressions can result in the same string.
+`patches/core/ungoogled-chromium/block-trk-and-subdomains.patch` makes a `net::URLRequest` to a host that ends in `qjz9zk` fail: the request is changed to the `trk:` scheme, which no protocol handler serves, and an error is logged.
 
 ### Patches
 
-All of ungoogled-chromium's patches for the Chromium source code are located in `patches/`. This directory conforms to the default GNU Quilt format. That is:
+All patches are in `patches/`, in GNU Quilt format: `patches/series` lists them in the order they are applied (lines starting with `#` are ignored, and so is the text after a space and `#` that follows a patch path). The format rules are in [developing.md](developing.md#layout-of-the-patches). The patches are grouped by where they come from:
 
-* All patches must reside inside `patches/`
-* There is a `patches/series` text file that defines the order to apply all the patches. These patches are listed as a relative path from the `patches` directory.
-    * Lines starting with the pound symbol (`#`) are ignored
-    * For lines with patch paths: If there is a space followed by a pound symbol, the text after the patch path will be ignored.
+* `patches/upstream-fixes`: fixes that the pinned Chromium version needs to build.
+* `patches/core`: changes about background requests, Google web services and pre-made binaries. They are kept up to date with every Chromium version.
+* `patches/extra`: features for control and transparency, most of them behind a command-line flag. They are not guaranteed to persist across Chromium updates.
+* `patches/davidium`: davidium's own patches.
 
-All patch files in ungoogled-chromium must satisfy these formatting requirements:
+Inside `core` and `extra`, the subdirectory tells where a patch comes from:
 
-* Patch filenames must end with the extension `.patch`
-* The content must be in [unified format](https://en.wikipedia.org/wiki/Diff_utility#Unified_format).
-* All paths in the hunk headers must begin after the first slash (which corresponds to the argument `-p1` for GNU patch).
-* All patches must apply cleanly (i.e. no fuzz).
-* It is recommended that hunk paths have the `a/` and `b/` prefixes, and a context of 3 (like the git default).
-* All patches must be encoded in UTF-8 (i.e. same encoding as config files).
+* `ungoogled-chromium/`: patches by the ungoogled-chromium developers.
+* `inox-patchset/`: a modified subset of the [Inox patchset](https://github.com/gcarq/inox-patchset). Patches that change branding are left out, and patches are changed only when they do not apply to the Chromium version being built.
+* `iridium-browser/`: a modified subset of the patches of [Iridium Browser](https://iridiumbrowser.de/). Patches that change branding or point URLs to Iridium's servers are left out.
+* `bromite/`: patches from [Bromite](https://github.com/bromite/bromite).
+* `debian/` (in `extra`): patches from Debian's Chromium package.
 
-Patches are categorized into two directories directly under `patches/`:
+[NOTICE](../NOTICE) lists the license and source of each group.
 
-1. **core**: Changes regarding background requests, code specific to Google web services, or code using pre-made binaries. They must be kept up-to-date with all of the changes in Chromium.
-2. **extra**: Changes to features regarding control and transparency. They are not guaranteed to persist across updates to Chromium.
+## What davidium adds
 
-Within each category, patches are grouped by the following:
+The sections below describe `patches/davidium` and the tooling around it. The patch header (its first line) says what each patch does, and the code comments name the Tor Browser file each behaviour follows.
 
-* `debian/` - Patches from Debian's Chromium
-    * Patches are not modified unless they conflict with Inox's patches
-    * These patches are not Debian-specific. For those, see the `debian/patches` directory
-* `inox-patchset/` - Contains a modified subset of patches from Inox patchset.
-    * Some patches such as those that change branding are omitted
-    * Patches are not modified unless they do not apply cleanly onto the version of Chromium being built
-    * Patches are from [inox-patchset's GitHub](https://github.com/gcarq/inox-patchset)
-    * [Inox patchset's license](https://github.com/gcarq/inox-patchset/blob/master/LICENSE)
-* `bromite/` - Patches from [Bromite](https://github.com/bromite/bromite)
-* `iridium-browser/` - Contains a modified subset of patches from Iridium Browser.
-    * Some patches such as those that change branding or URLs to point to Iridium's own servers are omitted
-    * Patches are not modified unless they conflict with Debian's or Inox's patches
-    * Patches are from the `patchview` branch of Iridium's Git repository. [Git webview of the patchview branch](https://git.iridiumbrowser.de/cgit.cgi/iridium-browser/?h=patchview)
-* `opensuse/` - Patches from openSUSE's Chromium
-* `ubuntu/` -  Patches from Ubuntu's Chromium
-* `ungoogled-chromium/` - Patches by ungoogled-chromium developers
+The code of the Tor service, the security levels and the startup hooks is in `chrome/browser/davidium/`, which `tor-core.patch` creates. The patches in the series change those files in turn (for example `startup-cleanup.patch` removes code that `tor-core.patch` added), so the final state is what the whole series produces.
+
+### The bundled Tor
+
+`TorService` (`chrome/browser/davidium/tor_service.cc`) owns the Tor client process.
+
+* **Where Tor is.** The browser looks for `tor/tor`, `tor/geoip` and `tor/geoip6` next to its own executable. The build output has no Tor: the Docker runtime image links Ubuntu's `tor` package into place, and the Flatpak builds Tor from source.
+* **Start.** `ChromeBrowserMainParts::PreMainMessageLoopRunImpl` calls `davidium::OnBrowserStartup` before any profile is loaded. It starts Tor on a thread-pool task. The data directory, `torrc` and `notice.log` are in `<user data dir>/davidium/tor`. The data directory is private to the user, because Tor refuses one that others can read. Every option is given on the command line, and the `torrc` is a placeholder that stops Tor from reading a system-wide one.
+* **Options.** A client only (`ClientOnly`), SOCKS on `127.0.0.1:9250` (`--davidium-tor-socks-port` changes the port) with Tor Browser's flags for it (`IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth`), `DormantCanceledByStartup`, `SafeLogging`, `AvoidDiskWrites`, and the bundled GeoIP files. The port is away from 9050 and 9150, so a system Tor or Tor Browser can run beside it.
+* **Supervision.** `--__OwningControllerProcess` is set to the browser's process ID, so Tor exits by itself if the browser dies. The browser stops Tor at shutdown. The service has the states stopped, starting, running and failed, reads Tor's own `Bootstrapped N%` lines from the log for progress, and notices when the process died. Settings shows this state.
+* **Control.** Tor gets a control socket (a Unix domain socket in its private data directory) with cookie authentication, which only the user that runs the browser can reach. Nothing listens on the network. davidium uses it to send `SIGNAL NEWNYM` (see below). If the socket cannot be used, for example when its path is too long, new circuits restart Tor instead.
+* **Exit country.** The mode is stored in Local State (`davidium.tor.exit_mode`): `random` (the default, as in Tor Browser), `auto` or a two-letter country code. `auto` uses the country in the environment variable `DAVIDIUM_HOST_COUNTRY`, if the user set one, and is random without it. Nothing looks the country up. A country is passed to Tor as `ExitNodes` only when the cached consensus lists a usable exit relay there (`exit_country.cc` reads the consensus and Tor's GeoIP file from disk), because Tor treats `ExitNodes` as a hard requirement. On a first run without a consensus the exit is random until Tor has one, and Tor is restarted once with the country. Changing the exit mode restarts Tor.
+
+### All traffic goes through Tor
+
+`davidium::ApplyEarlyStartupSwitches` runs in `ChromeMainDelegate::BasicStartupComplete`, before anything else, in the browser process. It needs no preference, so no setting can skip it. It changes the command line, and child processes inherit the result:
+
+* It removes `--no-proxy-server`, `--proxy-auto-detect`, `--proxy-pac-url` and `--proxy-bypass-list`, and sets `--proxy-server=socks5://127.0.0.1:<port>`. SOCKS5 sends host names to Tor, so no DNS lookup happens on this machine.
+* It sets `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"`. If anything still tries a local lookup, it fails instead of leaking the name.
+* It adds `--disable-quic`, because Tor carries TCP only, and `--disable-gpu-shader-disk-cache`.
+* It adds the fingerprinting switches (see below).
+
+If Tor is not running, requests fail. They do not go out directly.
+
+Other paths that could reach the network are closed by patches:
+
+* DNS over HTTPS is always off, whatever the preference or a policy says (`tor-browser-network-defaults.patch`), and the Secure DNS row is removed from Settings (`settings-polish.patch`).
+* Captive portal detection and the error-page DNS probe never run (`tor-browser-network-defaults.patch`). The probe would query the system name servers and Google Public DNS over UDP.
+* WebRTC is restricted in two ways: ungoogled-chromium's default WebRTC IP handling policy is `disable_non_proxied_udp`, and the WebRTC interfaces are hidden from web pages (`web-apis-tor-browser-2.patch`).
+* The Google AI mode eligibility request and the Gemini in Chrome component extension are switched off (`disable-ai-features.patch`).
+* The host country is not looked up. An earlier version made one request outside Tor to find it. `startup-cleanup.patch` removed that.
+* ungoogled-chromium's patches remove or disable update checks, Safe Browsing, crash reporting, field trials, Google sign-in and the web store. See [Inherited from ungoogled-chromium](#inherited-from-ungoogled-chromium) and `patches/core`.
+
+`docker/runtime/smoke-test.sh` checks, in a running container, that the browser makes no direct connections.
+
+### Direct (no-Tor) mode
+
+There is one deliberate exception. Some automation targets block Tor exits, so `--davidium-no-tor` or `DAVIDIUM_TOR=0` turns on a direct mode (`no-tor-mode.patch`). It is opt-in and off by default. Only the switch, or the value exactly `0`, turns it on. Any other value keeps Tor.
+
+In this mode Tor is not started and the browser gets `--no-proxy-server`. QUIC stays off. DNS over HTTPS, prefetching, update checks and the other protections stay as they are. Per-site circuits do nothing, and the Tor tools of the MCP server say they are not available. The browser logs one `DIRECT MODE` line at WARNING level at startup.
+
+`DAVIDIUM_ALLOW_HOSTS` (direct mode only) lists the host names the browser may resolve. With it set, `--host-resolver-rules` maps every other name, and every IP address literal, to "not found". A value with no valid host name blocks everything. It does not turn direct mode on and has no effect in Tor mode.
+
+The docker entrypoint, the MCP launcher and the Flatpak launchers never turn this mode on. They only pass it on or report it.
+
+### Per-site circuits, new circuits and New Identity
+
+**Per-site circuits** follow Tor Browser's domain isolation. Tor puts streams with different SOCKS5 usernames and passwords on different circuits. The SOCKS5 client (`net/socket/davidium_socks_auth.cc`, in the network service) sends the username `<first-party site>:0` (the registrable domain of the top frame site) and a password made of two random 32-character hex nonces, one for the site and one for the context. Requests with no usable top frame site share a catch-all identity whose nonce changes after ten minutes. `circuit-isolation.patch` also drops stale sockets and HTTP/2 sessions when a nonce changes.
+
+**New Tor circuit for this site** (Ctrl+Shift+L) gives the first-party site of the active tab new credentials and reloads the tab, bypassing the cache.
+
+**New Identity** (Ctrl+Shift+U, with a confirmation) follows Tor Browser's `newidentity.js`. `chrome/browser/ui/davidium/new_identity.cc`:
+
+1. closes every window of the profile,
+2. clears history, cookies and other site data, caches, the downloads list, form data and site permissions for web origins (the storage of the bundled extensions is left alone, and passwords, bookmarks and the reading list are not touched),
+3. drops open connections and clears the host cache and HTTP authentication,
+4. gives every site new circuits and sends Tor `SIGNAL NEWNYM`,
+5. opens one fresh window.
+
+The settings page (`chrome://settings/system`) has a "new circuit" button that sends `SIGNAL NEWNYM` only.
+
+### Security levels
+
+The three levels, Standard, Safer and Safest, follow Tor Browser's. The level is stored in Local State (`davidium.security_level`, default Standard). A change applies after a restart. An invalid stored value, or a missing preference, counts as Safest.
+
+* **Safer and Safest:** every renderer gets `--js-flags=--jitless`, which turns off the JIT, asm.js and native regular expressions as Tor Browser does. MathML is disabled in web content (`security-levels.patch`).
+* **Safest:** SVG, including SVG images, is disabled in web content.
+* **NoScript:** the browser writes the level to `davidium-level.json` in the copy of NoScript under the user data directory before loading it. `docker/components/patches/noscript-davidium-security-level.patch` makes NoScript apply the capability tables of Tor Browser's `SecurityLevel.sys.mjs`. Standard allows everything. Safer treats `http:` sites as untrusted and allows no scripts, fetch, media, WebGL or WebAssembly there, and allows no media, WebGL or WebAssembly on HTTPS sites. Safest allows frames and "other" only.
+
+Renderers learn the level through `--davidium-security-level=N`, which the browser sets for each renderer. It is not meant to be given by hand. A missing switch counts as Standard in a renderer and an unparsable one as Safest. The browser always writes it.
+
+The level is chosen in `chrome://settings/system`. The MCP server can also set it. The descriptions in Settings use Tor Browser's wording and list only what davidium implements (`security-level-strings.patch`).
+
+### Fingerprinting
+
+The approach is the one of Tor Browser: all users report the same values, instead of noise that makes each user unique. The values are Tor Browser 16.0's. Where Firefox has no equivalent of a Chromium feature, the feature is hidden.
+
+* **Renderer values** (`fingerprinting-renderer.patch`, `fingerprinting-renderer-2.patch`): screen, window and `devicePixelRatio` values, the media queries (colour depth, colour gamut, dynamic range, pointer, hover, colour scheme and the motion, contrast and transparency preferences), `navigator` values (hardware concurrency, platform, languages, no `deviceMemory`), the time zone (UTC), the locale (`en-US`), the touch-point count, `Date` resolution, high-entropy user-agent metadata, and timer precision (clamped to 16.667 ms with jitter, also for cross-origin isolated contexts).
+* **Letterboxing** (`letterboxing.patch`): the page area has a size from a small set of stepped sizes, centered in the window, with a rounded margin. The window size cannot be read from the page. New windows and popups get content sizes from Tor Browser's rules.
+* **Web APIs** (`fingerprinting-web-apis.patch`, `web-apis-tor-browser-2.patch`, and the `--disable-blink-features` list in `fingerprinting.cc`): canvas reads by web pages return placeholder pixels, WebGL reports Tor Browser's strings and limits, and many APIs are hidden or off (among them WebGL2, WebGPU, Web MIDI, the Network Information and Battery APIs, gamepads, sensors, speech voices, media devices, WebXR, WebUSB, WebHID, Serial, WebBluetooth, the Topics and Attribution Reporting APIs, `navigator.geolocation`, `SharedArrayBuffer`). Global Privacy Control is on. User-agent client hints are removed (`RemoveClientHints`).
+* **Pop-ups** (`popups-in-tabs.patch`): `window.open()` pop-ups and new windows that pages open become foreground tabs, as in Tor Browser.
+
+ungoogled-chromium's own fingerprinting flags (`--fingerprinting-canvas-image-data-noise` and others, from Bromite) are still there and off by default. They add noise, which differs from the approach above. See [flags.md](flags.md).
+
+### Session reset
+
+The profile is always ephemeral, like Tor Browser's permanent private browsing (`session-reset.patch`). The profile directory is deleted when the browser exits, and what a crash leaves behind is deleted at the next start. The preference that forces ephemeral profiles defaults to on, and the places that read it ignore it, so a policy cannot turn it off. The "ephemeral" mark is written to Local State at once, so a crash cannot leave a profile that the next start does not know to delete. The HTTP cache is in memory, and shader caches stay off the disk (`--disable-gpu-shader-disk-cache`).
+
+The user data directory (`--user-data-dir`) is not the profile. Tor's data directory, the copied extensions and, in the Docker image, the MCP token are under `<user data dir>/davidium`, outside the profile directory that is deleted. The Docker runtime keeps its user data directory in a volume.
+
+### Defaults
+
+The changed defaults are in [default_settings.md](default_settings.md). The ones that davidium adds follow Tor Browser: DuckDuckGo as the default search engine, the local new tab page as the home page, geolocation blocked, `Accept-Language` fixed to `en-US,en`, Autofill AI and password leak checks off, and HTTPS-Only mode on.
+
+`chrome://ungoogled-first-run` keeps its host name, but the page is davidium's own: static HTML, inline style, no script and no remote resource.
+
+### Bundled extensions
+
+NoScript and uBlock Origin Lite are not part of the patch set. `docker/components/build_components.py` downloads them at the pinned versions in `docker/components.env`, checks their SHA-256, unpacks them into `davidium-extensions/{noscript,ubol}` and applies the patches in `docker/components/patches`. Those patches change GPL-licensed programs, so they are GPL-licensed too. Each changed place is marked `davidium:`.
+
+* **NoScript** is set up like Tor Browser, with the security-level policy above.
+* **uBlock Origin Lite** has complete filtering on all sites, and every stock ruleset is enabled by default. `dnr-limits.patch` raises the limit of enabled static rulesets in Chromium from 50 to 90 so all of them fit.
+
+At startup the browser copies each extension into `<user data dir>/davidium/extensions` (when its `.davidium-bundle-id` file differs from the copy), writes the security level next to NoScript, and loads both with `--load-extension`. If an extension is broken or missing, the browser starts without it.
+
+### MCP server
+
+`docker/mcp/davidium_mcp.py` lets an agent drive the browser over the Model Context Protocol. It uses only the Python standard library. It is also the launcher: it starts the browser itself with `--remote-debugging-pipe` and keeps the two ends of the pipe. No DevTools port exists, so no other process can reach the browser's DevTools, with or without a token. When the browser exits, the launcher exits, and when the launcher is killed the browser sees the pipe close and shuts down. The launcher refuses browser arguments that would open another DevTools endpoint.
+
+* **Transports:** HTTP on loopback (default `127.0.0.1:9251`, endpoint `/mcp`) with a bearer token, or stdio. The server answers only requests whose `Host` and `Origin` are loopback (plus names added with `--allow-host`), which stops DNS rebinding and cross-site requests from web pages.
+* **Tools:** tabs (list, new, close, activate), navigation (navigate, back, forward, reload), reading (page text, snapshot with numbered interactive elements, screenshot, wait), input (click, type, press key, scroll), `browser_evaluate`, and `davidium_status`, `davidium_new_identity` (new Tor circuits), `davidium_set_exit_country` and `davidium_set_security_level`. `browser_navigate` and `browser_new_tab` load only `http`, `https`, `about` and `chrome` URLs.
+* **`--read-only`** removes every tool that changes anything.
+* An agent has the same power as the user in the browser. Only give the token to agents you trust, and treat the content of web pages as untrusted.
+* The launcher makes no network requests of its own. It reports "direct" when the browser it starts is in direct mode, and never turns that mode on.
+
+The Docker image runs the browser under the launcher by default (`DAVIDIUM_MCP=0` runs it without). The Flatpak runs it with `--mcp`.
 
 ## Packaging
 
-Packaging is the process of downloading, building, and producing a distributable package of ungoogled-chromium.
+**Docker.** `Dockerfile` has two targets. `build-env` has the tools to build Chromium. `docker/build/build.sh` runs in it and writes `build/work/dist/davidium`. `runtime` copies that into an Ubuntu image with Tor, Xvfb, openbox, x11vnc and noVNC, and `docker/runtime/entrypoint.sh` starts it. The browser's sandbox is on. The container needs `docker/runtime/seccomp.json` (Docker's default profile plus the user-namespace calls Chromium's sandbox needs) and `docker-compose.yml` publishes the noVNC and MCP ports on `127.0.0.1` only. `DAVIDIUM_SANDBOX=0` turns the sandbox off on purpose.
 
-Packaging files use the code from this repository to build ungoogled-chromium. Each platform and configuration has an associated packaging repository under the [ungoogled-software](https://github.com/ungoogled-software) organization. For more information about each packaging repository, see the [building documentation](building.md).
+**Flatpak.** `flatpak/` packages the build output, builds Tor, libevent, zypak and the Tor Browser font set, and runs Chromium's sandbox through zypak. The app has no `--filesystem` permission. `flatpak/build-flatpak.sh --help` explains each permission.
 
-Packaging generally consists of the major steps:
-
-1. Download and unpack the source tree
-2. Prune binaries
-3. Apply patches
-4. Substitute domains
-5. Build GN via `tools/gn/bootstrap/bootstrap.py`
-6. Run `gn gen` with the GN flags
-7. Build Chromium via `ninja`
-8. Create package(s) of build output (usually in `out/Default`)
+**Licenses.** `LICENSE`, `NOTICE` and `LICENSES/` are copied into every build output.

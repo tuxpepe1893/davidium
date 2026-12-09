@@ -1,99 +1,224 @@
-# Development notes and procedures
+# Developing davidium
 
-This document contains an assortment of information for those who want to develop ungoogled-chromium.
+This document is for people who change davidium's patches or tooling. Read [building.md](building.md) first, and [design.md](design.md) for how the pieces fit together. Pull request rules are in [contributing.md](contributing.md).
 
-Information targeted towards developers *and* other users live in [the Wiki](https://ungoogled-software.github.io/ungoogled-chromium-wiki/).
+This repository is a patch set, not a Chromium checkout. A change to browser behaviour is a patch under `patches/`, and the patches are applied, in the order of `patches/series`, to the Chromium source that the build downloads.
 
 Contents:
 
-* [Branches](#branches)
-* [Adding command-line flags and chrome://flags options](#adding-command-line-flags-and-chromeflags-options)
-* [Workflow of updating to a new Chromium version](#workflow-of-updating-to-a-new-chromium-version)
+* [The development container](#the-development-container)
+* [Layout of the patches](#layout-of-the-patches)
+* [A pristine source tree](#a-pristine-source-tree)
+* [Changing patches](#changing-patches)
+* [Checks](#checks)
+* [Adding a command-line switch or `chrome://flags` entry](#adding-a-command-line-switch-or-chromeflags-entry)
+* [Updating to a new Chromium version](#updating-to-a-new-chromium-version)
+* [Fixing patches after a failed build](#fixing-patches-after-a-failed-build)
 
-## Branches
-
-Development is focused on `master`, and any changes in there should not break anything unless platforms break during a Chromium version rebase.
-
-Larger feature changes or hotfixes must be done in a separate branch. Once they are ready, then a Pull Request can be made onto `master` (for contributors with write access, merging directly via a git client is fine). After the branch is merged, it should be removed.
-
-## Adding command-line flags and `chrome://flags` options
-
-See `docs/how_to_add_your_feature_flag.md` in the Chromium source tree for the steps needed. Note that updating `tools/metrics/histograms/enums.xml` is not required.
-
-For new flags, first add a constant to `third_party/ungoogled/ungoogled_switches.cc` (by modifying patch `resources/patches/ungoogled-chromium/add-third-party-ungoogled.patch`). Then, use this constant in the steps outlined above.
-
-## Workflow of updating to a new Chromium version
-
-Tested on Debian 12 (bookworm). Exact instructions should work on any other Linux or macOS system with the proper dependencies.
-
-To gain a deeper understanding of this updating process, have a read through [docs/design.md](design.md).
-
-### Dependencies
-
-* [`quilt`](http://savannah.nongnu.org/projects/quilt)
-    * This is available in most (if not all) Linux distributions, and also Homebrew on macOS.
-    * This utility facilitates most of the updating process, so it is important to learn how to use this. The manpage for quilt (as of early 2017) lacks an example of a workflow. There are multiple guides online, but [this guide from Debian](https://wiki.debian.org/UsingQuilt) and [the referenced guide on that page](https://raphaelhertzog.com/2012/08/08/how-to-use-quilt-to-manage-patches-in-debian-packages/) are the ones referenced in developing the current workflow.
-* Python 3.10 or newer
-    * `httplib2` and `six` are also required if you wish to utilize a source clone instead of the source tarball. `pysocks` is required for versions of `httplib2` v0.30.0 or later.
-
-### Downloading the source code
-
-#### Source tarball download (recommended):
-```sh
-mkdir -p build/download_cache
-./utils/downloads.py retrieve -i downloads.ini -c build/download_cache
-./utils/downloads.py unpack -i downloads.ini -c build/download_cache build/src
-```
-
-#### Source clone:
-```sh
-./utils/clone.py -o build/src
-```
-
-### Updating lists
-
-The utility `devutils/update_lists.py` automates this process. By default, it will update the files in the local repo. Pass in `-h` or `--help` for available options.
+## The development container
 
 ```sh
-./devutils/update_lists.py -t build/src
+mkdir -p build/work
+docker compose --profile dev run --rm dev
 ```
 
-The resulting source tree in `build/src` *will not* have binaries pruned or domains substituted.
+This opens a shell in the build environment (the `build-env` target of the `Dockerfile`). The repository is mounted read-write at `/davidium`, which is the working directory, and `./build/work` is mounted at `/work`. The image has Python 3, GNU `patch`, `git`, `curl`, `xz`, `ninja`, clang-format and the other build tools. It does not have `quilt`, `yapf`, `pylint` or `pytest`. Everything below that needs `quilt` says so.
 
-### Updating patches
+To install `quilt` for one session, start the container as root. The container is thrown away when you leave it, and the files you edit in `/davidium` are on your disk:
 
-**IMPORTANT**: Make sure domain substitution has not been applied before updating patches.
+```sh
+docker compose --profile dev run --rm --user root dev
+apt-get update && apt-get install -y quilt
+```
 
-1. Run `source devutils/set_quilt_vars.sh` (or `source devutils/set_quilt_vars.fish` if you are using the fish shell)
-    * This will setup quilt to modify patches directly in `patches/`
-2. Go into the source tree: `cd build/src`
-3. Use `quilt` to refresh all patches: `quilt push -a --refresh`
-	* If an error occurs, go to the next step. Otherwise, skip to Step 5.
-4. Use `quilt` to fix the broken patch:
-    1. Run `quilt push -f`
-    2. Edit the broken files as necessary by adding (`quilt edit ...` or `quilt add ...`) or removing (`quilt remove ...`) files as necessary
-        * When removing large chunks of code, remove each line instead of using language features to hide or remove the code. This makes the patches less susceptible to breakages when using quilt's refresh command (e.g. quilt refresh updates the line numbers based on the patch context, so it's possible for new but desirable code in the middle of the block comment to be excluded.). It also helps with readability when someone wants to see the changes made based on the patch alone.
-    3. Refresh the patch: `quilt refresh`
-    4. Go back to Step 3.
-5. Run `quilt pop -a`
-6. Go back to ungoogled-chromium repo: `cd ../..`
-7. Run `devutils/validate_config.py`. If any warnings are printed, address them; otherwise, continue to Step 8.
-8. Run `devutils/validate_patches.py -l build/src`. If errors occur, go back to Step 3.
+Files you create as root are owned by root on the host. Edit patches as root only when you need to, or fix the owner afterwards.
 
-This should leave unstaged changes in the git repository to be reviewed, added, and committed.
+## Layout of the patches
 
-### Steps for fixing patches after a failed build attempt
+All patches are in `patches/`, which is a GNU Quilt directory: `patches/series` lists them in the order they are applied.
 
-If domain substitution is not applied, then the steps from the previous section will work for revising patches.
+* Lines that start with `#` are ignored.
+* After a patch path, a space followed by `#` starts a comment.
 
-If domain substitution is applied, then the steps for the initial update will not apply since that would create patches which depend on domain substitution. Here is a method of dealing with this:
+The series is grouped by where a patch comes from:
 
-1. Revert domain substitution: `./utils/domain_substitution.py revert -c CACHE_PATH_HERE build/src`
-2. Follow the patch updating section above
-3. Reapply domain substitution: `./utils/domain_substitution.py apply -r domain_regex.list -f domain_substitution.list -c CACHE_PATH_HERE build/src`
-4. Reattempt build. Repeat steps as necessary.
+| Directory | Contents |
+|-----------|----------|
+| `patches/upstream-fixes/` | Small fixes that the pinned Chromium version needs to build. |
+| `patches/core/` | ungoogled-chromium's changes to background requests, Google web services and pre-built binaries. They are kept up to date with every Chromium version. Subdirectories `ungoogled-chromium/`, `inox-patchset/`, `iridium-browser/` and `bromite/` say where each patch came from. |
+| `patches/extra/` | ungoogled-chromium's features for control and transparency, most of them behind a command-line flag. Same subdirectories, plus `debian/`. |
+| `patches/davidium/` | davidium's own patches: Tor, security levels, fingerprinting, defaults, settings, New Identity and so on. |
 
-### Next steps
+Rules for every patch:
 
-* Submit a Pull Request of these changes to the ungoogled-chromium repo.
-* Once the PR is merged, update the repositories of each platform repository that you are maintaining under the `ungoogled-software` organization.
+* The file name ends in `.patch`, the content is UTF-8 and in [unified format](https://en.wikipedia.org/wiki/Diff_utility#Unified_format), and the paths begin after the first slash (`-p1`). Use the `a/` and `b/` prefixes and three lines of context, as `git diff` does.
+* It applies cleanly with no fuzz.
+* A davidium patch starts with one line, beginning with `# `, that says what it does. Keep it up to date when you change the patch.
+* Put new browser code in new files, and keep the edits to upstream files small (hooks). The next Chromium update then costs less.
+* A patch that is added, removed or moved is added to, removed from or moved in `patches/series`.
+
+Later patches may change files that earlier patches create. For example `patches/davidium/startup-cleanup.patch` edits files that `tor-core.patch` adds. Never edit a patch that is earlier in the series to change what a later patch does without checking the whole series.
+
+## A pristine source tree
+
+`devutils/validate_patches.py` and `devutils/update_lists.py` need a Chromium source tree that no patch or domain substitution has touched. The tree of a build (`/work/src`) is patched, so it does not count. In the development container, unpack another one, using the download cache that the build uses:
+
+```sh
+python3 utils/downloads.py retrieve -i downloads.ini -c /work/cache
+python3 utils/downloads.py unpack -i downloads.ini -c /work/cache /work/pristine
+```
+
+Do not apply binary pruning, patches or domain substitution to `/work/pristine`. To work on a patch, make a copy and apply patches there (see the next section).
+
+## Changing patches
+
+### With quilt
+
+`devutils/set_quilt_vars.sh` (or `set_quilt_vars.fish` for the fish shell) points quilt at `patches/` and sets the options the patches are written with. Run it with `source`, from the repository root:
+
+```sh
+cp -a /work/pristine /work/edit          # a tree to edit; this is a full copy of the source
+source devutils/set_quilt_vars.sh
+cd /work/edit
+quilt push -a                            # apply every patch
+```
+
+To change an existing patch, push up to it with `quilt push <name>`, then:
+
+```sh
+quilt edit path/to/file                  # adds the file to the top patch and opens your editor
+quilt refresh
+```
+
+To add a new patch at the end of the series:
+
+```sh
+quilt push -a
+quilt new davidium/my-change.patch
+quilt add path/to/file
+# edit the file
+quilt refresh
+```
+
+Then add a first line that starts with `# ` to the patch, make sure `patches/series` has the patch where you want it, and run `quilt pop -a`. `quilt refresh` writes the patch into `/davidium/patches`, so the change is in your repository.
+
+When you remove code, remove each line instead of hiding it with language features. This keeps the patch from breaking when `quilt refresh` recomputes the line numbers.
+
+### Without quilt
+
+A patch is a plain diff, so you can also change the tree and write the diff yourself. `utils/patches.py apply` applies every patch of a series to a tree with GNU `patch`:
+
+```sh
+python3 utils/patches.py apply /work/edit patches
+```
+
+The tree must be pristine, so use a fresh copy. The result of your own `diff -u` has to satisfy the rules above, and the order in `patches/series` matters.
+
+## Checks
+
+Run these before you open a pull request. The first two work in the development container.
+
+```sh
+./devutils/validate_config.py                       # patches exist, are in series once, flags.gn sorted, downloads.ini valid
+./devutils/validate_patches.py -l /work/pristine    # every patch applies, in order, to a pristine tree
+```
+
+`validate_patches.py -r` fetches the files the patches touch from Google's servers instead of using a tree. It needs the Python module `requests`.
+
+`./devutils/check_patch_files.py` checks that `patches/series` and the files in `patches/` match. `validate_config.py` runs it.
+
+More checks, which CI also runs (see `.github/workflows/ci.yml`):
+
+```sh
+./devutils/check_files_exist.py /work/pristine pruning.list domain_substitution.list
+./devutils/check_build_pins.py --tree /work/pristine
+python3 -m unittest docker/mcp/test_davidium_mcp.py
+python3 docker/build/test_source_state.py
+bash docker/build/test-build-targets.sh
+bash docker/build/test-incremental.sh
+python3 docker/components/check_updates.py --help
+```
+
+* CI runs the MCP tests with `python -m pytest docker/mcp -q`. The plain `unittest` command above runs the same tests without pytest.
+* `check_build_pins.py` compares the pinned Node.js, Go, TypeScript, libclang and esbuild versions in `Dockerfile` and `docker/build/build.sh` with what the Chromium source expects.
+* `docker/build/test-*.sh` and `test_source_state.py` test the build script's decisions, without Docker and without Chromium, on a small fake tree. `docker/build/test-ccache.sh` tests the ccache settings and needs the build image (its header says how to run it).
+* `docker/runtime/smoke-test.sh` checks a running davidium container end to end through its MCP server: Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls, the browser sandbox, and that the browser makes no direct connections. It needs a built image. Use `--direct` after starting the container with `DAVIDIUM_TOR=0` to check the direct mode.
+
+For Python code in `utils/` and `devutils/`, CI also runs yapf, pylint and pytest:
+
+```sh
+python -m yapf --style .style.yapf -e '*/third_party/*' -rpd utils devutils   # must print nothing
+./devutils/run_utils_pylint.py --hide-fixme
+./devutils/run_devutils_pylint.py --hide-fixme
+./devutils/run_utils_tests.sh
+./devutils/run_devutils_tests.sh
+```
+
+CI uses Python 3.10 (`.python-version`) and the packages pinned in `.requirements.txt`. The development container has none of them, so install them in a virtual environment if you want to run these checks yourself.
+
+No workflow compiles Chromium. The C++ unit tests (`davidium_unittests`, for the exit-country code in `chrome/browser/davidium/exit_country_unittest.cc`) run only in a full source tree. The comment in `chrome/browser/davidium/BUILD.gn` gives the command: `ninja -C out/Default davidium_unittests && out/Default/davidium_unittests`.
+
+## Adding a command-line switch or `chrome://flags` entry
+
+For a Chromium feature flag or a `chrome://flags` entry, follow `docs/how_to_add_your_feature_flag.md` in the Chromium source tree. Updating `tools/metrics/histograms/enums.xml` is not required.
+
+* Switches that ungoogled-chromium added are defined in `components/ungoogled/ungoogled_switches.cc`, which `patches/extra/ungoogled-chromium/add-components-ungoogled.patch` creates. Add a constant there, then use it.
+* davidium's own switches and environment variables (`--davidium-no-tor`, `--davidium-tor-socks-port`, `DAVIDIUM_TOR`, `DAVIDIUM_HOST_COUNTRY`, `DAVIDIUM_ALLOW_HOSTS`) are defined in `chrome/browser/davidium/davidium.h`, which `patches/davidium/tor-core.patch` creates (later patches change it).
+
+A new feature should be off by default unless it is part of davidium's purpose (privacy, all traffic through Tor). A change must never make the direct (no-Tor) mode the default, turn it on from another setting, or make it easier to turn on by accident. Document a new switch in [flags.md](flags.md).
+
+## Updating to a new Chromium version
+
+Do this in the development container.
+
+1. Put the new version in `chromium_version.txt`. `downloads.ini` builds the download URL and the hash URL from it, so it needs no other change.
+2. Unpack the new pristine tree:
+
+    ```sh
+    rm -rf /work/pristine
+    python3 utils/downloads.py retrieve -i downloads.ini -c /work/cache
+    python3 utils/downloads.py unpack -i downloads.ini -c /work/cache /work/pristine
+    ```
+
+3. Update the lists of files to prune and to substitute (see below):
+
+    ```sh
+    ./devutils/update_lists.py -t /work/pristine
+    ```
+
+4. Check the pinned build tools and update `Dockerfile` and `docker/build/build.sh` where they differ:
+
+    ```sh
+    ./devutils/check_build_pins.py --tree /work/pristine
+    ```
+
+5. Refresh the patches with quilt (see [Changing patches](#changing-patches)): `quilt push -a --refresh`. When a patch fails, run `quilt push -f`, fix the files (`quilt edit`, `quilt add`, `quilt remove`), run `quilt refresh`, and push on. Remove a patch that Chromium made unnecessary, and remove it from `patches/series`. Finish with `quilt pop -a`.
+6. Run `./devutils/validate_config.py` and `./devutils/validate_patches.py -l /work/pristine`, and fix what they report. Run `./devutils/check_files_exist.py /work/pristine pruning.list domain_substitution.list` too.
+7. Build the browser (`docker compose --profile build run --rm build`) and run it. A new Chromium version is not done until it builds and starts.
+8. Submit the result as a pull request.
+
+The bundled components have their own pins. `docker/components/check_updates.py` (run weekly by `.github/workflows/component-updates.yml`) tells you when NoScript, uBlock Origin Lite, Tor or libevent has a newer release. To update one, follow the header of that script and `docker/components.env`, and update `NOTICE`.
+
+### Domain substitution and the lists
+
+`pruning.list` names the binaries that are removed from the source tree. `domain_substitution.list` names the files in which Google and other domain names are replaced, using the expressions in `domain_regex.list`. `devutils/update_lists.py` generates both lists from a pristine tree. It does not download anything: the tree has to exist. Its pruning and exclusion patterns are written in the script. Pass `-h` for the options, for example `--domain-exclude-prefix` to leave more files out and `--no-error-unused` to not treat unused patterns as an error.
+
+The lists are generated from the unpatched tree, so files that davidium's patches create (such as `chrome/browser/davidium/`) are not in `domain_substitution.list`, and their URLs stay as written. Files that patches edit and that must not be substituted are listed in `DOMAIN_EXCLUDE_PREFIXES` in `update_lists.py`.
+
+## Fixing patches after a failed build
+
+If domain substitution has not been applied to the tree you are working in, the steps in [Changing patches](#changing-patches) work. A tree with domain substitution applied gives patches that depend on the substitution, which is wrong. The tree of a build (`/work/src`) has it applied.
+
+To fix a patch in a tree with domain substitution applied, undo the substitution first, using the cache file the build wrote:
+
+```sh
+python3 utils/domain_substitution.py revert -c /work/domsubcache.tar.gz /work/src
+```
+
+Then change the patch as described above, and apply the substitution again:
+
+```sh
+python3 utils/domain_substitution.py apply -r domain_regex.list -f domain_substitution.list -c /work/domsubcache.tar.gz /work/src
+```
+
+You do not have to touch `/work/src` by hand to test a change. The build moves the tree to the new patches in place when only davidium's patches, the branding or the substitution lists changed (see [Incremental rebuilds](building.md#incremental-rebuilds)).
