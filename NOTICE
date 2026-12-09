@@ -74,7 +74,8 @@ None of the licenses below gives a right to use a project's name or logo.
  - Bundled programs that run as separate processes or separate extensions
    keep their own licenses (section 6): Tor (BSD-3-Clause, or GPL when built
    with --enable-gpl, as in the Flatpak and in the Docker image), NoScript
-   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0), and the pluggable
+   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0, with filter lists
+   under their own licenses, section 6.3), and the pluggable
    transport programs of Tor (lyrebird and conjure-client, BSD, MIT and
    other licenses, with one LGPL-3.0 library in conjure-client, section
    6.5). They are shipped alongside the browser and are not parts of one
@@ -565,6 +566,16 @@ ship with it.
       change these images. The attribution is this entry and NoScript's own
       files; a change to an image would have to be shared under the same
       license.
+    - nscl/common/tld.js has a table of public suffixes that NoScript's
+      TLD/generate.sh and generate.pl compile from the Public Suffix List
+      (https://publicsuffix.org/, downloaded from
+      https://publicsuffix.org/list/public_suffix_list.dat). The list is
+      MPL-2.0 (LICENSES/MPL-2.0.txt); its source form is that URL.
+      The zip carries no notice for it, so this entry is the notice.
+      davidium does not change the file. The date of the list snapshot
+      inside the zip's copy was not determined.
+    - This list of other projects' work is what was found; it is not
+      claimed to be exhaustive.
     - _locales/ (the translations) is GPL-3.0-or-later, Copyright 2005-2024
       The NoScript translators community <info@noscript.net>, and the
       JSON files of NoScript are GPL-3.0-or-later, Copyright 2019-2024
@@ -612,10 +623,13 @@ ship with it.
    Filter-list data: the extension ships 56 rulesets, which the uBOL build
    compiles from third-party filter lists into declarativeNetRequest JSON
    (rulesets/main/*.json; these files carry no license headers, so this
-   section is their notice). rulesets/ruleset-details.json in the extension
-   has only the id, name and home page of each ruleset. The list URLs are in
-   platform/mv3/rulesets.json of gorhill/uBlock at the commit named above,
-   which has the same 56 ids. The conversion to JSON by the uBOL build is
+   section is their notice). The other data derived from the lists under
+   rulesets/ (regex, scripting, strictblock and urlskip, and the
+   *-details.json files) is covered by this section too. The file
+   rulesets/ruleset-details.json has the id, name, group, home page and
+   counts of filters and rules of each ruleset, and no list text. The list
+   URLs are in platform/mv3/rulesets.json of gorhill/uBlock at the commit
+   named above, which has the same 56 ids. The conversion to JSON by the uBOL build is
    the change made to the lists, for the licenses that ask for changes to be
    indicated. davidium turns every ruleset on by default.
    The licenses below were read on 2026-12-09, five days after the build,
@@ -707,8 +721,8 @@ ship with it.
          CC0-1.0 and MIT, and names the abuse.ch URLhaus data as CC0. MIT
          text with its notice (Copyright 2023 Ming Di Leom):
          LICENSES/MIT-urlhaus-filter.txt. The README also credits the Tranco
-         list (MIT) and the Cisco Umbrella list, which it uses to leave out
-         popular domains.
+         list (MIT), the Cisco Umbrella list and Cloudflare Radar, which it
+         uses to leave out popular domains.
        - MIT, from the repository LICENSE only (the lists have no license
          line): mkd-0 (Macedonian adBlock Filters, DeepSpaceHarbor;
          "Copyright (c) 2016", the holder's name is blank in the file;
@@ -758,22 +772,36 @@ ship with it.
          or on the site (the footer gives only the years 2007-2026); no
          repository was found.
 
-   Open questions. davidium has not asked any maintainer for permission and
-       has not changed the build; the owner decides (issue #40).
-       - pol-0 is CC BY-NC-SA 4.0. Its NonCommercial term does not fit the
-         extension's GPL-3.0 (no further restrictions) or free
-         redistribution, and the ruleset is on by default.
-       - ara-0 is CC BY-SA 3.0 only. This version has no one-way
-         compatibility with GPL-3.0 (version 4.0 has). Whether ShareAlike
-         reaches the compiled JSON is not settled.
-       - pgl and bgr-0 have no license, so no permission to redistribute is
-         shown. The CERT Polska terms do not mention redistribution, and the
-         Dandelicence conditions above (hrv-0, nor-0) have not been checked
-         against the GPL.
+   How davidium redistributes the lists. davidium ships the uBlock Origin
+       Lite release archive as its maintainers publish it. The rulesets are
+       not changed (the patch below changes only two scripts), and the
+       lists are separate works that sit next to the extension's GPL-3.0
+       code in one archive (an aggregate, GPL-3.0 section 5), each under its
+       own license, as in uBlock Origin Lite's own releases. Turning a
+       ruleset on changes nothing about what is redistributed: all 56 are
+       in the archive whether or not they are on. davidium is distributed
+       free of charge and not commercially. Read these terms before you
+       redistribute davidium, above all commercially:
+       - pol-0 is CC BY-NC-SA 4.0: it may not be used or passed on for
+         commercial advantage. A commercial redistributor has to remove
+         that ruleset (rulesets/main/pol-0.json and its entries under
+         rulesets/) or get the maintainers' permission.
+       - ara-0 is CC BY-SA 3.0 only. ShareAlike applies to the list, and
+         this section is its attribution and license notice; the list is
+         not combined with the extension's code into one work.
+       - pgl and bgr-0 state no license. They are passed on exactly as
+         uBlock Origin and uBlock Origin Lite have long passed them on; no
+         license is claimed for them, and a redistributor who needs one has
+         to ask their maintainers.
+       - The CERT Polska terms (pol-3) do not mention redistribution, and
+         the Dandelicence conditions (hrv-0, nor-0) apply to copies of those
+         lists as stated above.
        - For the CC BY and CC BY-SA lists (cze-0, grc-0, lva-0, ara-0,
-         hun-0, rus-0, rus-1), this section is the attribution, license
-         notice and statement of changes; the license texts are in
+         hun-0, rus-0, rus-1, pol-0), this section is the attribution,
+         license notice and statement of changes; the license texts are in
          LICENSES/.
+       The decision to keep every ruleset and turn all of them on is
+       recorded in issue #40.
 
    Modified by davidium: docker/components/patches/
    ubol-complete-filtering.patch (GPL-3.0; first written 2026-11-05, changed
@@ -781,7 +809,9 @@ ship with it.
    time to js/mode-manager.js and js/ruleset-manager.js. It makes complete
    filtering the default mode and turns on every stock ruleset. The
    corresponding source of the bundled extension is the upstream source
-   named above plus this patch, which is in this repository.
+   named above plus this patch, which is in this repository. The build
+   writes DAVIDIUM-MODIFICATIONS.txt into the extension, with the date and
+   a description of the change (GPL-3.0 section 5(a)).
 
 6.4 Flatpak and Docker image: other components
    (flatpak/io.github.tuxpepe1893.Davidium.yml, Dockerfile)
