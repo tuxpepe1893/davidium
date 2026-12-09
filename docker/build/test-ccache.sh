@@ -1,4 +1,8 @@
 #!/bin/bash
+# Copyright (c) 2026 The davidium Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
 # Smoke test of the ccache settings that build.sh uses (ccache_env), on a tiny C project instead of
 # Chromium: hits after the tree is extracted again with other timestamps, after the work directory
 # moved, and misses when a header or the compiler revision changes. It uses the same function as the

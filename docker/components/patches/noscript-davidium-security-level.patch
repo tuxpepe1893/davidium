@@ -1,3 +1,9 @@
+Modification notice (GPL-3.0 section 5(a)).
+This file is a change made by davidium on 2026-12-09 to NoScript 13.6.40
+(https://github.com/hackademix/noscript, GPL-3.0-or-later, Copyright Giorgio
+Maone). davidium modified bg/main.js so that NoScript applies Tor Browser's
+security level policy. Every changed place is marked "davidium:" in the code.
+The modified program stays under the GPL-3.0-or-later; see NOTICE.
 --- a/bg/main.js
 +++ b/bg/main.js
 @@ -132,9 +132,85 @@

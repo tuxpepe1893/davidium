@@ -1,4 +1,8 @@
 #!/bin/bash
+# Copyright (c) 2026 The davidium Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
 # Runs docker/build/build.sh end to end on a tiny fake Chromium tree, with the real patch and
 # domain-substitution tools and a fake ninja (it recompiles what is older than its sources and
 # headers, which is the part of ninja that matters here). It checks the decisions of plan_sources

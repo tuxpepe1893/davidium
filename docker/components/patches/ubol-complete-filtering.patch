@@ -1,3 +1,10 @@
+Modification notice (GPL-3.0 section 5(a)).
+This file is a change made by davidium on 2026-12-09 to uBlock Origin Lite
+2026.1204.2038 (https://github.com/uBlockOrigin/uBOL-home, GPL-3.0, Copyright
+Raymond Hill and contributors). davidium modified the files this patch lists so
+that complete filtering is on for all sites and every stock ruleset is enabled
+by default. Every changed place is marked "davidium:" in the code. The modified
+program stays under the GPL-3.0; see NOTICE.
 --- a/js/mode-manager.js
 +++ b/js/mode-manager.js
 @@ -55,11 +55,12 @@
