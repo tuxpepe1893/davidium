@@ -1,0 +1,1306 @@
+# Home page: Tor bootstrap phase and failure in words, and a link to Connection Assist (never starts one)
+diff --git a/chrome/app/davidium_home_strings.grdp b/chrome/app/davidium_home_strings.grdp
+--- a/chrome/app/davidium_home_strings.grdp
++++ b/chrome/app/davidium_home_strings.grdp
+@@ -8,8 +8,16 @@
+      (toolkit/locales/en-US/toolkit/global/tor-browser.ftl, tor-browser-home-onionize-toggle
+      and tor-browser-home-duck-duck-go-input): IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER, and the
+      label and the tooltip of the "Onionize" toggle (IDS_DAVIDIUM_HOME_ONIONIZE_LABEL and
+-     _TITLE). Those three are MPL-2.0, as NOTICE section 5 (item h) says. The rest is
+-     davidium's own. -->
++     _TITLE). Those three are MPL-2.0, as NOTICE section 5 (item h) says.
++     Also MPL-2.0, from Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1): the
++     English words of Tor's bootstrap phases and failure reasons
++     (IDS_DAVIDIUM_BOOTSTRAP_PHASE_* and _REASON_*; toolkit/torbutton/chrome/locale/en-US/
++     torlauncher.properties, torlauncher.bootstrapStatus.* and bootstrapWarning.*, the
++     tables of toolkit/modules/TorStrings.sys.mjs), and three sentences of
++     toolkit/torbutton/chrome/locale/en-US/torConnect.properties with "Tor Browser" replaced
++     by the product name: IDS_DAVIDIUM_HOME_STATUS_BLOCKED (couldNotConnect),
++     IDS_DAVIDIUM_HOME_STATUS_OFFLINE (noInternet) and IDS_DAVIDIUM_HOME_STATUS_TRYING_BRIDGE
++     (tryingBridge). The rest is davidium's own. -->
+ <grit-part>
+   <message name="IDS_DAVIDIUM_HOME_TITLE" desc="The title of the davidium home page, which is also the new tab page. Shown on the tab.">
+     New Tab
+@@ -47,4 +55,124 @@
+   <message name="IDS_DAVIDIUM_HOME_INTRO" desc="A sentence at the bottom of the davidium home page.">
+     Every session starts empty and is erased when you quit.
+   </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_STARTING" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Starting
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_PT" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connecting to bridge
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE_PT" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connected to bridge
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_PROXY" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connecting to proxy
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE_PROXY" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connected to proxy
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connecting to a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connected to a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_HANDSHAKE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Negotiating with a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_HANDSHAKE_DONE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Finished negotiating with a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_ONEHOP_CREATE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Establishing an encrypted directory connection
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_REQUESTING_STATUS" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Retrieving network status
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_STATUS" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Loading network status
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_KEYS" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Loading authority certificates
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_REQUESTING_DESCRIPTORS" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Requesting relay information
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_DESCRIPTORS" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Loading relay information
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_ENOUGH_DIRINFO" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Finished loading relay information
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_PT" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connecting to bridge
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE_PT" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connected to bridge
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_PROXY" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connecting to proxy
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE_PROXY" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connected to proxy
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connecting to a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Connected to a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_HANDSHAKE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Negotiating with a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_HANDSHAKE_DONE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Finished negotiating with a Tor relay
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_CIRCUIT_CREATE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Building circuits: Establishing a Tor circuit
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_PHASE_DONE" desc="What Tor is doing while it connects to the Tor network, in a few words (one of Tor's bootstrap phases). Shown after the percentage on the home page and in the Connection settings. Wording from Tor Browser's bootstrap phases (MPL-2.0).">
++    Connected to the Tor network!
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_DONE" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    done
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_CONNECTREFUSED" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    connection refused
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_MISC" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    miscellaneous
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_RESOURCELIMIT" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    insufficient resources
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_IDENTITY" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    identity mismatch
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_TIMEOUT" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    connection timeout
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_NOROUTE" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    no route to host
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_IOERROR" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    read/write error
++  </message>
++  <message name="IDS_DAVIDIUM_BOOTSTRAP_REASON_PT_MISSING" desc="Why a step of Tor's connection to the Tor network failed, in a few words, in lower case. It is put in brackets after the name of the step, for example: Connecting to bridge failed (connection timeout). Wording from Tor Browser's bootstrap warnings (MPL-2.0).">
++    missing pluggable transport
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_BLOCKED" desc="Status line on the davidium home page when Tor has not been able to connect to the Tor network, which can mean that Tor is blocked where the user is. A link to Connection Assist follows. Wording from Tor Browser's couldNotConnect (MPL-2.0).">
++    <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> could not connect to Tor.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_OFFLINE" desc="Status line on the davidium home page when the computer has no network connection and Tor cannot connect. A link to Connection Assist follows. Wording from Tor Browser's noInternet (MPL-2.0).">
++    <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> couldn’t reach the Internet.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_TRYING_BRIDGE" desc="Status line on the davidium home page while Connection Assist tries bridges, to find one that lets Tor connect. The number is how far Tor has got with the bridge it tries now, from 0 to 99. A link to Connection Assist follows. Wording from Tor Browser's tryingBridge (MPL-2.0).">
++    Trying a bridge… <ph name="PERCENT">$1<ex>45</ex></ph>%
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_WITH_PHASE" desc="The status line on the davidium home page with what Tor is doing now added in brackets, for example: Connecting to Tor… 45% (Loading network status).">
++    <ph name="STATUS">$1<ex>Connecting to Tor… 45%</ex></ph> (<ph name="PHASE">$2<ex>Loading network status</ex></ph>)
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_ASSIST_LINK" desc="Text of the link on the davidium home page that opens Connection Assist in the settings. Connection Assist is a feature of Tor Browser that finds bridges for the user, so its name stays the same.">
++    Open Connection Assist
++  </message>
+ </grit-part>
+diff --git a/chrome/browser/ui/webui/davidium_home/BUILD.gn b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+--- a/chrome/browser/ui/webui/davidium_home/BUILD.gn
++++ b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+@@ -6,16 +6,34 @@ import("//testing/test.gni")
+ 
+ assert(!is_android)
+ 
+-# What the home page says about Tor, from the state the browser already has.
+-# Plain C++ with no dependencies, so it can be tested without building the
+-# browser.
++# What the home page says about Tor, from the state the browser already has,
++# and which of Tor Browser's bootstrap phases a tag from Tor is. Plain C++ with
++# no dependencies, so it can be tested without building the browser.
+ source_set("davidium_home_status") {
+   sources = [
++    "davidium_bootstrap_phase.cc",
++    "davidium_bootstrap_phase.h",
+     "davidium_home_status.cc",
+     "davidium_home_status.h",
+   ]
+ }
+ 
++# The words for those phases and for Tor's failure reasons, in the language of
++# the browser (davidium_home_strings.grdp). Used by the home page and by the
++# Connection section of the settings.
++source_set("davidium_bootstrap_strings") {
++  sources = [
++    "davidium_bootstrap_strings.cc",
++    "davidium_bootstrap_strings.h",
++  ]
++  public_deps = [ ":davidium_home_status" ]
++  deps = [
++    "//base",
++    "//chrome/app:generated_resources",
++    "//ui/base",
++  ]
++}
++
+ # The files of the home page (HTML, CSS, JavaScript, logo), compiled in. Plain C++
+ # with no dependencies, so that the tests below can check them.
+ source_set("davidium_home_assets") {
+@@ -38,9 +56,11 @@ source_set("davidium_home") {
+     "//content/public/browser",
+   ]
+   deps = [
++    ":davidium_bootstrap_strings",
+     ":davidium_home_assets",
+     ":davidium_home_status",
+     "//base",
++    "//chrome/app:branded_strings",
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:core",
+@@ -54,6 +74,7 @@ source_set("davidium_home") {
+ #   ninja -C out/Default davidium_home_unittests && out/Default/davidium_home_unittests
+ test("davidium_home_unittests") {
+   sources = [
++    "davidium_bootstrap_phase_unittest.cc",
+     "davidium_home_assets_unittest.cc",
+     "davidium_home_status_unittest.cc",
+   ]
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc
+@@ -0,0 +1,111 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h"
++
++#include <string>
++
++namespace davidium {
++
++namespace {
++
++std::string ToLowerAscii(std::string_view text) {
++  std::string lower(text);
++  for (char& c : lower) {
++    if (c >= 'A' && c <= 'Z') {
++      c = static_cast<char>(c - 'A' + 'a');
++    }
++  }
++  return lower;
++}
++
++struct PhaseName {
++  const char* tag;
++  BootstrapPhase phase;
++};
++
++// TorStrings.sys.mjs, bootstrapStatus, in the order of the file. The four tags
++// of getLocalizedStatus() (aboutTorConnect.js:268-283) follow.
++constexpr PhaseName kPhases[] = {
++    {"starting", BootstrapPhase::kStarting},
++    {"conn_pt", BootstrapPhase::kConnPt},
++    {"conn_done_pt", BootstrapPhase::kConnDonePt},
++    {"conn_proxy", BootstrapPhase::kConnProxy},
++    {"conn_done_proxy", BootstrapPhase::kConnDoneProxy},
++    {"conn", BootstrapPhase::kConn},
++    {"conn_done", BootstrapPhase::kConnDone},
++    {"handshake", BootstrapPhase::kHandshake},
++    {"handshake_done", BootstrapPhase::kHandshakeDone},
++    {"onehop_create", BootstrapPhase::kOnehopCreate},
++    {"requesting_status", BootstrapPhase::kRequestingStatus},
++    {"loading_status", BootstrapPhase::kLoadingStatus},
++    {"loading_keys", BootstrapPhase::kLoadingKeys},
++    {"requesting_descriptors", BootstrapPhase::kRequestingDescriptors},
++    {"loading_descriptors", BootstrapPhase::kLoadingDescriptors},
++    {"enough_dirinfo", BootstrapPhase::kEnoughDirinfo},
++    {"ap_conn_pt", BootstrapPhase::kApConnPt},
++    {"ap_conn_done_pt", BootstrapPhase::kApConnDonePt},
++    {"ap_conn_proxy", BootstrapPhase::kApConnProxy},
++    {"ap_conn_done_proxy", BootstrapPhase::kApConnDoneProxy},
++    {"ap_conn", BootstrapPhase::kApConn},
++    {"ap_conn_done", BootstrapPhase::kApConnDone},
++    {"ap_handshake", BootstrapPhase::kApHandshake},
++    {"ap_handshake_done", BootstrapPhase::kApHandshakeDone},
++    {"circuit_create", BootstrapPhase::kCircuitCreate},
++    {"done", BootstrapPhase::kDone},
++    // getLocalizedStatus() aliases.
++    {"conn_dir", BootstrapPhase::kConn},
++    {"handshake_dir", BootstrapPhase::kOnehopCreate},
++    {"conn_or", BootstrapPhase::kEnoughDirinfo},
++    {"handshake_or", BootstrapPhase::kApConn},
++};
++
++struct ReasonName {
++  const char* reason;
++  BootstrapReason value;
++};
++
++// TorStrings.sys.mjs, bootstrapWarning.
++constexpr ReasonName kReasons[] = {
++    {"done", BootstrapReason::kDone},
++    {"connectrefused", BootstrapReason::kConnectRefused},
++    {"misc", BootstrapReason::kMisc},
++    {"resourcelimit", BootstrapReason::kResourceLimit},
++    {"identity", BootstrapReason::kIdentity},
++    {"timeout", BootstrapReason::kTimeout},
++    {"noroute", BootstrapReason::kNoRoute},
++    {"ioerror", BootstrapReason::kIoError},
++    {"pt_missing", BootstrapReason::kPtMissing},
++};
++
++}  // namespace
++
++BootstrapPhase ParseBootstrapPhase(std::string_view tag) {
++  // Tor's tags are short; a long string is not one.
++  if (tag.empty() || tag.size() > 32) {
++    return BootstrapPhase::kUnknown;
++  }
++  const std::string lower = ToLowerAscii(tag);
++  for (const PhaseName& entry : kPhases) {
++    if (lower == entry.tag) {
++      return entry.phase;
++    }
++  }
++  return BootstrapPhase::kUnknown;
++}
++
++BootstrapReason ParseBootstrapReason(std::string_view reason) {
++  if (reason.empty() || reason.size() > 32) {
++    return BootstrapReason::kUnknown;
++  }
++  const std::string lower = ToLowerAscii(reason);
++  for (const ReasonName& entry : kReasons) {
++    if (lower == entry.reason) {
++      return entry.value;
++    }
++  }
++  return BootstrapReason::kUnknown;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h
+@@ -0,0 +1,85 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_PHASE_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_PHASE_H_
++
++#include <string_view>
++
++// Tor's bootstrap phases and failure reasons as the words that Tor Browser
++// shows for them. Plain C++ with no dependencies, so it can be tested without
++// building the browser. The English text is in davidium_bootstrap_strings.h;
++// this file only says which phase a tag from Tor is.
++//
++// Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1):
++//   toolkit/modules/TorStrings.sys.mjs, torConnect(): the tables
++//     bootstrapStatus (26 phases) and bootstrapWarning (9 reasons), whose
++//     English words are in toolkit/torbutton/chrome/locale/en-US/
++//     torlauncher.properties;
++//   browser/components/torconnect/content/aboutTorConnect.js:268-283,
++//     getLocalizedStatus(): the four tags that Tor Browser maps onto another
++//     phase (conn_dir, handshake_dir, conn_or, handshake_or).
++//
++// Differences: Tor Browser looks the reason up as Tor sends it (TorProvider
++// .sys.mjs passes REASON through), but Tor writes it in capitals ("TIMEOUT")
++// and the table's keys are lower case, so the word is found only for a reason
++// that was already lower case. Both the tag and the reason are matched without
++// regard to case here.
++
++namespace davidium {
++
++enum class BootstrapPhase {
++  kUnknown,
++  kStarting,
++  kConnPt,
++  kConnDonePt,
++  kConnProxy,
++  kConnDoneProxy,
++  kConn,
++  kConnDone,
++  kHandshake,
++  kHandshakeDone,
++  kOnehopCreate,
++  kRequestingStatus,
++  kLoadingStatus,
++  kLoadingKeys,
++  kRequestingDescriptors,
++  kLoadingDescriptors,
++  kEnoughDirinfo,
++  kApConnPt,
++  kApConnDonePt,
++  kApConnProxy,
++  kApConnDoneProxy,
++  kApConn,
++  kApConnDone,
++  kApHandshake,
++  kApHandshakeDone,
++  kCircuitCreate,
++  kDone,
++};
++
++enum class BootstrapReason {
++  kUnknown,
++  kDone,
++  kConnectRefused,
++  kMisc,
++  kResourceLimit,
++  kIdentity,
++  kTimeout,
++  kNoRoute,
++  kIoError,
++  kPtMissing,
++};
++
++// The phase of Tor's TAG ("conn_pt", "loading_status"), or kUnknown for a tag
++// that Tor Browser has no words for and for the empty string. An unknown tag is
++// never shown: the caller falls back to the percentage only.
++BootstrapPhase ParseBootstrapPhase(std::string_view tag);
++
++// The failure reason of Tor's REASON ("TIMEOUT", "noroute"), or kUnknown.
++BootstrapReason ParseBootstrapReason(std::string_view reason);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_PHASE_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase_unittest.cc
+@@ -0,0 +1,121 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h"
++
++#include <set>
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++namespace {
++
++// TorStrings.sys.mjs, bootstrapStatus: every tag, in the order of the file.
++TEST(DavidiumBootstrapPhaseTest, EveryTagOfTorBrowserIsKnownAndDistinct) {
++  const char* const kTags[] = {
++      "starting",
++      "conn_pt",
++      "conn_done_pt",
++      "conn_proxy",
++      "conn_done_proxy",
++      "conn",
++      "conn_done",
++      "handshake",
++      "handshake_done",
++      "onehop_create",
++      "requesting_status",
++      "loading_status",
++      "loading_keys",
++      "requesting_descriptors",
++      "loading_descriptors",
++      "enough_dirinfo",
++      "ap_conn_pt",
++      "ap_conn_done_pt",
++      "ap_conn_proxy",
++      "ap_conn_done_proxy",
++      "ap_conn",
++      "ap_conn_done",
++      "ap_handshake",
++      "ap_handshake_done",
++      "circuit_create",
++      "done",
++  };
++  std::set<int> seen;
++  for (const char* tag : kTags) {
++    const BootstrapPhase phase = ParseBootstrapPhase(tag);
++    EXPECT_NE(BootstrapPhase::kUnknown, phase) << tag;
++    EXPECT_TRUE(seen.insert(static_cast<int>(phase)).second) << tag;
++  }
++  EXPECT_EQ(26u, seen.size());
++}
++
++TEST(DavidiumBootstrapPhaseTest, SpotChecks) {
++  EXPECT_EQ(BootstrapPhase::kStarting, ParseBootstrapPhase("starting"));
++  EXPECT_EQ(BootstrapPhase::kConnPt, ParseBootstrapPhase("conn_pt"));
++  EXPECT_EQ(BootstrapPhase::kLoadingStatus,
++            ParseBootstrapPhase("loading_status"));
++  EXPECT_EQ(BootstrapPhase::kApConnDoneProxy,
++            ParseBootstrapPhase("ap_conn_done_proxy"));
++  EXPECT_EQ(BootstrapPhase::kCircuitCreate,
++            ParseBootstrapPhase("circuit_create"));
++  EXPECT_EQ(BootstrapPhase::kDone, ParseBootstrapPhase("done"));
++}
++
++// aboutTorConnect.js:268-283, getLocalizedStatus().
++TEST(DavidiumBootstrapPhaseTest, TorBrowsersFourAliases) {
++  EXPECT_EQ(BootstrapPhase::kConn, ParseBootstrapPhase("conn_dir"));
++  EXPECT_EQ(BootstrapPhase::kOnehopCreate,
++            ParseBootstrapPhase("handshake_dir"));
++  EXPECT_EQ(BootstrapPhase::kEnoughDirinfo, ParseBootstrapPhase("conn_or"));
++  EXPECT_EQ(BootstrapPhase::kApConn, ParseBootstrapPhase("handshake_or"));
++}
++
++TEST(DavidiumBootstrapPhaseTest, CaseDoesNotMatter) {
++  EXPECT_EQ(BootstrapPhase::kConnPt, ParseBootstrapPhase("CONN_PT"));
++  EXPECT_EQ(BootstrapPhase::kLoadingKeys, ParseBootstrapPhase("Loading_Keys"));
++}
++
++TEST(DavidiumBootstrapPhaseTest, UnknownTagsHaveNoWords) {
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase(""));
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("conn_"));
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("conn_pt "));
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("new_tag"));
++  EXPECT_EQ(BootstrapPhase::kUnknown,
++            ParseBootstrapPhase(std::string(300, 'a')));
++}
++
++// TorStrings.sys.mjs, bootstrapWarning.
++TEST(DavidiumBootstrapPhaseTest, EveryReasonOfTorBrowserIsKnownAndDistinct) {
++  const char* const kReasons[] = {
++      "done",    "connectrefused", "misc",    "resourcelimit", "identity",
++      "timeout", "noroute",        "ioerror", "pt_missing",
++  };
++  std::set<int> seen;
++  for (const char* reason : kReasons) {
++    const BootstrapReason value = ParseBootstrapReason(reason);
++    EXPECT_NE(BootstrapReason::kUnknown, value) << reason;
++    EXPECT_TRUE(seen.insert(static_cast<int>(value)).second) << reason;
++  }
++  EXPECT_EQ(9u, seen.size());
++}
++
++// Tor sends REASON in capitals; Tor Browser's table has lower-case keys.
++TEST(DavidiumBootstrapPhaseTest, ReasonsFromTorAreInCapitals) {
++  EXPECT_EQ(BootstrapReason::kTimeout, ParseBootstrapReason("TIMEOUT"));
++  EXPECT_EQ(BootstrapReason::kConnectRefused,
++            ParseBootstrapReason("CONNECTREFUSED"));
++  EXPECT_EQ(BootstrapReason::kNoRoute, ParseBootstrapReason("NOROUTE"));
++  EXPECT_EQ(BootstrapReason::kPtMissing, ParseBootstrapReason("PT_MISSING"));
++}
++
++TEST(DavidiumBootstrapPhaseTest, UnknownReasonsHaveNoWords) {
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason(""));
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("SOMETHING"));
++  EXPECT_EQ(BootstrapReason::kUnknown,
++            ParseBootstrapReason(std::string(300, 'T')));
++}
++
++}  // namespace
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.cc b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.cc
+@@ -0,0 +1,121 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
++
++#include "chrome/grit/generated_resources.h"
++#include "ui/base/l10n/l10n_util.h"
++
++namespace davidium {
++
++namespace {
++
++// The IDS_ of a phase, or 0.
++int PhaseMessageId(BootstrapPhase phase) {
++  switch (phase) {
++    case BootstrapPhase::kUnknown:
++      return 0;
++    case BootstrapPhase::kStarting:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_STARTING;
++    case BootstrapPhase::kConnPt:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_PT;
++    case BootstrapPhase::kConnDonePt:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE_PT;
++    case BootstrapPhase::kConnProxy:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_PROXY;
++    case BootstrapPhase::kConnDoneProxy:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE_PROXY;
++    case BootstrapPhase::kConn:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN;
++    case BootstrapPhase::kConnDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CONN_DONE;
++    case BootstrapPhase::kHandshake:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_HANDSHAKE;
++    case BootstrapPhase::kHandshakeDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_HANDSHAKE_DONE;
++    case BootstrapPhase::kOnehopCreate:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_ONEHOP_CREATE;
++    case BootstrapPhase::kRequestingStatus:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_REQUESTING_STATUS;
++    case BootstrapPhase::kLoadingStatus:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_STATUS;
++    case BootstrapPhase::kLoadingKeys:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_KEYS;
++    case BootstrapPhase::kRequestingDescriptors:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_REQUESTING_DESCRIPTORS;
++    case BootstrapPhase::kLoadingDescriptors:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_LOADING_DESCRIPTORS;
++    case BootstrapPhase::kEnoughDirinfo:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_ENOUGH_DIRINFO;
++    case BootstrapPhase::kApConnPt:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_PT;
++    case BootstrapPhase::kApConnDonePt:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE_PT;
++    case BootstrapPhase::kApConnProxy:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_PROXY;
++    case BootstrapPhase::kApConnDoneProxy:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE_PROXY;
++    case BootstrapPhase::kApConn:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN;
++    case BootstrapPhase::kApConnDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_CONN_DONE;
++    case BootstrapPhase::kApHandshake:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_HANDSHAKE;
++    case BootstrapPhase::kApHandshakeDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_AP_HANDSHAKE_DONE;
++    case BootstrapPhase::kCircuitCreate:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_CIRCUIT_CREATE;
++    case BootstrapPhase::kDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_PHASE_DONE;
++  }
++  return 0;
++}
++
++int ReasonMessageId(BootstrapReason reason) {
++  switch (reason) {
++    case BootstrapReason::kUnknown:
++      return 0;
++    case BootstrapReason::kDone:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_DONE;
++    case BootstrapReason::kConnectRefused:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_CONNECTREFUSED;
++    case BootstrapReason::kMisc:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_MISC;
++    case BootstrapReason::kResourceLimit:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_RESOURCELIMIT;
++    case BootstrapReason::kIdentity:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_IDENTITY;
++    case BootstrapReason::kTimeout:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_TIMEOUT;
++    case BootstrapReason::kNoRoute:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_NOROUTE;
++    case BootstrapReason::kIoError:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_IOERROR;
++    case BootstrapReason::kPtMissing:
++      return IDS_DAVIDIUM_BOOTSTRAP_REASON_PT_MISSING;
++  }
++  return 0;
++}
++
++}  // namespace
++
++std::u16string BootstrapPhaseText(BootstrapPhase phase) {
++  const int id = PhaseMessageId(phase);
++  return id ? l10n_util::GetStringUTF16(id) : std::u16string();
++}
++
++std::u16string BootstrapPhaseText(std::string_view tag) {
++  return BootstrapPhaseText(ParseBootstrapPhase(tag));
++}
++
++std::u16string BootstrapReasonText(BootstrapReason reason) {
++  const int id = ReasonMessageId(reason);
++  return id ? l10n_util::GetStringUTF16(id) : std::u16string();
++}
++
++std::u16string BootstrapReasonText(std::string_view reason) {
++  return BootstrapReasonText(ParseBootstrapReason(reason));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_STRINGS_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_STRINGS_H_
++
++#include <string>
++#include <string_view>
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h"
++
++// The words for Tor's bootstrap phases and failure reasons, in the language of
++// the browser. They are Tor Browser 16.0's English words (TorStrings.sys.mjs,
++// bootstrapStatus and bootstrapWarning; MPL-2.0), in
++// davidium_home_strings.grdp. Used by the home page and by the Connection
++// section of chrome://settings/system, so that both say the same thing. Tor's
++// own English summary of a phase is never shown.
++
++namespace davidium {
++
++// The words for a phase ("Loading network status"), or the empty string when
++// `phase` is kUnknown.
++std::u16string BootstrapPhaseText(BootstrapPhase phase);
++
++// The same for the TAG that Tor sent; empty for a tag with no words.
++std::u16string BootstrapPhaseText(std::string_view tag);
++
++// The words for a failure reason ("connection timeout"), or the empty string.
++std::u16string BootstrapReasonText(BootstrapReason reason);
++std::u16string BootstrapReasonText(std::string_view reason);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_BOOTSTRAP_STRINGS_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc
+@@ -44,6 +44,7 @@ constexpr char kIndexHtml[] = R"davidium_html(<!doctype html>
+   <p id="status" class="box" role="status" data-state="connecting" hidden>
+     <span id="status-dot" aria-hidden="true"></span>
+     <span id="status-text"></span>
++    <a id="assist-link" href="chrome://settings/system?assist=1" hidden>$i18n{assistLink}</a>
+   </p>
+   <form id="search-form" method="get" action="https://duckduckgo.com/">
+     <input id="search-input" name="q" type="text" autocomplete="off"
+@@ -162,10 +163,24 @@ h1 {
+   background: var(--bad);
+ }
+ 
+-#status[data-state="direct"] #status-dot {
++#status[data-state="direct"] #status-dot,
++#status[data-state="offline"] #status-dot {
+   background: var(--off);
+ }
+ 
++#status[data-state="blocked"] #status-dot {
++  background: var(--bad);
++}
++
++#status-text {
++  flex: 1;
++}
++
++#assist-link {
++  flex: none;
++  color: var(--accent);
++}
++
+ #search-form {
+   display: flex;
+   align-items: stretch;
+@@ -212,7 +227,8 @@ h1 {
+ }
+ )davidium_css";
+ 
+-constexpr char kMainJs[] = R"davidium_js(// The script of chrome://davidium-home/. Plain JavaScript, no imports.
++constexpr char kMainJs[] =
++    R"davidium_js(// The script of chrome://davidium-home/. Plain JavaScript, no imports.
+ //
+ // It does two things: it asks the browser how Tor is doing (a message to the
+ // browser, no network request) and it points the search form at DuckDuckGo or
+@@ -293,12 +309,18 @@ function poll() {
+   pollTimer = window.setTimeout(poll, POLL_WHILE_WAITING_MS);
+ }
+ 
+-// Called by the browser. `status.kind` is "connected", "connecting", "failed"
+-// or "direct"; `status.text` is the sentence to show.
++// Called by the browser. `status.kind` is "connected", "connecting", "failed",
++// "direct", "blocked" (Tor could not connect), "offline" or "assist"
++// (Connection Assist is trying bridges); `status.text` is the sentence to show.
++// `status.assist` is true when the link to Connection Assist in the settings is
++// shown. The link only opens chrome://settings/system: the page never starts an
++// assist, which sends a request outside Tor and needs the user's click and
++// notice in the settings.
+ window.davidiumHome = {
+   setStatus(status) {
+     const box = document.getElementById('status');
+     document.getElementById('status-text').textContent = status.text;
++    document.getElementById('assist-link').hidden = !status.assist;
+     box.dataset.state = status.kind;
+     box.hidden = false;
+     if (status.kind === 'direct') {
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc
+@@ -75,7 +75,7 @@ TEST(DavidiumHomeAssetsTest, EveryI18nKeyIsDefined) {
+       "textdirection", "language",      "title",
+       "heading",       "tagline",       "searchPlaceholder",
+       "searchLabel",   "onionizeLabel", "onionizeTitle",
+-      "intro",
++      "intro",         "assistLink",
+   };
+   for (std::string_view path : {kHomePageRoot, kHomePageCss, kHomePageJs}) {
+     const std::string_view text = GetHomePageAsset(path);
+@@ -94,6 +94,24 @@ TEST(DavidiumHomeAssetsTest, EveryI18nKeyIsDefined) {
+   }
+ }
+ 
++// The page links to Connection Assist in the settings and starts nothing: the
++// request of an assist leaves Tor, so it needs the click and the notice of the
++// settings page. The only message the script sends is the status question.
++TEST(DavidiumHomeAssetsTest, LinksToConnectionAssistButStartsNothing) {
++  const std::string_view html = GetHomePageAsset(kHomePageRoot);
++  EXPECT_NE(std::string_view::npos,
++            html.find("<a id=\"assist-link\" "
++                      "href=\"chrome://settings/system?assist=1\" hidden>"));
++  const std::string_view js = GetHomePageAsset(kHomePageJs);
++  size_t sends = 0;
++  for (size_t pos = js.find("chrome.send("); pos != std::string_view::npos;
++       pos = js.find("chrome.send(", pos + 1)) {
++    EXPECT_EQ("chrome.send('getTorStatus')", js.substr(pos, 27));
++    ++sends;
++  }
++  EXPECT_GT(sends, 0u);
++}
++
+ TEST(DavidiumHomeAssetsTest, NothingInline) {
+   const std::string_view html = GetHomePageAsset(kHomePageRoot);
+   EXPECT_EQ(std::string::npos, html.find("<style"));
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+@@ -11,8 +11,11 @@
+ #include "base/functional/bind.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
+ #include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++#include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "content/public/browser/web_ui.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -35,7 +38,40 @@ HomeTorRunState ToRunState(TorService::State state) {
+   return HomeTorRunState::kStopped;
+ }
+ 
++// Connection Assist's stage as the home page sees it
++// (connection_assist.h, AssistStage). The page only says that Tor could not
++// connect and links to the settings; it never starts anything.
++HomeAssistStage ToHomeAssistStage(AssistStage stage) {
++  switch (stage) {
++    case AssistStage::kStart:
++    case AssistStage::kBootstrapped:
++      return HomeAssistStage::kNone;
++    case AssistStage::kOffline:
++      return HomeAssistStage::kOffline;
++    case AssistStage::kChooseRegion:
++    case AssistStage::kRegionNotFound:
++    case AssistStage::kConfirmRegion:
++    case AssistStage::kFinalError:
++      return HomeAssistStage::kCouldNotConnect;
++    case AssistStage::kBootstrapping:
++      return HomeAssistStage::kAttempt;
++  }
++  return HomeAssistStage::kNone;
++}
++
++// "<line> (<what Tor is doing>)", or only the line when that is not known.
++std::u16string WithPhase(std::u16string line, BootstrapPhase phase) {
++  const std::u16string words = BootstrapPhaseText(phase);
++  if (words.empty()) {
++    return line;
++  }
++  return l10n_util::GetStringFUTF16(IDS_DAVIDIUM_HOME_STATUS_WITH_PHASE, line,
++                                    words);
++}
++
+ std::u16string StatusText(const HomeStatus& status) {
++  const std::u16string product =
++      l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME);
+   switch (status.kind) {
+     case HomeStatusKind::kDirect:
+       return l10n_util::GetStringUTF16(IDS_DAVIDIUM_HOME_STATUS_DIRECT);
+@@ -44,9 +80,21 @@ std::u16string StatusText(const HomeStatus& status) {
+     case HomeStatusKind::kFailed:
+       return l10n_util::GetStringUTF16(IDS_DAVIDIUM_HOME_STATUS_FAILED);
+     case HomeStatusKind::kConnecting:
+-      return l10n_util::GetStringFUTF16(
+-          IDS_DAVIDIUM_HOME_STATUS_CONNECTING,
+-          base::NumberToString16(status.percent));
++      return WithPhase(
++          l10n_util::GetStringFUTF16(IDS_DAVIDIUM_HOME_STATUS_CONNECTING,
++                                     base::NumberToString16(status.percent)),
++          status.phase);
++    case HomeStatusKind::kCouldNotConnect:
++      return l10n_util::GetStringFUTF16(IDS_DAVIDIUM_HOME_STATUS_BLOCKED,
++                                        product);
++    case HomeStatusKind::kOffline:
++      return l10n_util::GetStringFUTF16(IDS_DAVIDIUM_HOME_STATUS_OFFLINE,
++                                        product);
++    case HomeStatusKind::kTryingBridge:
++      return WithPhase(
++          l10n_util::GetStringFUTF16(IDS_DAVIDIUM_HOME_STATUS_TRYING_BRIDGE,
++                                     base::NumberToString16(status.percent)),
++          status.phase);
+   }
+   return std::u16string();
+ }
+@@ -83,12 +131,25 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
+   if (!IsJavascriptAllowed()) {
+     return;
+   }
+-  const HomeStatus home = ComputeHomeStatus(
+-      IsDirectMode(*base::CommandLine::ForCurrentProcess()),
+-      ToRunState(status.state), status.bootstrap_percent);
++  HomeStatusInput input;
++  input.direct_mode = IsDirectMode(*base::CommandLine::ForCurrentProcess());
++  input.state = ToRunState(status.state);
++  input.bootstrap_percent = status.bootstrap_percent;
++  if (!input.direct_mode) {
++    // Nothing of Connection Assist exists in direct mode: it is not even made.
++    // Asking for it here also makes it follow Tor from the first page on.
++    const ConnectionAssistController::Status assist =
++        ConnectionAssistController::Get().GetStatus();
++    input.assist = ToHomeAssistStage(assist.stage);
++    input.phase = ParseBootstrapPhase(assist.bootstrap.tag);
++  }
++  const HomeStatus home = ComputeHomeStatus(input);
+   base::DictValue result;
+   result.Set("kind", HomeStatusKindName(home.kind));
+   result.Set("text", StatusText(home));
++  // The link to Connection Assist in the settings. It only opens the settings,
++  // where the notice and the click that start an assist are.
++  result.Set("assist", home.show_assist_link);
+   CallJavascriptFunction("davidiumHome.setStatus", result);
+ }
+ 
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h
+@@ -14,8 +14,11 @@ namespace davidium {
+ 
+ // Answers the home page's "getTorStatus" message with what the browser already
+ // knows: whether it was started in direct mode, and the state of the bundled
+-// Tor client (TorService). It reads Tor's own log and the control port on this
+-// computer; it does not send anything to the network.
++// Tor client (TorService) and the stage of Connection Assist
++// (ConnectionAssistController, read only). It reads Tor's own log and the
++// control port on this computer; it does not send anything to the network, and
++// it never starts a Connection Assist attempt (that is the settings page's
++// click, after its notice).
+ class DavidiumHomeHandler : public content::WebUIMessageHandler {
+  public:
+   DavidiumHomeHandler();
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+@@ -6,33 +6,53 @@
+ 
+ namespace davidium {
+ 
+-HomeStatus ComputeHomeStatus(bool direct_mode,
+-                             HomeTorRunState state,
+-                             int bootstrap_percent) {
++namespace {
++
++// Tor is not usable before 100, so never show more than 99.
++int ClampPercent(int bootstrap_percent) {
++  return bootstrap_percent < 0    ? 0
++         : bootstrap_percent > 99 ? 99
++                                  : bootstrap_percent;
++}
++
++}  // namespace
++
++HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
+   HomeStatus status;
+-  if (direct_mode) {
++  if (input.direct_mode) {
+     status.kind = HomeStatusKind::kDirect;
+     return status;
+   }
+-  switch (state) {
+-    case HomeTorRunState::kFailed:
+-      status.kind = HomeStatusKind::kFailed;
++  if (input.state == HomeTorRunState::kRunning &&
++      input.bootstrap_percent >= 100) {
++    status.kind = HomeStatusKind::kConnected;
++    return status;
++  }
++  switch (input.assist) {
++    case HomeAssistStage::kOffline:
++      status.kind = HomeStatusKind::kOffline;
++      status.show_assist_link = true;
+       return status;
+-    case HomeTorRunState::kRunning:
+-      if (bootstrap_percent >= 100) {
+-        status.kind = HomeStatusKind::kConnected;
+-        return status;
+-      }
+-      break;
+-    case HomeTorRunState::kStopped:
+-    case HomeTorRunState::kStarting:
++    case HomeAssistStage::kCouldNotConnect:
++      status.kind = HomeStatusKind::kCouldNotConnect;
++      status.show_assist_link = true;
++      return status;
++    case HomeAssistStage::kAttempt:
++      status.kind = HomeStatusKind::kTryingBridge;
++      status.percent = ClampPercent(input.bootstrap_percent);
++      status.phase = input.phase;
++      status.show_assist_link = true;
++      return status;
++    case HomeAssistStage::kNone:
+       break;
+   }
++  if (input.state == HomeTorRunState::kFailed) {
++    status.kind = HomeStatusKind::kFailed;
++    return status;
++  }
+   status.kind = HomeStatusKind::kConnecting;
+-  // Tor is not usable before 100, so never show more than 99.
+-  status.percent = bootstrap_percent < 0    ? 0
+-                   : bootstrap_percent > 99 ? 99
+-                                            : bootstrap_percent;
++  status.percent = ClampPercent(input.bootstrap_percent);
++  status.phase = input.phase;
+   return status;
+ }
+ 
+@@ -46,6 +66,12 @@ const char* HomeStatusKindName(HomeStatusKind kind) {
+       return "connecting";
+     case HomeStatusKind::kFailed:
+       return "failed";
++    case HomeStatusKind::kCouldNotConnect:
++      return "blocked";
++    case HomeStatusKind::kOffline:
++      return "offline";
++    case HomeStatusKind::kTryingBridge:
++      return "assist";
+   }
+   return "connecting";
+ }
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+@@ -5,15 +5,25 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
+ #define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
+ 
+-// What the davidium home page says about Tor. Plain C++ with no dependencies, so
+-// it can be tested without building the browser. The inputs come from what the
+-// browser already knows (TorService::Status and the direct-mode switch): the
+-// page never probes the network.
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h"
++
++// What the davidium home page says about Tor. Plain C++ with no dependencies,
++// so it can be tested without building the browser. The inputs come from what
++// the browser already knows (TorService::Status and the direct-mode switch):
++// the page never probes the network.
+ //
+ // Tor Browser's about:tor shows no connection state of its own (it shows a
+ // "your connection to Tor is not managed by Tor Browser" box only when Tor was
+ // not started by the browser; browser/components/abouttor/content/aboutTor.js,
+ // MessageArea). davidium starts Tor itself and says whether it is ready.
++//
++// When Tor cannot connect the page says so and links to Connection Assist in
++// the settings (chrome://settings/system), where the notice and the click that
++// start an assist happen. The page never starts one. Tor Browser's start page
++// while Tor is not connected is about:torconnect, which shows the same stages
++// (browser/components/torconnect/content/aboutTorConnect.js, updateStage(), and
++// the Connection Assist banner of about:preferences#connection,
++// browser/components/torpreferences/widgets/tor-connection-assist-banner.mjs).
+ 
+ namespace davidium {
+ 
+@@ -25,6 +35,19 @@ enum class HomeTorRunState {
+   kFailed,
+ };
+ 
++// Mirrors davidium::AssistStage (chrome/browser/davidium/connection_assist.h)
++// without Start and Bootstrapped: kNone is both.
++enum class HomeAssistStage {
++  kNone,
++  // The operating system says there is no network.
++  kOffline,
++  // Tor failed to connect: the stages that Connection Assist's panel shows
++  // (ChooseRegion, RegionNotFound, ConfirmRegion and FinalError).
++  kCouldNotConnect,
++  // An assist attempt is running.
++  kAttempt,
++};
++
+ enum class HomeStatusKind {
+   // Direct (no-Tor) mode: Tor is off.
+   kDirect,
+@@ -34,19 +57,39 @@ enum class HomeStatusKind {
+   kConnecting,
+   // Tor could not start, or died.
+   kFailed,
++  // Tor could not connect to the Tor network, and Connection Assist can help.
++  kCouldNotConnect,
++  // There is no network. Tor keeps trying by itself.
++  kOffline,
++  // Connection Assist is trying bridges. See `HomeStatus::percent`.
++  kTryingBridge,
++};
++
++struct HomeStatusInput {
++  bool direct_mode = false;
++  HomeTorRunState state = HomeTorRunState::kStopped;
++  // Tor's own "Bootstrapped N%" figure. Tor can be used once it reached 100.
++  int bootstrap_percent = 0;
++  // The phase Tor is in; kUnknown if it has not said, or is not known.
++  BootstrapPhase phase = BootstrapPhase::kUnknown;
++  HomeAssistStage assist = HomeAssistStage::kNone;
+ };
+ 
+ struct HomeStatus {
+   HomeStatusKind kind = HomeStatusKind::kConnecting;
+-  // 0 to 99 for kConnecting, otherwise 0.
++  // 0 to 99 for kConnecting and kTryingBridge, otherwise 0.
+   int percent = 0;
++  // The phase to say in words; only for kConnecting and kTryingBridge.
++  BootstrapPhase phase = BootstrapPhase::kUnknown;
++  // Whether the page shows the link to Connection Assist: kCouldNotConnect,
++  // kOffline and kTryingBridge.
++  bool show_assist_link = false;
+ };
+ 
+-// `bootstrap_percent` is Tor's own "Bootstrapped N%" figure. Tor can be used
+-// once it reached 100.
+-HomeStatus ComputeHomeStatus(bool direct_mode,
+-                             HomeTorRunState state,
+-                             int bootstrap_percent);
++// Direct mode wins, then Tor at 100%, then the Connection Assist stage (a Tor
++// that is restarting for an attempt is still "could not connect"), then a Tor
++// that failed to start, then plain connecting.
++HomeStatus ComputeHomeStatus(const HomeStatusInput& input);
+ 
+ // The name the page's script uses for `kind`.
+ const char* HomeStatusKindName(HomeStatusKind kind);
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+@@ -9,43 +9,137 @@
+ namespace davidium {
+ namespace {
+ 
++HomeStatusInput Input(bool direct_mode,
++                      HomeTorRunState state,
++                      int percent,
++                      HomeAssistStage assist = HomeAssistStage::kNone,
++                      BootstrapPhase phase = BootstrapPhase::kUnknown) {
++  HomeStatusInput input;
++  input.direct_mode = direct_mode;
++  input.state = state;
++  input.bootstrap_percent = percent;
++  input.assist = assist;
++  input.phase = phase;
++  return input;
++}
++
+ TEST(DavidiumHomeStatusTest, DirectModeAlwaysSaysTorIsOff) {
+   for (HomeTorRunState state :
+        {HomeTorRunState::kStopped, HomeTorRunState::kStarting,
+         HomeTorRunState::kRunning, HomeTorRunState::kFailed}) {
+     for (int percent : {0, 50, 100}) {
+-      const HomeStatus status = ComputeHomeStatus(true, state, percent);
+-      EXPECT_EQ(HomeStatusKind::kDirect, status.kind);
+-      EXPECT_EQ(0, status.percent);
++      // Even a stage that Connection Assist could not have in direct mode adds
++      // nothing: no banner, no link, no words about a phase.
++      for (HomeAssistStage assist :
++           {HomeAssistStage::kNone, HomeAssistStage::kOffline,
++            HomeAssistStage::kCouldNotConnect, HomeAssistStage::kAttempt}) {
++        const HomeStatus status = ComputeHomeStatus(
++            Input(true, state, percent, assist, BootstrapPhase::kConnPt));
++        EXPECT_EQ(HomeStatusKind::kDirect, status.kind);
++        EXPECT_EQ(0, status.percent);
++        EXPECT_EQ(BootstrapPhase::kUnknown, status.phase);
++        EXPECT_FALSE(status.show_assist_link);
++      }
+     }
+   }
+ }
+ 
+ TEST(DavidiumHomeStatusTest, ConnectedOnlyWhenRunningAndBootstrapped) {
+-  EXPECT_EQ(HomeStatusKind::kConnected,
+-            ComputeHomeStatus(false, HomeTorRunState::kRunning, 100).kind);
+-  EXPECT_EQ(HomeStatusKind::kConnecting,
+-            ComputeHomeStatus(false, HomeTorRunState::kRunning, 99).kind);
++  EXPECT_EQ(
++      HomeStatusKind::kConnected,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 100)).kind);
++  EXPECT_EQ(
++      HomeStatusKind::kConnecting,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 99)).kind);
+   // A stale 100% from the log does not count when Tor is starting again.
+-  EXPECT_EQ(HomeStatusKind::kConnecting,
+-            ComputeHomeStatus(false, HomeTorRunState::kStarting, 100).kind);
+-  EXPECT_EQ(HomeStatusKind::kConnecting,
+-            ComputeHomeStatus(false, HomeTorRunState::kStopped, 100).kind);
++  EXPECT_EQ(
++      HomeStatusKind::kConnecting,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kStarting, 100)).kind);
++  EXPECT_EQ(
++      HomeStatusKind::kConnecting,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kStopped, 100)).kind);
+ }
+ 
+ TEST(DavidiumHomeStatusTest, FailedWinsOverProgress) {
+   const HomeStatus status =
+-      ComputeHomeStatus(false, HomeTorRunState::kFailed, 80);
++      ComputeHomeStatus(Input(false, HomeTorRunState::kFailed, 80));
+   EXPECT_EQ(HomeStatusKind::kFailed, status.kind);
+   EXPECT_EQ(0, status.percent);
++  EXPECT_FALSE(status.show_assist_link);
+ }
+ 
+ TEST(DavidiumHomeStatusTest, ProgressIsClamped) {
+-  EXPECT_EQ(45, ComputeHomeStatus(false, HomeTorRunState::kRunning, 45).percent);
+-  EXPECT_EQ(0, ComputeHomeStatus(false, HomeTorRunState::kStarting, -3).percent);
+-  EXPECT_EQ(99,
+-            ComputeHomeStatus(false, HomeTorRunState::kStarting, 250).percent);
+-  EXPECT_EQ(0, ComputeHomeStatus(false, HomeTorRunState::kRunning, 100).percent);
++  EXPECT_EQ(
++      45,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 45)).percent);
++  EXPECT_EQ(
++      0,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kStarting, -3)).percent);
++  EXPECT_EQ(
++      99,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kStarting, 250)).percent);
++  EXPECT_EQ(
++      0,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 100)).percent);
++}
++
++TEST(DavidiumHomeStatusTest, ConnectingCarriesThePhase) {
++  const HomeStatus status = ComputeHomeStatus(
++      Input(false, HomeTorRunState::kRunning, 40, HomeAssistStage::kNone,
++            BootstrapPhase::kLoadingStatus));
++  EXPECT_EQ(HomeStatusKind::kConnecting, status.kind);
++  EXPECT_EQ(BootstrapPhase::kLoadingStatus, status.phase);
++  EXPECT_FALSE(status.show_assist_link);
++  // No phase known: percentage only.
++  EXPECT_EQ(
++      BootstrapPhase::kUnknown,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 40)).phase);
++  // Connected and failed say nothing about a phase.
++  EXPECT_EQ(
++      BootstrapPhase::kUnknown,
++      ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 100,
++                              HomeAssistStage::kNone, BootstrapPhase::kDone))
++          .phase);
++}
++
++TEST(DavidiumHomeStatusTest, CouldNotConnectLinksToConnectionAssist) {
++  for (HomeTorRunState state :
++       {HomeTorRunState::kStopped, HomeTorRunState::kStarting,
++        HomeTorRunState::kRunning, HomeTorRunState::kFailed}) {
++    const HomeStatus status = ComputeHomeStatus(
++        Input(false, state, 30, HomeAssistStage::kCouldNotConnect));
++    EXPECT_EQ(HomeStatusKind::kCouldNotConnect, status.kind);
++    EXPECT_TRUE(status.show_assist_link);
++    EXPECT_EQ(0, status.percent);
++  }
++}
++
++TEST(DavidiumHomeStatusTest, OfflineLinksToConnectionAssist) {
++  const HomeStatus status = ComputeHomeStatus(
++      Input(false, HomeTorRunState::kRunning, 10, HomeAssistStage::kOffline));
++  EXPECT_EQ(HomeStatusKind::kOffline, status.kind);
++  EXPECT_TRUE(status.show_assist_link);
++}
++
++TEST(DavidiumHomeStatusTest, AnAttemptShowsProgressAndTheLink) {
++  const HomeStatus status = ComputeHomeStatus(
++      Input(false, HomeTorRunState::kStarting, 120, HomeAssistStage::kAttempt,
++            BootstrapPhase::kConnPt));
++  EXPECT_EQ(HomeStatusKind::kTryingBridge, status.kind);
++  EXPECT_EQ(99, status.percent);
++  EXPECT_EQ(BootstrapPhase::kConnPt, status.phase);
++  EXPECT_TRUE(status.show_assist_link);
++}
++
++TEST(DavidiumHomeStatusTest, ConnectedWinsOverAStaleAssistStage) {
++  for (HomeAssistStage assist :
++       {HomeAssistStage::kOffline, HomeAssistStage::kCouldNotConnect,
++        HomeAssistStage::kAttempt}) {
++    const HomeStatus status =
++        ComputeHomeStatus(Input(false, HomeTorRunState::kRunning, 100, assist));
++    EXPECT_EQ(HomeStatusKind::kConnected, status.kind);
++    EXPECT_FALSE(status.show_assist_link);
++  }
+ }
+ 
+ TEST(DavidiumHomeStatusTest, KindNames) {
+@@ -53,6 +147,9 @@ TEST(DavidiumHomeStatusTest, KindNames) {
+   EXPECT_STREQ("connected", HomeStatusKindName(HomeStatusKind::kConnected));
+   EXPECT_STREQ("connecting", HomeStatusKindName(HomeStatusKind::kConnecting));
+   EXPECT_STREQ("failed", HomeStatusKindName(HomeStatusKind::kFailed));
++  EXPECT_STREQ("blocked", HomeStatusKindName(HomeStatusKind::kCouldNotConnect));
++  EXPECT_STREQ("offline", HomeStatusKindName(HomeStatusKind::kOffline));
++  EXPECT_STREQ("assist", HomeStatusKindName(HomeStatusKind::kTryingBridge));
+ }
+ 
+ }  // namespace
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc
+@@ -67,6 +67,7 @@ DavidiumHomeUI::DavidiumHomeUI(content::WebUI* web_ui)
+       {"onionizeLabel", IDS_DAVIDIUM_HOME_ONIONIZE_LABEL},
+       {"onionizeTitle", IDS_DAVIDIUM_HOME_ONIONIZE_TITLE},
+       {"intro", IDS_DAVIDIUM_HOME_INTRO},
++      {"assistLink", IDS_DAVIDIUM_HOME_ASSIST_LINK},
+   };
+   source->AddLocalizedStrings(kStrings);
+ 
