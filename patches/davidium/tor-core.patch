@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1009,6 +1009,12 @@ source_set("core") {
+@@ -1011,6 +1011,12 @@ source_set("core") {
      "chrome_browser_interface_binders_webui.h",
      "chrome_browser_interface_binders_webui_parts_features.cc",
      "chrome_browser_main.cc",
@@ -1674,7 +1674,7 @@ new file mode 100644
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
-@@ -2641,6 +2641,7 @@ test("unit_tests") {
+@@ -2472,6 +2472,7 @@ test("unit_tests") {
      # flag-metadata.json is analyzed by AboutFlagsTest, so this dependency is
      # needed to re-run unit_tests on changes to that file. Likewise for
      # flag-never-expire-list.json.

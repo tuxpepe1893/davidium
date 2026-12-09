@@ -10,7 +10,7 @@ diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/p
  #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
  #include "chrome/browser/dom_distiller/profile_utils.h"
  #include "chrome/browser/download/chrome_download_manager_delegate.h"
-@@ -426,7 +427,7 @@ void ProfileImpl::RegisterProfilePrefs(
+@@ -432,7 +433,7 @@ void ProfileImpl::RegisterProfilePrefs(
  #else
    uint32_t home_page_flags = user_prefs::PrefRegistrySyncable::SYNCABLE_PREF;
  #endif
