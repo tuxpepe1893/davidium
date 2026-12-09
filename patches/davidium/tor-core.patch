@@ -1652,3 +1652,90 @@ new file mode 100644
 +}  // namespace davidium
 +
 +#endif  // CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -15,6 +15,7 @@
+ #include <memory>
+ #include <ranges>
+ #include <set>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+@@ -58,6 +59,7 @@
+ #include "base/rand_util.h"
+ #include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/supports_user_data.h"
+@@ -1441,6 +1443,21 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+                        : base::StrCat({existing_values, ",", new_value}));
+ }
+ 
++// davidium: true when the comma-separated switch `switch_name` already holds
++// `value` as one of its items.
++bool CommaSeparatedSwitchHasValue(const base::CommandLine& command_line,
++                                  const std::string& switch_name,
++                                  std::string_view value) {
++  const std::string values = command_line.GetSwitchValueASCII(switch_name);
++  for (std::string_view item : base::SplitStringPiece(
++           values, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (item == value) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ size_t GetOutermostMainFrameCountForFastShutdown(RenderProcessHost* process) {
+   std::set<RenderFrameHost*> outermost_main_frames;
+   process->ForEachRenderFrameHost(
+@@ -3871,7 +3888,19 @@ void RenderProcessHostImpl::AppendRendererCommandLine(
+   // Now send any options from our own command line we want to propagate.
+   const base::CommandLine& browser_command_line =
+       *base::CommandLine::ForCurrentProcess();
++  // davidium: the embedder may already have put --jitless in --js-flags
++  // (Safer and Safest security levels) and copying the browser's own
++  // --js-flags below replaces the whole value, so put --jitless back if the
++  // copy dropped it.
++  const bool embedder_jitless = CommaSeparatedSwitchHasValue(
++      *command_line, blink::switches::kJavaScriptFlags, "--jitless");
+   PropagateBrowserCommandLineToRenderer(browser_command_line, command_line);
++  if (embedder_jitless &&
++      !CommaSeparatedSwitchHasValue(
++          *command_line, blink::switches::kJavaScriptFlags, "--jitless")) {
++    AppendToCommaSeparatedSwitch(
++        command_line, blink::switches::kJavaScriptFlags, "--jitless");
++  }
+ 
+   // Pass on the browser locale.
+   const base::i18n::LanguageTag locale =
+@@ -3886,11 +3915,23 @@ void RenderProcessHostImpl::AppendRendererCommandLine(
+   }
+ 
+   if (IsJitDisabled()) {
++    // davidium: at the Safer and Safest security levels the embedder has
++    // already put --jitless in --js-flags (AppendExtraCommandLineSwitches()
++    // above), and WebAssembly must stay off there: V8 installs the
++    // WebAssembly object in jitless mode only when --wasm_jitless (the
++    // DrumBrake interpreter) is also set (v8/src/wasm/wasm-js.cc, expose_wasm).
++    // So do not add --wasm_jitless to a renderer that is already jitless.
++    // Without --jitless (the Standard level) this is Chromium's behaviour.
++    const bool already_jitless = CommaSeparatedSwitchHasValue(
++        *command_line, blink::switches::kJavaScriptFlags, "--jitless");
++
+     AppendToCommaSeparatedSwitch(
+         command_line, blink::switches::kJavaScriptFlags, "--jitless");
+ 
+-    AppendToCommaSeparatedSwitch(
+-        command_line, blink::switches::kJavaScriptFlags, "--wasm_jitless");
++    if (!already_jitless) {
++      AppendToCommaSeparatedSwitch(
++          command_line, blink::switches::kJavaScriptFlags, "--wasm_jitless");
++    }
+   } else if (AreV8OptimizationsDisabled()) {
+     AppendToCommaSeparatedSwitch(command_line,
+                                  blink::switches::kJavaScriptFlags,

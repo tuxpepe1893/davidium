@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3944,6 +3944,87 @@
+@@ -3945,6 +3945,87 @@
        <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC" desc="Explains how to enter bridge addresses.">
          One bridge per line, like: obfs4 192.0.2.1:443 FINGERPRINT cert=KEY iat-mode=0
        </message>

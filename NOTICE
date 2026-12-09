@@ -469,6 +469,22 @@ bundled components is added by patches/davidium/credits.patch
    projects/moat-settings and projects/tor-expert-bundle/pt_config.json),
    rdsys (doc/moat.md, read only) and rdsys-admin (conf/circumvention.json,
    item n).
+   The patches of wave 5B-4b (connection-assist-core,
+   connection-assist-controller, connection-assist-ui-home and
+   connection-assist-ui-settings) cite these further files of the same
+   branch. They were found on 2026-12-09 by reading the added lines of those
+   four patches and the files named below on the branch:
+     toolkit/modules/ (TorConnect.sys.mjs, TorSettings.sys.mjs and
+       TorStrings.sys.mjs, as above)
+     browser/components/torconnect/ (content/aboutTorConnect.js and
+       TorConnectParent.sys.mjs)
+     browser/components/torpreferences/ (config/connection.mjs, as above,
+       and widgets/tor-connection-assist-banner.mjs)
+     toolkit/components/mozintl/mozIntl.sys.mjs (compared with ICU's region
+       table, not copied)
+     toolkit/torbutton/chrome/locale/en-US/ (torConnect.properties and
+       torlauncher.properties, the files that TorStrings.sys.mjs reads)
+     toolkit/locales/en-US/toolkit/global/tor-browser.ftl (as above)
    Read but not copied: toolkit/components/antitracking/StripOnShareLists/
    LGPL/StripOnShareLGPL.json (LGPL; it is left out, see item f).
    A patch that cites another file should be added here when it lands.
@@ -683,6 +699,80 @@ bundled components is added by patches/davidium/credits.patch
        constant array; no file of it is bundled. In the patches of wave 5B-4a
        only a unit test (moat_json_unittest.cc) reads the array; Connection
        Assist (wave 5B-4b) uses it for its list of frequent regions.
+    o. Connection Assist (wave 5B-4b: connection-assist-core.patch,
+       connection-assist-controller.patch, connection-assist-ui-home.patch
+       and connection-assist-ui-settings.patch). The code is davidium's own
+       re-implementation (BSD-3-Clause), in new C++ and TypeScript files, of
+       toolkit/modules/TorConnect.sys.mjs (the stages and errors, the walk
+       through the list of bridges that Moat sends, the reset when the bridge
+       settings change), of the pages and the location list of
+       browser/components/torconnect/content/aboutTorConnect.js and of the
+       banner of browser/components/torpreferences/config/connection.mjs and
+       widgets/tor-connection-assist-banner.mjs. No code of them is copied.
+       What is taken from the location list is a rule, not data: a group
+       "Frequently selected locations" (the eight codes of item n) and a
+       group "Other locations", both sorted by the localized name, with
+       "Automatic" or an empty "Select Country or Region" as the first
+       option (aboutTorConnect.js, setRegionOptions() and
+       showLocationForm()). The names come from ICU, which Chromium bundles
+       (connection_assist_regions.cc, third_party/icu); the table of regions
+       of toolkit/components/mozintl/mozIntl.sys.mjs was compared, not
+       copied. The same goes for the tags of Tor's bootstrap phases in
+       chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc,
+       which are Tor's own words, in the order of TorStrings.sys.mjs, plus
+       the four tags of getLocalizedStatus() in aboutTorConnect.js.
+       English strings, MPL-2.0 (Copyright (c) 2021-2022, The Tor Project,
+       Inc., and Mozilla contributors), with "Tor Browser" replaced by the
+       product name where it occurs. They were compared string by string
+       with the files of the branch on 2026-12-09:
+        - chrome/app/settings_strings.grdp (connection-assist-ui-settings.
+          patch): 30 of the 40 new IDS_SETTINGS_DAVIDIUM_ASSIST_* messages.
+          Twenty-seven are strings of toolkit/torbutton/chrome/locale/en-US/
+          torConnect.properties (noInternet, noInternetDescription,
+          couldNotConnect, assistDescription, configureConnection,
+          tryingBridge, tryingBridgeAgain, errorLocation,
+          errorLocationDescription, isLocationCorrect,
+          isLocationCorrectDescription, finalError, finalErrorDescription,
+          unblockInternetIn, automatic, selectCountryRegion,
+          frequentLocations, otherLocations, tryBridge, tryAgain,
+          torConfigure, restartTorBrowser, offline, torBootstrapFailed,
+          cannotDetermineCountry, noSettingsForCountry and
+          autoBootstrappingAllFailed). IDS_SETTINGS_DAVIDIUM_ASSIST_BANNER
+          is tor-bridges-connection-assist-message of tor-browser.ftl, with
+          the link replaced by the placeholder %S ("Connection Assist" is
+          the name of the feature). _ERROR_BOOTSTRAP_DETAILS is
+          torlauncher.tor_bootstrap_failed_details and
+          _CONNECTED_HEADING is torlauncher.bootstrapStatus.done of
+          torlauncher.properties. The other ten messages are davidium's own:
+          IDS_SETTINGS_DAVIDIUM_ASSIST_LINK (only the name of the feature,
+          which is also the link text inside the banner string), the four
+          failures that the browser itself finds (_ERROR_PT_CONFIG,
+          _ERROR_TOR_FAILED, _ERROR_COMMIT_FAILED and _ERROR_GENERIC),
+          _UNAVAILABLE, _LOOKING_UP, _ENTRY (the bridge counter), _SAVED and
+          _NOT_SAVED. The desc attribute of each Tor Browser message names
+          its source and the license, and a comment above the block says so.
+        - chrome/app/davidium_home_strings.grdp
+          (connection-assist-ui-home.patch): the 26
+          IDS_DAVIDIUM_BOOTSTRAP_PHASE_* messages (the 25 phases and "done" of
+          torlauncher.bootstrapStatus.* in torlauncher.properties, which
+          TorStrings.sys.mjs reads), the nine
+          IDS_DAVIDIUM_BOOTSTRAP_REASON_* messages
+          (torlauncher.bootstrapWarning.*), and IDS_DAVIDIUM_HOME_STATUS_
+          BLOCKED, _OFFLINE and _TRYING_BRIDGE (couldNotConnect, noInternet
+          and tryingBridge of torConnect.properties). The header of the
+          .grdp names these sources. The bracket that adds the phase to the
+          status line, the link text and the other status lines are
+          davidium's own.
+       Both properties files have the Mozilla Public License notice and
+       "Copyright (c) 2022, The Tor Project, Inc." as their header.
+       The region codes of the first group come from rdsys-admin
+       (BSD-3-Clause, item n). Its license text is
+       third_party/davidium_credits/LICENSE.rdsys-admin
+       (patches/davidium/credits.patch), shown at chrome://credits,
+       the same text as the file LICENSE of that commit (sha256
+       5ae9b65f71d7fff6956721bf5dd56d925445bdbb1360a3f4bc35a9a7f8ef790a).
+       No other file of Tor Browser, Firefox or rdsys-admin is copied for
+       Connection Assist.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
@@ -1246,6 +1336,15 @@ ship with it.
        and the plain build output, which has none, cannot make that
        request. The behaviour follows toolkit/modules/
        DomainFrontedRequests.sys.mjs of Tor Browser (section 5, item n).
+    f. Use by Connection Assist (patches/davidium/connection-assist-
+       controller.patch, through the same chrome/browser/davidium/moat_pt.cc).
+       The "Try a Bridge" and "Try Again" buttons of Connection Assist ask
+       the Tor Project's bridge service for bridges in the same way as item
+       e, and start the same lyrebird as a separate process, only after the
+       user has clicked the button and OK on the same notice, and never in
+       direct mode. The bridges that the service sends are then tried
+       through Tor's own use of lyrebird and the other transports of this
+       section, like the built-in bridges. No program or file is added.
 
 
 6.6 en-US spell-check dictionary (Flatpak and Docker image)

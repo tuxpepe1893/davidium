@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -4025,6 +4025,127 @@
+@@ -4026,6 +4026,127 @@
        <message name="IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED" desc="Shown when the bridges that were requested could not be saved.">
          The requested bridges could not be saved.
        </message>
@@ -386,7 +386,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
    protected accessor davidiumConnectionBusy_: boolean = false;
    // The keys saved for onion sites. Loaded when the page opens, after each
    // removal, and by the timer only to retry a failed load once Tor runs.
-@@ -143,6 +175,36 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -143,6 +175,33 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
    // request of an earlier dialog is ignored.
    private davidiumMoatSession_: number = 0;
  
@@ -415,15 +415,12 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  protected accessor davidiumAssistError_: string = '';
 +  // After an attempt made Tor connect: whether the bridge was saved.
 +  protected accessor davidiumAssistDone_: ''|'saved'|'notSaved' = '';
-+  // The stage an attempt began in, for its heading ("Trying one more time…"
-+  // after the user chose a location). '' when the page did not see it begin.
-+  private davidiumAssistBeginStage_: DavidiumAssistStage|'' = '';
 +  private davidiumAssistUrlHandled_: boolean = false;
 +
    private accessor hardwareAccelerationModeEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
    // <if expr="is_win">
-@@ -162,6 +224,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -162,6 +221,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      this.davidiumRefreshTimer_ =
          window.setInterval(() => this.refreshDavidiumState_(), 2000);
  
@@ -440,7 +437,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
      this.mirrorPrefs({
        'hardware_acceleration_mode.enabled':
            'hardwareAccelerationModeEnabledPref_',
-@@ -225,10 +297,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -225,10 +294,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      }
      switch (state.torState) {
        case 'running':
@@ -454,7 +451,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
        case 'starting':
          return loadTimeData.getString('davidiumTorStarting');
        case 'failed':
-@@ -298,6 +372,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -298,6 +369,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
          structuredClone(this.davidiumConnection_);
      change(connection);
      this.davidiumConnection_ = connection;
@@ -462,7 +459,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
      this.davidiumConnectionErrors_ = [];
      this.davidiumConnectionSaved_ = false;
    }
-@@ -442,6 +517,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -442,6 +514,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
          ...this.davidiumConnection_,
          ...result.settings,
        };
@@ -470,7 +467,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
        this.davidiumConnectionSaved_ = true;
        this.refreshDavidiumState_();
      }
-@@ -719,14 +795,530 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -719,14 +792,524 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
        return;
      }
      const savedBridges = result.settings.bridges;
@@ -510,13 +507,6 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +    this.davidiumAssistRegion_ = null;
 +    this.davidiumAssistNotice_ = false;
 +    this.davidiumAssistError_ = '';
-+    if (next.stage === 'Bootstrapping') {
-+      this.davidiumAssistBeginStage_ =
-+          prev && !prev.directMode && prev.stage &&
-+              DAVIDIUM_ASSIST_FORM_STAGES.includes(prev.stage) ?
-+          prev.stage :
-+          '';
-+    }
 +    if (prev?.stage === 'Bootstrapping' && next.stage === 'Bootstrapped') {
 +      // The attempt made Tor connect, and Connection Assist wrote the bridge to
 +      // the settings (or could not): show the settings as they are now.
@@ -672,8 +662,8 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +        return loadTimeData.getString('davidiumAssistFinalHeading');
 +      case 'Bootstrapping':
 +        return loadTimeData.getString(
-+            this.davidiumAssistBeginStage_ === 'RegionNotFound' ||
-+                    this.davidiumAssistBeginStage_ === 'ConfirmRegion' ?
++            this.davidiumAssist_?.beginStage === 'RegionNotFound' ||
++                    this.davidiumAssist_?.beginStage === 'ConfirmRegion' ?
 +                'davidiumAssistTryingAgainHeading' :
 +                'davidiumAssistTryingHeading');
 +      case 'Bootstrapped':
@@ -710,8 +700,9 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +        return plain('davidiumAssistFinalDesc');
 +      case 'Bootstrapping':
 +        // Tor Browser shows the explanation of the stage the attempt began in
-+        // (aboutTorConnect.js, showBootstrapping()).
-+        switch (this.davidiumAssistBeginStage_) {
++        // (aboutTorConnect.js, showBootstrapping()); the browser says which
++        // that is (beginStage).
++        switch (this.davidiumAssist_?.beginStage) {
 +          case 'RegionNotFound':
 +            return withLink('davidiumAssistRegionNotFoundDesc');
 +          case 'ConfirmRegion':
@@ -1016,7 +1007,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
  }
  
  /**
-@@ -122,6 +127,99 @@ export interface DavidiumMoatCheckResult {
+@@ -122,6 +127,105 @@ export interface DavidiumMoatCheckResult {
    bridges?: string[];
  }
  
@@ -1070,6 +1061,12 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
 +  defaultRegion?: string;
 +  detectedRegion?: string;
 +  attemptRegion?: string;
++  /**
++   * While 'Bootstrapping': the stage the attempt began in ('ChooseRegion',
++   * 'RegionNotFound' or 'ConfirmRegion'), whose explanation the page keeps
++   * showing; 'Start' otherwise.
++   */
++  beginStage?: DavidiumAssistStage;
 +  step?: DavidiumAssistStep;
 +  /** The bridge of the list that Tor runs with (from 1) and the list's size. */
 +  entryIndex?: number;
@@ -1116,7 +1113,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
  export interface SystemPageBrowserProxy {
    /**
     * @return Whether hardware acceleration was enabled when the user
-@@ -167,6 +265,33 @@ export interface SystemPageBrowserProxy {
+@@ -167,6 +271,33 @@ export interface SystemPageBrowserProxy {
  
    /** The dialog was closed: stops the request and forgets the CAPTCHA. */
    davidiumMoatCancel(): void;
@@ -1150,7 +1147,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
  }
  
  export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
-@@ -221,6 +346,27 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+@@ -221,6 +352,27 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
      chrome.send('davidiumMoatCancel');
    }
  
@@ -1306,7 +1303,11 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
 --- a/chrome/browser/ui/webui/settings/system_handler.cc
 +++ b/chrome/browser/ui/webui/settings/system_handler.cc
-@@ -15,6 +15,7 @@
+@@ -12,9 +12,11 @@
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
  #include "base/values.h"
  #include "chrome/browser/browser_process.h"
  // davidium.h is in //chrome/browser:core, which depends on this target.
@@ -1314,7 +1315,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  #include "chrome/browser/davidium/davidium.h"  // nogncheck
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/moat_client.h"  // nogncheck
-@@ -22,6 +23,7 @@
+@@ -22,6 +24,7 @@
  #include "chrome/browser/davidium/onion_auth.h"  // nogncheck
  #include "chrome/browser/davidium/tor_connection_config.h"
  #include "chrome/browser/gpu/gpu_mode_manager.h"
@@ -1322,7 +1323,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  #include "content/public/browser/web_ui.h"
  #include "components/prefs/pref_service.h"
  #include "content/public/browser/web_ui_data_source.h"
-@@ -135,6 +137,99 @@ base::DictValue MoatFailure(const char* error) {
+@@ -135,6 +138,115 @@ base::DictValue MoatFailure(const char* error) {
  // The longest solution that is sent. The captcha has a few characters.
  constexpr size_t kMaxCaptchaSolutionLength = 64;
  
@@ -1340,6 +1341,12 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
 +      return "tryingBridges";
 +  }
 +  return "none";
++}
++
++// The words of Tor Browser for a bootstrap tag or reason, or, when it has none,
++// the string Tor sent (see AssistStateToDict()).
++std::u16string WordsOrRaw(std::u16string words, const std::string& raw) {
++  return words.empty() ? base::UTF8ToUTF16(raw) : std::move(words);
 +}
 +
 +// What the page is told about Connection Assist. The names are the ones of
@@ -1360,6 +1367,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
 +  state.Set("defaultRegion", status.default_region);
 +  state.Set("detectedRegion", status.detected_region);
 +  state.Set("attemptRegion", status.attempt_region);
++  state.Set("beginStage", davidium::AssistStageName(status.begin_stage));
 +  state.Set("step", AssistStepName(status.step));
 +  state.Set("entryIndex", static_cast<int>(status.entry_index));
 +  state.Set("entryCount", static_cast<int>(status.entry_count));
@@ -1367,15 +1375,24 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
 +  const davidium::TorService::BootstrapInfo& bootstrap = status.bootstrap;
 +  state.Set("progress", bootstrap.progress);
 +  state.Set("phaseText", davidium::BootstrapPhaseText(bootstrap.tag));
-+  // Where Tor got stuck, for "<step> failed (<reason>)". Only words that Tor
-+  // Browser has; an empty one makes the page say that Tor failed to connect.
-+  state.Set("failurePhaseText", bootstrap.failed ? davidium::BootstrapPhaseText(
-+                                                       bootstrap.failure.tag)
-+                                                 : std::u16string());
-+  state.Set("failureReasonText",
-+            bootstrap.failed
-+                ? davidium::BootstrapReasonText(bootstrap.failure.reason)
-+                : std::u16string());
++  // Where Tor got stuck, for "<step> failed (<reason>)". The words of Tor
++  // Browser when it has them; when it has none, the raw TAG and REASON that Tor
++  // sent, as Tor Browser shows them (aboutTorConnect.js:285,
++  // `bootstrapStatus[status] ?? status`, and :297-298,
++  // `bootstrapWarning[error.reason] ?? error.reason`). Both are values of
++  // Tor's control protocol, not its English text, and are bounded by the
++  // parser.
++  if (bootstrap.failed) {
++    state.Set("failurePhaseText",
++              WordsOrRaw(davidium::BootstrapPhaseText(bootstrap.failure.tag),
++                         bootstrap.failure.tag));
++    state.Set("failureReasonText",
++              WordsOrRaw(davidium::BootstrapReasonText(bootstrap.failure.reason),
++                         bootstrap.failure.reason));
++  } else {
++    state.Set("failurePhaseText", std::u16string());
++    state.Set("failureReasonText", std::u16string());
++  }
 +  return state;
 +}
 +
@@ -1422,7 +1439,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  }  // namespace
  
  SystemHandler::SystemHandler() = default;
-@@ -185,6 +280,26 @@ void SystemHandler::RegisterMessages() {
+@@ -185,6 +297,26 @@ void SystemHandler::RegisterMessages() {
        "davidiumMoatCancel",
        base::BindRepeating(&SystemHandler::HandleDavidiumMoatCancel,
                            base::Unretained(this)));
@@ -1449,7 +1466,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
    web_ui()->RegisterMessageCallback(
        "davidiumGetOnionKeys",
        base::BindRepeating(&SystemHandler::HandleDavidiumGetOnionKeys,
-@@ -212,6 +327,10 @@ void SystemHandler::OnDavidiumStatus(base::Value callback_id,
+@@ -212,6 +344,10 @@ void SystemHandler::OnDavidiumStatus(base::Value callback_id,
    state.Set("securityLevelAtStartup", davidium::GetStartupSecurityLevel());
    state.Set("exitMode", local_state->GetString(davidium::kExitModePref));
    state.Set("bootstrapPercent", status.bootstrap_percent);
@@ -1460,7 +1477,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
    state.Set("error", status.error);
    const char* tor_state = "stopped";
    switch (status.state) {
-@@ -333,6 +452,12 @@ void SystemHandler::HandleDavidiumSetConnection(const base::ListValue& args) {
+@@ -333,6 +469,12 @@ void SystemHandler::HandleDavidiumSetConnection(const base::ListValue& args) {
          ConnectionToDict(davidium::ReadConnectionSettings(local_state));
      base::DictValue normalized = ConnectionToDict(settings);
      if (stored != normalized) {
@@ -1473,7 +1490,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
        davidium::WriteConnectionSettings(local_state, settings);
        // Tor reads these from its torrc at start, so it is started again. This
        // is the same restart that a change of the exit country makes. Settings
-@@ -410,8 +535,11 @@ void SystemHandler::OnDavidiumOnionKeyRemoved(
+@@ -410,8 +552,11 @@ void SystemHandler::OnDavidiumOnionKeyRemoved(
  }
  
  void SystemHandler::OnJavascriptDisallowed() {
@@ -1486,7 +1503,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  }
  
  davidium::MoatClient& SystemHandler::moat_client() {
-@@ -567,4 +695,111 @@ void SystemHandler::HandleDavidiumMoatCancel(const base::ListValue& args) {
+@@ -567,4 +712,111 @@ void SystemHandler::HandleDavidiumMoatCancel(const base::ListValue& args) {
    CancelMoat();
  }
  

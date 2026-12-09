@@ -211,28 +211,16 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc b
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.cc
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h"
 +
-+#include <string>
-+
 +namespace davidium {
 +
 +namespace {
-+
-+std::string ToLowerAscii(std::string_view text) {
-+  std::string lower(text);
-+  for (char& c : lower) {
-+    if (c >= 'A' && c <= 'Z') {
-+      c = static_cast<char>(c - 'A' + 'a');
-+    }
-+  }
-+  return lower;
-+}
 +
 +struct PhaseName {
 +  const char* tag;
@@ -300,9 +288,10 @@ new file mode 100644
 +  if (tag.empty() || tag.size() > 32) {
 +    return BootstrapPhase::kUnknown;
 +  }
-+  const std::string lower = ToLowerAscii(tag);
++  // Exact, as Tor Browser's table lookup is (aboutTorConnect.js:285,
++  // bootstrapStatus[status]).
 +  for (const PhaseName& entry : kPhases) {
-+    if (lower == entry.tag) {
++    if (tag == entry.tag) {
 +      return entry.phase;
 +    }
 +  }
@@ -313,9 +302,10 @@ new file mode 100644
 +  if (reason.empty() || reason.size() > 32) {
 +    return BootstrapReason::kUnknown;
 +  }
-+  const std::string lower = ToLowerAscii(reason);
++  // Exact, as Tor Browser's table lookup is (aboutTorConnect.js:297-298,
++  // bootstrapWarning[error.reason]).
 +  for (const ReasonName& entry : kReasons) {
-+    if (lower == entry.reason) {
++    if (reason == entry.reason) {
 +      return entry.value;
 +    }
 +  }
@@ -327,7 +317,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h b/
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,94 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -351,11 +341,18 @@ new file mode 100644
 +//     getLocalizedStatus(): the four tags that Tor Browser maps onto another
 +//     phase (conn_dir, handshake_dir, conn_or, handshake_or).
 +//
-+// Differences: Tor Browser looks the reason up as Tor sends it (TorProvider
-+// .sys.mjs passes REASON through), but Tor writes it in capitals ("TIMEOUT")
-+// and the table's keys are lower case, so the word is found only for a reason
-+// that was already lower case. Both the tag and the reason are matched without
-+// regard to case here.
++// Both lookups are exact, as Tor Browser's are: a tag or a reason that differs
++// in any letter (case included) has no words. Tor Browser indexes the tables
++// with the string it was given (aboutTorConnect.js:285,
++// bootstrapStatus[status], and :297-298, bootstrapWarning[error.reason]); the
++// TAG and REASON reach it unchanged from the control port
++// (TorControlPort.sys.mjs #parseBootstrapStatus :1257-1275, and TorProvider
++// .sys.mjs #notifyBootstrapError :1030-1055). Where it finds no entry it shows
++// the raw string; here there are no words, and the caller falls back to the
++// percentage or to the plain "Tor failed" text. The status line quoted in
++// tor_control_parse.h:274 has REASON=TIMEOUT in capitals while the table's keys
++// are lower case, so a reason written that way is not found, here as in Tor
++// Browser (the lookup finds words only for a lower-case reason).
 +
 +namespace davidium {
 +
@@ -403,11 +400,13 @@ new file mode 100644
 +};
 +
 +// The phase of Tor's TAG ("conn_pt", "loading_status"), or kUnknown for a tag
-+// that Tor Browser has no words for and for the empty string. An unknown tag is
++// that Tor Browser has no words for (also one in another case) and for the
++// empty string. An unknown tag is
 +// never shown: the caller falls back to the percentage only.
 +BootstrapPhase ParseBootstrapPhase(std::string_view tag);
 +
-+// The failure reason of Tor's REASON ("TIMEOUT", "noroute"), or kUnknown.
++// The failure reason as Tor Browser's table has it ("timeout", "noroute"), or
++// kUnknown ("TIMEOUT" is unknown).
 +BootstrapReason ParseBootstrapReason(std::string_view reason);
 +
 +}  // namespace davidium
@@ -417,7 +416,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase_unit
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/webui/davidium_home/davidium_bootstrap_phase_unittest.cc
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,128 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -492,9 +491,13 @@ new file mode 100644
 +  EXPECT_EQ(BootstrapPhase::kApConn, ParseBootstrapPhase("handshake_or"));
 +}
 +
-+TEST(DavidiumBootstrapPhaseTest, CaseDoesNotMatter) {
-+  EXPECT_EQ(BootstrapPhase::kConnPt, ParseBootstrapPhase("CONN_PT"));
-+  EXPECT_EQ(BootstrapPhase::kLoadingKeys, ParseBootstrapPhase("Loading_Keys"));
++// aboutTorConnect.js:285: bootstrapStatus[status] is an exact lookup.
++TEST(DavidiumBootstrapPhaseTest, TagsAreMatchedExactly) {
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("CONN_PT"));
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("Loading_Keys"));
++  EXPECT_EQ(BootstrapPhase::kConnPt, ParseBootstrapPhase("conn_pt"));
++  // The aliases are exact as well.
++  EXPECT_EQ(BootstrapPhase::kUnknown, ParseBootstrapPhase("CONN_DIR"));
 +}
 +
 +TEST(DavidiumBootstrapPhaseTest, UnknownTagsHaveNoWords) {
@@ -521,13 +524,16 @@ new file mode 100644
 +  EXPECT_EQ(9u, seen.size());
 +}
 +
-+// Tor sends REASON in capitals; Tor Browser's table has lower-case keys.
-+TEST(DavidiumBootstrapPhaseTest, ReasonsFromTorAreInCapitals) {
-+  EXPECT_EQ(BootstrapReason::kTimeout, ParseBootstrapReason("TIMEOUT"));
-+  EXPECT_EQ(BootstrapReason::kConnectRefused,
-+            ParseBootstrapReason("CONNECTREFUSED"));
-+  EXPECT_EQ(BootstrapReason::kNoRoute, ParseBootstrapReason("NOROUTE"));
-+  EXPECT_EQ(BootstrapReason::kPtMissing, ParseBootstrapReason("PT_MISSING"));
++// aboutTorConnect.js:297-298: bootstrapWarning[error.reason] is an exact
++// lookup, and its keys are lower case. A REASON in capitals, as Tor writes it,
++// is not found there (Tor Browser then shows the raw string).
++TEST(DavidiumBootstrapPhaseTest, ReasonsAreMatchedExactly) {
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("TIMEOUT"));
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("CONNECTREFUSED"));
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("NOROUTE"));
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("PT_MISSING"));
++  EXPECT_EQ(BootstrapReason::kUnknown, ParseBootstrapReason("Timeout"));
++  EXPECT_EQ(BootstrapReason::kTimeout, ParseBootstrapReason("timeout"));
 +}
 +
 +TEST(DavidiumBootstrapPhaseTest, UnknownReasonsHaveNoWords) {

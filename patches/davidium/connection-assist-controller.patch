@@ -24,7 +24,7 @@ diff --git a/chrome/browser/davidium/connection_assist_controller.cc b/chrome/br
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_controller.cc
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,648 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -193,6 +193,7 @@ new file mode 100644
 +                               ? attempt_detected_
 +                               : state_.detected_region;
 +  status.attempt_region = state_.attempt_region;
++  status.begin_stage = state_.begin_stage;
 +  status.step = step_;
 +  if (state_.stage == AssistStage::kBootstrapping) {
 +    status.entry_index = step_ == Step::kTryingBridges ? entry_index_ + 1 : 0;
@@ -676,7 +677,7 @@ diff --git a/chrome/browser/davidium/connection_assist_controller.h b/chrome/bro
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_controller.h
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,315 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -810,6 +811,11 @@ new file mode 100644
 +    std::string detected_region;
 +    // While kBootstrapping: the region the attempt was started with.
 +    std::string attempt_region;
++    // While kBootstrapping: the stage the attempt began in (kChooseRegion,
++    // kRegionNotFound or kConfirmRegion), which says whose explanation a page
++    // shows while it runs (aboutTorConnect.js, showBootstrapping()) and where
++    // Cancel() goes back to. kStart otherwise.
++    AssistStage begin_stage = AssistStage::kStart;
 +
 +    // While kBootstrapping.
 +    Step step = Step::kNone;

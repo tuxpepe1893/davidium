@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3903,6 +3903,94 @@
+@@ -3904,6 +3904,94 @@
        <message name="IDS_SETTINGS_DAVIDIUM_EXIT_DESC" desc="Explains the exit node country drop-down.">
          By default Tor picks the exit node at random. Choosing a country limits exit nodes to that country, which can make connections slower and your traffic easier to recognize. If the country has no exit nodes, a random exit is used instead.
        </message>

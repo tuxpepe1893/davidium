@@ -14229,7 +14229,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
  Copyright: IPFire Project (data), The Tor Project, Inc. (conversion)
  Source of LICENSE.tor-geoip: the first 16 lines of src/config/geoip and the geoip passage
  of LICENSE in https://dist.torproject.org/tor-0.4.9.18.tar.gz, unchanged, and the license
-@@ -38,6 +94,111 @@ Local modifications: None.
+@@ -38,6 +94,135 @@ Local modifications: None.
  
  -------------------- DEPENDENCY DIVIDER --------------------
  
@@ -14285,8 +14285,11 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +The pluggable transport client of Tor Browser 16.0.4, unchanged, from its tor expert bundle
 +(https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/). Bundled as
 +tor/pluggable_transports/lyrebird in the Flatpak and in the Docker image. Tor starts it as a
-+separate process for the obfs4, meek, webtunnel and Snowflake bridges. It is built from the
-+tag 0.10.0 of the source above (Go modules vendored by tor-browser-build, tag
++separate process for the obfs4, meek, webtunnel and Snowflake bridges. The browser itself also
++starts it, as a separate process, for the meek request that asks the Tor Project's bridge
++service (Moat) for bridges when Tor is not connected ("Request bridges" and the "Try a Bridge"
++button of Connection Assist), only after a click and a notice, and never in direct mode. It is
++built from the tag 0.10.0 of the source above (Go modules vendored by tor-browser-build, tag
 +tbb-16.0.4-build2). The license file is the collection of the licenses of all Go modules compiled
 +into the program.
 +Copyright: The Tor Project; Yawning Angel; and the authors of the Go modules in the collection
@@ -14329,8 +14332,9 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +Description:
 +tor/pluggable_transports/pt_config.json, the file projects/tor-expert-bundle/pt_config.json of
 +tor-browser-build, unchanged: the transport lines for tor and Tor Browser's built-in bridge
-+lines. davidium reads it for the built-in bridges of the Connection settings. It has no
-+license or copyright header; the repository's license is taken to cover it.
++lines. davidium reads it for the built-in bridges of the Connection settings, and Connection
++Assist reads it for the bridge types it asks the Tor Project for. It has no license or copyright
++header; the repository's license is taken to cover it.
 +Copyright: The Tor Project, Inc.
 +Source of LICENSE.tor-browser-build: the file LICENSE at the tag tbb-16.0.4-build2 of
 +tor-browser-build, unchanged.
@@ -14338,10 +14342,30 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +
 +-------------------- DEPENDENCY DIVIDER --------------------
 +
++Name: rdsys-admin (region codes of Connection Assist)
++URL: https://gitlab.torproject.org/tpo/anti-censorship/rdsys-admin
++Version: commit 691bae90012b4fea3b8992ba47152aee36871503 (conf/circumvention.json)
++License: BSD-3-Clause
++License File: LICENSE.rdsys-admin
++Shipped: yes
++Security Critical: no
++Description:
++The eight country codes by, cn, eg, hk, ir, mm, ru and tm. They are the keys of
++conf/circumvention.json of rdsys-admin at the commit above, which tor-browser-build (tag
++tbb-16.0.4-build2, projects/moat-settings) uses to make Tor Browser's moat_countries.json, the
++list of the "Frequently selected locations" of Tor Browser's Connection Assist. davidium uses
++only the codes, as a constant array (kMoatCountries in chrome/browser/davidium/moat_json.h),
++for the same group of its own Connection Assist. No file of rdsys-admin is bundled.
++Copyright: The Tor Project, Inc.
++Source of LICENSE.rdsys-admin: the file LICENSE at the commit above of rdsys-admin, unchanged.
++Local modifications: None.
++
++-------------------- DEPENDENCY DIVIDER --------------------
++
  Name: NoScript 13.6.40
  URL: https://noscript.net/
  License: GPL-3.0-or-later
-@@ -55,13 +216,34 @@ header (ui/popup.css) in
+@@ -55,13 +240,34 @@ header (ui/popup.css) in
  https://github.com/hackademix/noscript/releases/download/13.6.40/noscript-13.6.40-chrome.zip
  (SHA256 191dafc07c2db72078be233fe7d03b27232cb053f55fe4f4057e885f5c6a807d), unchanged.
  Local modifications: docker/components/patches/noscript-davidium-security-level.patch (the
@@ -14378,7 +14402,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
  License File: LICENSE.ubol
  Shipped: yes
  Security Critical: no
-@@ -69,10 +251,12 @@ Description:
+@@ -69,10 +275,12 @@ Description:
  The uBlock Origin Lite browser extension, bundled as davidium-extensions/ubol. The
  version and the SHA256 of the zip file are pinned in docker/components.env of the
  davidium repository (UBOL_VERSION, UBOL_URL); this entry must be changed together with it.
@@ -14395,7 +14419,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
  Copyright: Raymond Hill
  Source: https://github.com/gorhill/uBlock
  Source of LICENSE.ubol: the files LICENSE.txt, lib/csstree/LICENSE,
-@@ -80,12 +264,115 @@ lib/codemirror/*.LICENSE, css/fonts/Inter/LICENSE.txt, lib/regexanalyzer/README.
+@@ -80,12 +288,115 @@ lib/codemirror/*.LICENSE, css/fonts/Inter/LICENSE.txt, lib/regexanalyzer/README.
  img/flags-of-the-world/README and the source file header (js/background.js) in
  https://github.com/uBlockOrigin/uBOL-home/releases/download/2026.1204.2038/uBOLite_2026.1204.2038.chromium.zip
  (SHA256 d50802f5ebbcd4b3a7d346f1e062e000db2bcf0557d9a314594383419d6038d4), unchanged.
@@ -14514,7 +14538,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
  URL: https://gitlab.torproject.org/tpo/applications/tor-browser
  Version: tor-browser-153.9.0esr-16.0-1
  License: MPL-2.0
-@@ -94,13 +381,19 @@ Shipped: yes
+@@ -94,13 +405,32 @@ Shipped: yes
  Security Critical: no
  Description:
  davidium follows Tor Browser's behavior (security levels, letterboxing, New Identity,
@@ -14534,10 +14558,23 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +address warning (crypto_address_matcher.cc), the English text of the onion error pages, the
 +security level descriptions and button, the crypto address warning, the Tor circuit and onion
 +authentication dialogs, the download warning, the canvas prompt and a few strings of the home
-+page and of the Connection settings, and the NoScript security-level policy tables
-+(docker/components/patches/noscript-davidium-security-level.patch). The repository file NOTICE,
-+section 5, lists each of them with the file and the branch. The Tor Browser name and logo are
-+not used.
++page and of the Connection settings (among them the English text of the "Request bridges"
++dialog and of the bridge rows, and, for Connection Assist, of its banner, its pages, its
++buttons and its failure reasons, and the words for Tor's bootstrap phases and failure reasons
++that the home page and the Connection settings show: toolkit/modules/TorStrings.sys.mjs,
++torlauncher.properties, torConnect.properties and tor-browser.ftl), and the NoScript
++security-level policy tables (docker/components/patches/noscript-davidium-security-level.patch).
++The Moat protocol (the request to the Tor Project's bridge service for bridges), Connection
++Assist (its stages, its handling of a failed bootstrap and the rules of its list of locations)
++and the phases of Tor's bootstrap are re-implemented in davidium's own code after
++toolkit/modules/Moat.sys.mjs, DomainFrontedRequests.sys.mjs, BridgeDB.sys.mjs and
++TorConnect.sys.mjs, browser/components/torconnect/content/aboutTorConnect.js and
++browser/components/torpreferences/; davidium takes from them the address of the bridge service
++and of the meek targets that reach it (the preferences extensions.torlauncher.moat_service and
++extensions.torlauncher.bridgedb_targets of browser/app/profile/000-tor-browser.js), the names
++of its procedures and similar constants. The region codes that Connection Assist lists first
++come from rdsys-admin (see that entry). The repository file NOTICE, section 5, lists each of
++them with the file and the branch. The Tor Browser name and logo are not used.
  Copyright: The Tor Project, Inc., Mozilla and others
  Source of LICENSE.tor-browser: the file LICENSE of the branch above, unchanged, and the
  Mozilla Public License 2.0 text from

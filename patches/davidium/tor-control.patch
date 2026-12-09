@@ -509,6 +509,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    // changes the relays and the exit node.
    void Restart();
  
+-  // Changes the exit preference ("auto", "random" or a country code) and
 +  // Asks Tor for new circuits: every circuit that has carried traffic stops
 +  // taking new streams, and Tor forgets its DNS cache. This is the "new
 +  // identity" signal of Tor Browser (SIGNAL NEWNYM on the control port), and it
@@ -521,7 +522,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +  void NewCircuits(
 +      base::OnceCallback<void(bool)> callback = base::OnceCallback<void(bool)>());
 +
-   // Changes the exit preference ("auto", "random" or a country code) and
++  // Changes the exit preference ("random" or a two-letter country code) and
    // restarts Tor so it takes effect.
    void SetExitMode(const std::string& mode);
  
