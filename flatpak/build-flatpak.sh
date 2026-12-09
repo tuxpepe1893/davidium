@@ -150,6 +150,10 @@ if [ "${1:-}" = --in-container ]; then
   arch=$1
   bundle=$2
   cd /out/stage
+  # The state directory belongs to the host user (see the chown below), and this
+  # runs as root, so git would refuse the git mirrors in it as "dubious ownership"
+  # on the next run. The container is thrown away afterwards.
+  git config --global --add safe.directory '*'
   # --disable-rofiles-fuse: see "Why the container needs extra privileges" in --help.
   # --install-deps-from=flathub: org.chromium.Chromium.BaseApp is not in the image.
   # --default-branch: the manifest's "branch" key is the same; the option is explicit.

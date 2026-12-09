@@ -811,7 +811,6 @@ class Tools:
             'network': 'tor',
             'security_level': names.get(level, level),
             'tor_exit_mode': state.get('tor', {}).get('exit_mode'),
-            'host_country': state.get('tor', {}).get('host_country'),
             'tor_bootstrap_percent': self._tor_bootstrap(),
             'note': ('Security level and exit mode come from the browser\'s Local State file, '
                      'which is saved a few seconds after a change.'),
@@ -846,8 +845,8 @@ class Tools:
     def davidium_set_exit_country(self, args):
         self._require_tor()
         mode = str(args['mode']).strip().lower()
-        if mode not in ('auto', 'random') and not (len(mode) == 2 and mode.isalpha()):
-            raise McpError('mode must be "auto", "random" or a two-letter country code')
+        if mode != 'random' and not (len(mode) == 2 and mode.isalpha()):
+            raise McpError('mode must be "random" or a two-letter country code')
         self._settings_call(f"chrome.send('davidiumSetExitMode', [{json.dumps(mode)}]); true")
         return _text(f'exit mode set to {mode}; Tor is restarting')
 
@@ -977,15 +976,15 @@ TOOL_DEFS = {
                                  'type': 'string'
                              }
                          }, ['tab_id', 'expression']), False),
-    'davidium_status': ('Network mode (tor or direct), security level, Tor exit mode, host country '
-                        'and Tor bootstrap progress.', _schema(), True),
+    'davidium_status': ('Network mode (tor or direct), security level, Tor exit mode and Tor '
+                        'bootstrap progress.', _schema(), True),
     'davidium_new_identity': ('Ask Tor for new circuits (NEWNYM), so new connections use new '
                               'relays and a new exit node. Browser data is not cleared. Returns an '
                               'error in direct (no-Tor) mode.', _schema(), False),
     'davidium_set_exit_country': (
-        'Set where Tor exits: "auto" (same country as this computer, the default), "random", '
-        'or a two-letter country code. Falls back to random if the country has no exit relay. '
-        'Returns an error in direct (no-Tor) mode.', _schema({'mode': {
+        'Set where Tor exits: "random" (the default, as in Tor Browser) or a two-letter country '
+        'code. Falls back to random if the country has no exit relay. Returns an error in '
+        'direct (no-Tor) mode.', _schema({'mode': {
             'type': 'string'
         }}, ['mode']), False),
     'davidium_set_security_level': (

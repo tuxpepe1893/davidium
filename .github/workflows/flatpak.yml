@@ -103,15 +103,18 @@ jobs:
       - name: Restore the flatpak-builder cache
         uses: actions/cache@v5
         with:
-          # Git mirrors are not cached: a mirror saved half-written once broke every
-          # later run ("'origin' does not appear to be a git repository"). The only
-          # git source (zypak) is small.
+          # Only the build cache and the downloaded archives. The git mirrors (only
+          # zypak, which is small) are fetched again on every run: a cached mirror
+          # broke later runs with "'origin' does not appear to be a git repository".
+          # An exclude pattern ("!state/git") does not work here, because
+          # actions/cache archives each listed directory whole.
           path: |
-            build/flatpak/state
-            !build/flatpak/state/git
-          key: flatpak-state-v2-${{ runner.os }}-${{ hashFiles('flatpak/io.github.tuxpepe1893.Davidium.yml', 'flatpak/fonts/noto-sources.json') }}
+            build/flatpak/state/cache
+            build/flatpak/state/downloads
+            build/flatpak/state/ccache
+          key: flatpak-state-v3-${{ runner.os }}-${{ hashFiles('flatpak/io.github.tuxpepe1893.Davidium.yml', 'flatpak/fonts/noto-sources.json') }}
           restore-keys: |
-            flatpak-state-v2-${{ runner.os }}-
+            flatpak-state-v3-${{ runner.os }}-
 
       - name: Download the browser build output
         if: ${{ inputs.dist_url != '' }}

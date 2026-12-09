@@ -317,6 +317,18 @@ class NetworkModeTest(unittest.TestCase):
         self.assertNotIn('isError', call_tool(server, 'davidium_set_exit_country', {'mode': 'us'}))
         self.assertEqual(2, len(sent))
 
+    def test_exit_country_accepts_only_random_or_a_country(self):
+        tools = mcp.Tools(RecordingCdp())
+        sent = []
+        tools._settings_call = sent.append # pylint: disable=protected-access
+        server = mcp.McpServer(tools)
+        self.assertNotIn('isError', call_tool(server, 'davidium_set_exit_country',
+                                              {'mode': 'Random'}))
+        for mode in ('auto', 'usa', '1x', ''):
+            self.assertTrue(
+                call_tool(server, 'davidium_set_exit_country', {'mode': mode})['isError'], mode)
+        self.assertEqual(1, len(sent))
+
     def test_security_level_tool_is_not_a_tor_tool(self):
         tools = mcp.Tools(RecordingCdp(), direct=True)
         sent = []
