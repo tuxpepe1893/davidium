@@ -17,7 +17,7 @@
 # must be in the default Tor mode.
 #
 # Needs docker, curl and python3 on the host. Starts nothing and changes nothing
-# permanent, except that the Tor exit mode is set to "auto" again at the end.
+# permanent, except that the Tor exit mode is set back to "random" (the default) at the end.
 
 set -u
 MODE=tor
@@ -45,6 +45,16 @@ call_js() { # tab-id javascript-expression -> browser_evaluate result (JSON-enco
   call browser_evaluate "$(python3 -c 'import json,sys;print(json.dumps({"tab_id":sys.argv[1],"expression":sys.argv[2]}))' "$1" "$2")"
 }
 chrome_args() { docker exec "$C" sh -c 'tr "\0" "\n" < /proc/$(pgrep -xo chrome)/cmdline'; }
+# The browser's command line as the browser sees it, one argument per line. Unlike
+# /proc/<pid>/cmdline (chrome_args), it has the switches davidium adds itself at start-up
+# (ApplyEarlyStartupSwitches), such as --disable-quic. Read from chrome://version.
+effective_args() {
+  local t
+  t=$(call browser_new_tab '{"url":"chrome://version","timeout":60}' | python3 -c "import sys,json;print(json.loads(sys.stdin.read())['tab_id'])")
+  call_js "$t" "document.getElementById('command_line').innerText" |
+    python3 -c "import sys,json,shlex;print('\n'.join(shlex.split(json.loads(sys.stdin.read()))))"
+  call browser_close_tab "{\"tab_id\":\"$t\"}" >/dev/null
+}
 tor_args() { docker exec "$C" sh -c 'tr "\0" " " < /proc/$(pgrep -x tor | head -1)/cmdline'; }
 wait_tor() { for _ in $(seq 1 40); do sleep 3; docker exec "$C" grep -q "Bootstrapped 100" /data/profile/davidium/tor/notice.log 2>/dev/null && return; done; }
 
@@ -152,7 +162,7 @@ if [ "$MODE" = tor ]; then
   tor_args | grep -q ExitNodes && bad "random exit still has an ExitNodes constraint" || ok "exit country 'random' removes the constraint"
   call davidium_set_exit_country '{"mode":"zz"}' >/dev/null; sleep 12; wait_tor
   tor_args | grep -q ExitNodes && bad "a country with no exit relays was passed to Tor" || ok "a country with no exit relays falls back to a random exit"
-  call davidium_set_exit_country '{"mode":"auto"}' >/dev/null; sleep 12; wait_tor
+  call davidium_set_exit_country '{"mode":"random"}' >/dev/null; sleep 12; wait_tor
 
   # 7. The browser makes no direct connections: every established connection from this
   # container goes to Tor's SOCKS port, to a Tor relay or to the loopback.
@@ -161,17 +171,24 @@ if [ "$MODE" = tor ]; then
   [ -z "$direct" ] && ok "no direct connections from the browser or MCP server" || bad "direct connections: $direct"
 else
   # 6d. Direct mode: Tor is not running and was not told to start, the browser has
-  # no proxy and no Tor host-resolver rule, QUIC is still off, and no country lookup
-  # was made. The Tor tools give a clean error.
+  # no proxy, QUIC is still off, and the only host-resolver rule is the optional
+  # DAVIDIUM_ALLOW_HOSTS allowlist (never Tor's rule). The Tor tools give a clean error.
   docker exec "$C" pgrep -x tor >/dev/null && bad "direct mode, but a tor process is running" || ok "no tor process in direct mode"
-  args=$(chrome_args)
+  args=$(effective_args)
   echo "$args" | grep -qx -e '--no-proxy-server' && ok "browser has --no-proxy-server" || bad "browser lacks --no-proxy-server"
   echo "$args" | grep -q -e '^--proxy-server=' && bad "browser still has a --proxy-server" || ok "browser has no --proxy-server"
-  echo "$args" | grep -q -e '^--host-resolver-rules=' && bad "browser still has the host-resolver rule" || ok "browser has no host-resolver rule"
+  rules=$(echo "$args" | sed -n 's/^--host-resolver-rules=//p')
+  if [ -n "$(docker exec "$C" printenv DAVIDIUM_ALLOW_HOSTS 2>/dev/null | tr -d ' ,')" ]; then
+    case "$rules" in
+      'MAP * ~NOTFOUND'*) ok "the host-resolver rule is the DAVIDIUM_ALLOW_HOSTS allowlist ($rules)" ;;
+      *) bad "DAVIDIUM_ALLOW_HOSTS is set but the host-resolver rule is '$rules'" ;;
+    esac
+  else
+    [ -z "$rules" ] && ok "browser has no host-resolver rule" || bad "browser still has a host-resolver rule: $rules"
+  fi
   echo "$args" | grep -qx -e '--disable-quic' && ok "QUIC is still disabled" || bad "QUIC is not disabled"
   log=$(docker logs "$C" 2>&1)
   [ "$(echo "$log" | grep -c 'DIRECT MODE')" -ge 1 ] && ok "start-up log says direct mode" || bad "no direct mode line in the start-up log"
-  echo "$log" | grep -q 'davidium: host country' && bad "a country lookup ran in direct mode" || ok "no country lookup in direct mode"
   call davidium_new_identity '{}' | grep -q '^ERROR: Tor is not running' && ok "davidium_new_identity gives a clean error" || bad "davidium_new_identity did not fail cleanly"
   call davidium_set_exit_country '{"mode":"us"}' | grep -q '^ERROR: Tor is not running' && ok "davidium_set_exit_country gives a clean error" || bad "davidium_set_exit_country did not fail cleanly"
 fi

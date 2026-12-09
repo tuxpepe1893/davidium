@@ -19,7 +19,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,421 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -57,11 +57,7 @@ new file mode 100644
 +// Directory next to the browser executable that holds the bundled Tor, and the
 +// file names inside it.
 +constexpr char kTorDirName[] = "tor";
-+#if BUILDFLAG(IS_WIN)
-+constexpr char kTorBinaryName[] = "tor.exe";
-+#else
 +constexpr char kTorBinaryName[] = "tor";
-+#endif
 +constexpr char kGeoIpName[] = "geoip";
 +constexpr char kGeoIp6Name[] = "geoip6";
 +
@@ -92,20 +88,9 @@ new file mode 100644
 +  command_line->AppendSwitchASCII(switch_name, current);
 +}
 +
-+// Where the bundled Tor, MCP server and extensions are. Next to the executable
-+// on Linux and Windows. A macOS app must keep code that is signed apart from
-+// other files, so there they are in Contents/Resources/davidium.
++// Where the bundled Tor, MCP server and extensions are: next to the executable.
 +bool GetBundledDir(base::FilePath* dir) {
-+  base::FilePath exe_dir;
-+  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
-+    return false;
-+  }
-+#if BUILDFLAG(IS_MAC)
-+  *dir = exe_dir.DirName().AppendASCII("Resources").AppendASCII("davidium");
-+#else
-+  *dir = exe_dir;
-+#endif
-+  return true;
++  return base::PathService::Get(base::DIR_EXE, dir);
 +}
 +
 +int g_startup_security_level = kSecurityLevelSafe;
@@ -1116,7 +1101,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_service.cc
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,409 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1516,9 +1501,6 @@ new file mode 100644
 +  command_line.AppendArg(base::NumberToString(base::GetCurrentProcId()));
 +
 +  base::LaunchOptions options;
-+#if BUILDFLAG(IS_WIN)
-+  options.start_hidden = true;
-+#endif
 +  result.process = base::LaunchProcess(command_line, options);
 +  if (!result.process.IsValid()) {
 +    result.error = "Could not launch " + config.tor_binary.AsUTF8Unsafe();

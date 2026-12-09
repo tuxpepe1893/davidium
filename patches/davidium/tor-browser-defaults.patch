@@ -60,15 +60,18 @@ diff --git a/components/autofill/core/common/autofill_prefs.cc b/components/auto
 diff --git a/components/language/core/browser/language_prefs.cc b/components/language/core/browser/language_prefs.cc
 --- a/components/language/core/browser/language_prefs.cc
 +++ b/components/language/core/browser/language_prefs.cc
-@@ -29,8 +29,10 @@ namespace language {
+@@ -29,8 +29,13 @@ namespace language {
  
  void LanguagePrefs::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
 -  registry->RegisterStringPref(language::prefs::kAcceptLanguages,
 -                               l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES),
 +  // davidium: always "en-US,en", whatever the UI language is, so that the
-+  // Accept-Language header is the same for everyone (Tor Browser sends
-+  // "en-US,en;q=0.5"). The settings page that edits it is hidden.
++  // Accept-Language header is the same for everyone. The settings page that
++  // edits it is hidden. Tor Browser 16.0 sends "en-US,en;q=0.9"
++  // (netwerk/base/rust-helper/src/lib.rs, rust_prepare_accept_languages, lowers
++  // q by 0.1 per language), which is what HttpUtil::GenerateAcceptLanguageHeader
++  // makes of "en-US,en".
 +  registry->RegisterStringPref(language::prefs::kAcceptLanguages, "en-US,en",
                                 user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
  

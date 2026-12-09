@@ -163,7 +163,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "chrome/browser/davidium/tor_service.h"
  #include "chrome/common/chrome_paths.h"
  #include "components/prefs/pref_registry_simple.h"
-@@ -62,6 +63,12 @@ constexpr char kLevelFileName[] = "davidium-level.json";
+@@ -58,6 +59,12 @@ constexpr char kLevelFileName[] = "davidium-level.json";
  constexpr char kProcessTypeSwitch[] = "type";
  constexpr char kLoadExtensionSwitch[] = "load-extension";
  constexpr char kJsFlagsSwitch[] = "js-flags";
@@ -176,10 +176,10 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  // Switch that makes the proxy of the command line the only one (see
  // components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
-@@ -280,6 +287,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -263,6 +270,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
+   // Tor Browser picks exits at random, so that is the default.
    registry->RegisterStringPref(kExitModePref, kExitModeRandom);
-   registry->RegisterStringPref(kLegacyHostCountryPref, std::string());
-   registry->RegisterTimePref(kLegacyHostCountryCheckedPref, base::Time());
 +
 +  // Connection settings (bridges, proxy, firewall). Everything off by
 +  // default, as in Tor Browser (TorSettings.sys.mjs, #defaultSettings).
@@ -262,7 +262,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -293,6 +379,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -276,6 +362,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitch("no-proxy-server");
      // The lock below only makes sense with the Tor proxy.
      command_line->RemoveSwitch(kLockProxySwitch);
@@ -279,7 +279,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -405,6 +501,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -377,6 +473,7 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -287,7 +287,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    const bool direct = IsDirectMode(*command_line);
    if (direct) {
      // The one line that says so. Logged at WARNING so it is not filtered out.
-@@ -434,9 +531,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+@@ -406,9 +503,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
            : kSecurityLevelSafest;
    if (level >= kSecurityLevelSafer) {
      // Tor Browser turns off the JIT and native regexps at Safer and Safest
@@ -309,7 +309,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -26,6 +26,8 @@ class CommandLine;
+@@ -26,10 +26,39 @@ class CommandLine;
  
  namespace davidium {
  
@@ -318,9 +318,6 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
  // Local State (browser-wide) preferences.
  inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
  inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
-@@ -35,6 +37,33 @@ inline constexpr char kLegacyHostCountryPref[] = "davidium.tor.host_country";
- inline constexpr char kLegacyHostCountryCheckedPref[] =
-     "davidium.tor.host_country_checked";
  
 +// How Tor connects to the Tor network (tor_connection_config.h): bridges, an
 +// upstream proxy and a firewall that only allows some ports. They match Tor
@@ -352,7 +349,7 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
  // Security levels, matching Tor Browser's Standard, Safer and Safest.
  inline constexpr int kSecurityLevelSafe = 0;
  inline constexpr int kSecurityLevelSafer = 1;
-@@ -68,6 +97,18 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
+@@ -63,6 +92,18 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
  
@@ -2311,9 +2308,9 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +  // (TorProcess.sys.mjs, workdir "pt-startup-dir"). tor/ next to the browser is
 +  // not written to: Tor keeps its files in the data directory.
 +  options.current_directory = config.tor_binary.DirName();
- #if BUILDFLAG(IS_WIN)
-   options.start_hidden = true;
- #endif
+   result.process = base::LaunchProcess(command_line, options);
+   if (!result.process.IsValid()) {
+     result.error = "Could not launch " + config.tor_binary.AsUTF8Unsafe();
 diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
 --- a/chrome/browser/davidium/tor_service.h
 +++ b/chrome/browser/davidium/tor_service.h

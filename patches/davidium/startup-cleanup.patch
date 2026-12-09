@@ -34,7 +34,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "components/prefs/pref_registry_simple.h"
  #include "components/prefs/pref_service.h"
  
-@@ -88,7 +88,6 @@ bool GetBundledDir(base::FilePath* dir) {
+@@ -73,7 +73,6 @@ bool GetBundledDir(base::FilePath* dir) {
  }
  
  int g_startup_security_level = kSecurityLevelSafe;
@@ -42,7 +42,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  int ClampSecurityLevel(int level) {
    if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
-@@ -143,31 +142,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+@@ -128,31 +127,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
  
  }  // namespace
  
@@ -127,7 +127,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  int GetStartupSecurityLevel() {
-@@ -189,9 +224,10 @@ int GetSocksPort(const base::CommandLine& command_line) {
+@@ -174,9 +209,8 @@ int GetSocksPort(const base::CommandLine& command_line) {
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
@@ -136,12 +136,10 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 -  registry->RegisterTimePref(kHostCountryCheckedPref, base::Time());
 +  // Tor Browser picks exits at random, so that is the default.
 +  registry->RegisterStringPref(kExitModePref, kExitModeRandom);
-+  registry->RegisterStringPref(kLegacyHostCountryPref, std::string());
-+  registry->RegisterTimePref(kLegacyHostCountryCheckedPref, base::Time());
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -203,6 +239,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -188,6 +222,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
      // switches already given are left alone; --no-proxy-server overrides them.
      command_line->AppendSwitch("no-proxy-server");
@@ -160,7 +158,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    } else {
      // Replace any proxy settings given on the command line. These are the only
      // ones that could send traffic around Tor.
-@@ -225,150 +273,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -210,150 +256,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
  
@@ -317,7 +315,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
-@@ -401,19 +316,15 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -386,21 +299,6 @@ void OnBrowserStartup(PrefService* local_state,
      command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
    }
  
@@ -334,19 +332,12 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 -  }
 -  if (host_country.empty()) {
 -    host_country = NormalizeCountryCode(local_state->GetString(kHostCountryPref));
-+  // Old versions kept the looked-up country of this computer in Local State.
-+  local_state->ClearPref(kLegacyHostCountryPref);
-+  local_state->ClearPref(kLegacyHostCountryCheckedPref);
-+
-+  // Earlier versions had an "auto" exit mode (the country of this computer).
-+  // Tor Browser picks exits at random, and so does davidium unless the user
-+  // chose a country.
-+  if (local_state->GetString(kExitModePref) == "auto") {
-+    local_state->SetString(kExitModePref, kExitModeRandom);
-   }
- 
+-  }
+-
    TorService::Config config;
-@@ -424,27 +335,22 @@ void OnBrowserStartup(PrefService* local_state,
+   const base::FilePath tor_dir = exe_dir.AppendASCII(kTorDirName);
+   config.tor_binary = tor_dir.AppendASCII(kTorBinaryName);
+@@ -409,27 +307,22 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -389,20 +380,17 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
  
  #include "base/files/file_path.h"
  
-@@ -28,8 +29,10 @@ namespace davidium {
+@@ -28,9 +29,6 @@ namespace davidium {
  // Local State (browser-wide) preferences.
  inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
  inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
 -inline constexpr char kHostCountryPref[] = "davidium.tor.host_country";
 -inline constexpr char kHostCountryCheckedPref[] =
-+// Older versions stored the looked-up country of this computer under these two
-+// names. They are registered only so OnBrowserStartup() can clear them.
-+inline constexpr char kLegacyHostCountryPref[] = "davidium.tor.host_country";
-+inline constexpr char kLegacyHostCountryCheckedPref[] =
-     "davidium.tor.host_country_checked";
+-    "davidium.tor.host_country_checked";
  
  // Security levels, matching Tor Browser's Standard, Safer and Safest.
-@@ -43,48 +46,37 @@ inline constexpr int kDefaultSocksPort = 9250;
+ inline constexpr int kSecurityLevelSafe = 0;
+@@ -43,48 +41,37 @@ inline constexpr int kDefaultSocksPort = 9250;
  // Command-line switch to use a different port.
  inline constexpr char kSocksPortSwitch[] = "davidium-tor-socks-port";
  

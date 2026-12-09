@@ -1,45 +1,8 @@
 # Adds an explicit, opt-in, off-by-default direct (no-Tor) mode: --davidium-no-tor or DAVIDIUM_TOR=0. Tor stays the default. Edits only files created by tor-core.patch.
-diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
---- a/chrome/browser/davidium/davidium.h
-+++ b/chrome/browser/davidium/davidium.h
-@@ -65,6 +65,16 @@
- inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
- inline constexpr int kDefaultMcpPort = 9251;
- 
-+// Direct (no-Tor) mode. OFF by default: Tor stays the only route unless
-+// someone asks for this explicitly, with --davidium-no-tor or DAVIDIUM_TOR=0
-+// (exactly "0"; any other value, or none, keeps Tor on). In this mode Tor is
-+// not started, the browser gets --no-proxy-server, the Tor host-resolver rule
-+// and the country lookup are skipped, and the MCP server is started with
-+// --direct. QUIC stays off. The browser logs one line at start-up saying it is
-+// in this mode.
-+inline constexpr char kNoTorSwitch[] = "davidium-no-tor";
-+inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
-+
- inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
- 
- void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
-@@ -72,9 +82,13 @@
- // True if the built-in MCP server should run in this browser.
- bool IsMcpEnabled(const base::CommandLine& command_line);
- 
--// Forces every connection through Tor. Runs in the browser process before
--// anything else, and needs no preferences. Child processes inherit the
--// result, so this is a no-op for them.
-+// True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
-+bool IsDirectMode(const base::CommandLine& command_line);
-+
-+// Forces every connection through Tor (in direct mode: through no proxy at
-+// all). Runs in the browser process before anything else, and needs no
-+// preferences. Child processes inherit the result, so this is a no-op for
-+// them.
- void ApplyEarlyStartupSwitches(base::CommandLine* command_line);
- 
- // Browser process, UI thread, once Local State is available and before any
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -160,6 +160,15 @@
+@@ -145,6 +145,15 @@ bool IsMcpEnabled(const base::CommandLine& command_line) {
        exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py"));
  }
  
@@ -55,7 +18,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  int GetStartupSecurityLevel() {
    return g_startup_security_level;
  }
-@@ -189,24 +198,30 @@
+@@ -174,24 +183,30 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      return;
    }
  
@@ -75,6 +38,8 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 -  command_line->AppendSwitchASCII(
 -      "host-resolver-rules",
 -      "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
+-
+-  // Tor carries TCP only.
 +  if (IsDirectMode(*command_line)) {
 +    // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
 +    // switches already given are left alone; --no-proxy-server overrides them.
@@ -97,13 +62,12 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 +        "host-resolver-rules",
 +        "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
 +  }
- 
--  // Tor carries TCP only.
++
 +  // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
  
    // The MCP server talks to the browser over DevTools. Use a random port on
-@@ -334,6 +349,9 @@
+@@ -319,6 +334,9 @@ void StartMcp(const base::CommandLine& command_line,
    if (command_line.HasSwitch(kMcpReadOnlySwitch)) {
      mcp.AppendArg("--read-only");
    }
@@ -113,7 +77,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
    base::LaunchOptions options;
  #if BUILDFLAG(IS_WIN)
-@@ -404,10 +422,20 @@
+@@ -389,10 +407,20 @@ void OnBrowserStartup(PrefService* local_state,
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
    config.host_country = host_country;
@@ -136,3 +100,40 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void OnBrowserShutdown() {
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -65,6 +65,16 @@ inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
+ inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
+ inline constexpr int kDefaultMcpPort = 9251;
+ 
++// Direct (no-Tor) mode. OFF by default: Tor stays the only route unless
++// someone asks for this explicitly, with --davidium-no-tor or DAVIDIUM_TOR=0
++// (exactly "0"; any other value, or none, keeps Tor on). In this mode Tor is
++// not started, the browser gets --no-proxy-server, the Tor host-resolver rule
++// and the country lookup are skipped, and the MCP server is started with
++// --direct. QUIC stays off. The browser logs one line at start-up saying it is
++// in this mode.
++inline constexpr char kNoTorSwitch[] = "davidium-no-tor";
++inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
++
+ inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+@@ -72,9 +82,13 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+ // True if the built-in MCP server should run in this browser.
+ bool IsMcpEnabled(const base::CommandLine& command_line);
+ 
+-// Forces every connection through Tor. Runs in the browser process before
+-// anything else, and needs no preferences. Child processes inherit the
+-// result, so this is a no-op for them.
++// True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
++bool IsDirectMode(const base::CommandLine& command_line);
++
++// Forces every connection through Tor (in direct mode: through no proxy at
++// all). Runs in the browser process before anything else, and needs no
++// preferences. Child processes inherit the result, so this is a no-op for
++// them.
+ void ApplyEarlyStartupSwitches(base::CommandLine* command_line);
+ 
+ // Browser process, UI thread, once Local State is available and before any

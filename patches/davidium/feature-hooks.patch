@@ -121,7 +121,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "chrome/browser/davidium/tor_service.h"
  #include "base/functional/bind.h"
  #include "components/prefs/pref_registry_simple.h"
-@@ -240,6 +241,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -225,6 +226,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    if (!command_line->HasSwitch("custom-ntp")) {
      command_line->AppendSwitchASCII("custom-ntp", kDefaultHomepage);
    }
@@ -130,7 +130,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  namespace {
-@@ -447,18 +450,17 @@ void OnBrowserShutdown() {
+@@ -432,18 +435,17 @@ void OnBrowserShutdown() {
  
  void AppendRendererSwitches(base::CommandLine* command_line,
                              PrefService* local_state) {

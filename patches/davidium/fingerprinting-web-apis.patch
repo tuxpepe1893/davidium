@@ -1,4 +1,80 @@
 # Tor Browser fingerprinting-related web API restrictions: canvas extraction placeholder, WebGL strings and caps, WebGL2/WebGPU/WebMIDI/NetInfo/Battery/Keyboard/Idle/Gamepad/Sensors/speech voices off, browser-wide --disable-blink-features list. Apply after security-levels.patch.
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/davidium/fingerprinting.h"
+ 
++#include <string>
++
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
+ 
+@@ -18,9 +20,62 @@ namespace {
+ // overwrite a value that depends on the security level.
+ constexpr char kSecurityLevelSwitch[] = "davidium-security-level";
+ 
++// Appends `value` to a comma-separated switch, keeping what is already there.
++void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
++                                  const char* switch_name,
++                                  const std::string& value) {
++  std::string current = command_line->GetSwitchValueASCII(switch_name);
++  if (!current.empty()) {
++    current += ",";
++  }
++  current += value;
++  command_line->AppendSwitchASCII(switch_name, current);
++}
++
++// Blink runtime features (third_party/blink/renderer/platform/
++// runtime_enabled_features.json5) that are off for every site and every
++// security level. Each one is an API that Firefox, and so Tor Browser, does
++// not ship, or that Tor Browser turns off:
++//
++//   001-base-profile.js: dom.vr.webxr.enabled=false (WebXR),
++//     security.webauth.webauthn=false (WebAuth), dom.push.enabled=false
++//     (PushMessaging).
++//   Not in Firefox at all: WebUSB, WebHID, Serial, WebBluetooth, FontAccess
++//     (Local Font Access), ComputePressure, EyeDropperAPI, BarcodeDetector,
++//     FaceDetector, TextDetector, ContactsManager, DigitalGoods, Presentation,
++//     RemotePlayback, DevicePosture, DirectSockets, WebOTP, InstalledApp,
++//     WebNFC, DocumentPictureInPictureAPI, WebIdentityDigitalCredentials,
++//     StorageBuckets, MeasureMemory, ScriptedSpeechRecognition.
++//   Advertising and measurement APIs: TopicsAPI, Fledge, AdInterestGroupAPI,
++//     AttributionReporting, PrivateStateTokens.
++//
++// APIs that have no runtime feature (Web MIDI, Network Information, Battery,
++// Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
++// sensors) are switched off by the Davidium* runtime features and hooks added
++// in patches/davidium/fingerprinting-web-apis.patch.
++constexpr char kDisabledBlinkFeatures[] =
++    "WebXR,WebAuth,PushMessaging,WebUSB,WebHID,Serial,WebBluetooth,FontAccess,"
++    "ComputePressure,EyeDropperAPI,BarcodeDetector,FaceDetector,TextDetector,"
++    "ContactsManager,DigitalGoods,Presentation,RemotePlayback,DevicePosture,"
++    "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
++    "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
++    "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
++    "AttributionReporting,PrivateStateTokens";
++
+ }  // namespace
+ 
+-void AppendFingerprintingSwitches(base::CommandLine* command_line) {}
++void AppendFingerprintingSwitches(base::CommandLine* command_line) {
++  // content::RenderProcessHostImpl copies these two switches from the browser
++  // command line to every renderer.
++  AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
++                               kDisabledBlinkFeatures);
++
++  // ungoogled-chromium's add-flag-to-remove-client-hints.patch: no
++  // Sec-CH-UA-* request headers and no navigator.userAgentData values.
++  // Tor Browser (Firefox) sends and exposes no User-Agent Client Hints.
++  AppendToCommaSeparatedSwitch(command_line, "enable-features",
++                               "RemoveClientHints");
++}
+ 
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+                                           int security_level) {
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
 --- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
@@ -780,10 +856,11 @@ diff --git a/third_party/blink/renderer/modules/webmidi/navigator_web_midi.idl b
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -3318,6 +3318,47 @@
+@@ -3317,6 +3317,47 @@
+       name: "DavidiumCanvasExtractionProtection",
        status: "stable",
      },
-     {
++    {
 +      // Tor Browser RFPTargets.inc WebGLRenderInfo/WebGLRenderCapability: report Tor's WebGL strings (Mozilla).
 +      name: "DavidiumWebGLProtection",
 +      status: "stable",
@@ -824,83 +901,6 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 +      // Tor Browser RFPTargets.inc SpeechSynthesis: no voices are reported.
 +      name: "DavidiumExposeSpeechSynthesisVoices",
 +    },
-+    {
+     {
        // Tor Browser RFPTargets.inc DeviceSensors: no sensor data is reported.
        // Covers the Generic Sensor classes and the device orientation/motion
-       // events.
-diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
---- a/chrome/browser/davidium/fingerprinting.cc
-+++ b/chrome/browser/davidium/fingerprinting.cc
-@@ -4,6 +4,8 @@
- 
- #include "chrome/browser/davidium/fingerprinting.h"
- 
-+#include <string>
-+
- #include "base/command_line.h"
- #include "base/strings/string_number_conversions.h"
- 
-@@ -18,9 +20,62 @@
- // overwrite a value that depends on the security level.
- constexpr char kSecurityLevelSwitch[] = "davidium-security-level";
- 
-+// Appends `value` to a comma-separated switch, keeping what is already there.
-+void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
-+                                  const char* switch_name,
-+                                  const std::string& value) {
-+  std::string current = command_line->GetSwitchValueASCII(switch_name);
-+  if (!current.empty()) {
-+    current += ",";
-+  }
-+  current += value;
-+  command_line->AppendSwitchASCII(switch_name, current);
-+}
-+
-+// Blink runtime features (third_party/blink/renderer/platform/
-+// runtime_enabled_features.json5) that are off for every site and every
-+// security level. Each one is an API that Firefox, and so Tor Browser, does
-+// not ship, or that Tor Browser turns off:
-+//
-+//   001-base-profile.js: dom.vr.webxr.enabled=false (WebXR),
-+//     security.webauth.webauthn=false (WebAuth), dom.push.enabled=false
-+//     (PushMessaging).
-+//   Not in Firefox at all: WebUSB, WebHID, Serial, WebBluetooth, FontAccess
-+//     (Local Font Access), ComputePressure, EyeDropperAPI, BarcodeDetector,
-+//     FaceDetector, TextDetector, ContactsManager, DigitalGoods, Presentation,
-+//     RemotePlayback, DevicePosture, DirectSockets, WebOTP, InstalledApp,
-+//     WebNFC, DocumentPictureInPictureAPI, WebIdentityDigitalCredentials,
-+//     StorageBuckets, MeasureMemory, ScriptedSpeechRecognition.
-+//   Advertising and measurement APIs: TopicsAPI, Fledge, AdInterestGroupAPI,
-+//     AttributionReporting, PrivateStateTokens.
-+//
-+// APIs that have no runtime feature (Web MIDI, Network Information, Battery,
-+// Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
-+// sensors) are switched off by the Davidium* runtime features and hooks added
-+// in patches/davidium/fingerprinting-web-apis.patch.
-+constexpr char kDisabledBlinkFeatures[] =
-+    "WebXR,WebAuth,PushMessaging,WebUSB,WebHID,Serial,WebBluetooth,FontAccess,"
-+    "ComputePressure,EyeDropperAPI,BarcodeDetector,FaceDetector,TextDetector,"
-+    "ContactsManager,DigitalGoods,Presentation,RemotePlayback,DevicePosture,"
-+    "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
-+    "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
-+    "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
-+    "AttributionReporting,PrivateStateTokens";
-+
- }  // namespace
- 
--void AppendFingerprintingSwitches(base::CommandLine* command_line) {}
-+void AppendFingerprintingSwitches(base::CommandLine* command_line) {
-+  // content::RenderProcessHostImpl copies these two switches from the browser
-+  // command line to every renderer.
-+  AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
-+                               kDisabledBlinkFeatures);
-+
-+  // ungoogled-chromium's add-flag-to-remove-client-hints.patch: no
-+  // Sec-CH-UA-* request headers and no navigator.userAgentData values.
-+  // Tor Browser (Firefox) sends and exposes no User-Agent Client Hints.
-+  AppendToCommaSeparatedSwitch(command_line, "enable-features",
-+                               "RemoveClientHints");
-+}
- 
- void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
-                                           int security_level) {
