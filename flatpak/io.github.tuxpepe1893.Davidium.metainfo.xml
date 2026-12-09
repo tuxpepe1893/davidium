@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 The davidium Authors -->
+<component type="desktop-application">
+  <id>io.github.tuxpepe1893.Davidium</id>
+  <launchable type="desktop-id">io.github.tuxpepe1893.Davidium.desktop</launchable>
+  <name>davidium</name>
+  <summary>Privacy browser that uses only Tor</summary>
+  <developer id="io.github.tuxpepe1893">
+    <name>The davidium Authors</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <!-- The browser is BSD-3-Clause, like Chromium and ungoogled-chromium. The bundled pieces
+       add: Chromium's third-party code (LGPL-2.1+, Apache-2.0, MIT, ISC, MPL-2.0 and others,
+       listed in the browser at chrome://credits), NoScript and uBlock Origin Lite
+       (GPL-3.0), Tor (BSD-3-Clause, GPL when built with the enable-gpl option, as here), libevent
+       (BSD-3-Clause), zypak (BSD-3-Clause) and the fonts (OFL-1.1). See NOTICE. -->
+  <project_license>BSD-3-Clause AND GPL-3.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND ISC AND MPL-2.0 AND OFL-1.1</project_license>
+  <url type="homepage">https://github.com/tuxpepe1893/davidium</url>
+  <url type="bugtracker">https://github.com/tuxpepe1893/davidium/issues</url>
+  <url type="vcs-browser">https://github.com/tuxpepe1893/davidium</url>
+  <description>
+    <p>
+      davidium is a web browser built on ungoogled-chromium that sends all of its
+      traffic through a bundled Tor client, and works to look the same to every
+      website, as Tor Browser does.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>All traffic goes through Tor: web pages, DNS, WebRTC, and prefetching.</li>
+      <li>Security levels (Standard, Safer, Safest) that turn off riskier web features.</li>
+      <li>A bundled content blocker (uBlock Origin Lite) and script control (NoScript).</li>
+      <li>The font set of Tor Browser, so that fonts do not tell users apart.</li>
+      <li>No Google services, and nothing is sent to anyone but the sites you visit.</li>
+    </ul>
+    <p>
+      This Flatpak runs the browser in Chromium's own sandbox inside the Flatpak sandbox. It
+      has no access to your files: downloads and uploads go through the file chooser portal.
+      Tor is built from source and runs inside the sandbox.
+    </p>
+  </description>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <keywords>
+    <keyword>tor</keyword>
+    <keyword>onion</keyword>
+    <keyword>privacy</keyword>
+    <keyword>anonymity</keyword>
+    <keyword>browser</keyword>
+    <keyword>chromium</keyword>
+  </keywords>
+  <provides>
+    <binary>davidium</binary>
+    <mediatype>text/html</mediatype>
+    <mediatype>application/xhtml+xml</mediatype>
+    <mediatype>x-scheme-handler/http</mediatype>
+    <mediatype>x-scheme-handler/https</mediatype>
+  </provides>
+  <!-- The application itself shows no content. What a browser can show comes from web sites. -->
+  <content_rating type="oars-1.1"/>
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </recommends>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="158.0.8127.107" date="2026-12-09">
+      <description>
+        <p>Based on Chromium 158.0.8127.107 and ungoogled-chromium 158.0.8127.107-1.</p>
+      </description>
+    </release>
+  </releases>
+</component>

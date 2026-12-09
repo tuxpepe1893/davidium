@@ -1,0 +1,156 @@
+name: Flatpak
+
+# Checks the Flatpak packaging of davidium (flatpak/) and builds the Flatpak bundle in a
+# container, with the same script people use locally: flatpak/build-flatpak.sh.
+#
+# The browser itself is not compiled by any workflow: a Chromium build takes hours and about
+# 60 GB, far more than a GitHub-hosted runner has. So:
+#   * on pushes and pull requests the bundle is built around a STAND-IN browser (a directory
+#     with the right files and a `chrome` that only prints a message). That builds Tor,
+#     libevent, zypak, the fonts and the metadata for real, and catches packaging mistakes,
+#     but the bundle is not a browser. Its artifact is named davidium-flatpak-STANDIN-*.
+#   * a manual run can build the real thing: give it the URL and SHA-256 of a tarball of the
+#     browser build output (build/work/dist/davidium from docker/build/build.sh), made with
+#         tar -C build/work/dist -cJf davidium-dist.tar.xz davidium
+#     for example a GitHub release asset. The artifact is then davidium-flatpak-<arch>.
+
+on:
+  pull_request:
+    paths:
+      - 'flatpak/**'
+      - '.github/workflows/flatpak.yml'
+      - 'docker/mcp/davidium_mcp.py'
+  push:
+    branches:
+      - '**'
+    tags-ignore:
+      - '**'
+    paths:
+      - 'flatpak/**'
+      - '.github/workflows/flatpak.yml'
+      - 'docker/mcp/davidium_mcp.py'
+  workflow_dispatch:
+    inputs:
+      dist_url:
+        description: 'HTTPS URL of a .tar.xz of the browser build output (the davidium/ directory). Empty: build with the stand-in browser.'
+        required: false
+        default: ''
+      dist_sha256:
+        description: 'SHA-256 of that tarball (required when a URL is given)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate the Flatpak files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream desktop-file-utils flatpak-builder libxml2-utils shellcheck yamllint
+
+      - name: Shell scripts
+        run: shellcheck -x flatpak/*.sh
+
+      - name: Desktop file
+        run: desktop-file-validate flatpak/io.github.tuxpepe1893.Davidium.desktop
+
+      - name: AppStream metadata
+        run: appstreamcli validate --no-net flatpak/io.github.tuxpepe1893.Davidium.metainfo.xml
+
+      - name: fontconfig file
+        run: xmllint --noout flatpak/fonts/fonts.conf
+
+      - name: Manifest
+        run: |
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}}' flatpak/io.github.tuxpepe1893.Davidium.yml
+          cd flatpak
+          flatpak-builder --show-manifest io.github.tuxpepe1893.Davidium.yml >/dev/null
+
+      - name: Noto font list matches Tor Browser's rule
+        run: python3 -I flatpak/tools/gen-noto-sources.py --check
+
+  bundle:
+    name: Build the Flatpak bundle
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Restore the flatpak-builder cache
+        uses: actions/cache@v5
+        with:
+          path: build/flatpak/state
+          key: flatpak-state-${{ runner.os }}-${{ hashFiles('flatpak/io.github.tuxpepe1893.Davidium.yml', 'flatpak/fonts/noto-sources.json') }}
+          restore-keys: |
+            flatpak-state-${{ runner.os }}-
+
+      - name: Download the browser build output
+        if: ${{ inputs.dist_url != '' }}
+        env:
+          DIST_URL: ${{ inputs.dist_url }}
+          DIST_SHA256: ${{ inputs.dist_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$DIST_URL" in https://*) ;; *) echo "dist_url must be an https:// URL" >&2; exit 1 ;; esac
+          [ -n "$DIST_SHA256" ] || { echo "dist_sha256 is required with dist_url" >&2; exit 1; }
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/davidium-dist.tar.xz" "$DIST_URL"
+          echo "$DIST_SHA256  $RUNNER_TEMP/davidium-dist.tar.xz" | sha256sum -c -
+          mkdir -p build/work/dist/davidium
+          tar -xf "$RUNNER_TEMP/davidium-dist.tar.xz" --strip-components=1 -C build/work/dist/davidium
+          rm "$RUNNER_TEMP/davidium-dist.tar.xz"
+
+      - name: Build the bundle (stand-in browser)
+        if: ${{ inputs.dist_url == '' }}
+        run: flatpak/build-flatpak.sh --stand-in
+
+      - name: Build the bundle
+        if: ${{ inputs.dist_url != '' }}
+        run: flatpak/build-flatpak.sh
+
+      - name: List the result
+        run: ls -l build/flatpak/*.flatpak build/flatpak/*.sha256
+
+      - name: Upload the bundle (stand-in browser, not usable)
+        if: ${{ inputs.dist_url == '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: davidium-flatpak-STANDIN-not-a-browser
+          path: |
+            build/flatpak/*.flatpak
+            build/flatpak/*.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload the bundle
+        if: ${{ inputs.dist_url != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: davidium-flatpak-x86_64
+          path: |
+            build/flatpak/*.flatpak
+            build/flatpak/*.sha256
+          if-no-files-found: error

@@ -1,0 +1,71 @@
+# Tor Browser network defaults: geolocation blocked by default, DNS over HTTPS always off, captive portal detection never runs.
+diff --git a/chrome/browser/net/stub_resolver_config_reader.cc b/chrome/browser/net/stub_resolver_config_reader.cc
+--- a/chrome/browser/net/stub_resolver_config_reader.cc
++++ b/chrome/browser/net/stub_resolver_config_reader.cc
+@@ -353,9 +353,19 @@ SecureDnsConfig StubResolverConfigReader::GetAndUpdateConfiguration(
+     secure_dns_mode = net::SecureDnsMode::kOff;
+     forced_management_mode = SecureDnsConfig::ManagementMode::kDisabledManaged;
+   } else {
+-    secure_dns_mode = SecureDnsConfig::ParseMode(
+-                          GetDnsOverHttpsConfigSource()->GetDnsOverHttpsMode())
+-                          .value_or(net::SecureDnsMode::kOff);
++    // davidium: DNS over HTTPS is always off, whatever the preference (or a
++    // policy) says, in Tor mode and in the opt-in direct mode alike. Tor
++    // Browser does the same (browser/app/profile/000-tor-browser.js:
++    // network.trr.mode = 5, "off by choice"; 001-base-profile.js:
++    // network.trr.default_provider_uri = ""). Names are resolved by Tor through
++    // the SOCKS proxy, and in direct mode the user's own resolver is used; a
++    // DoH request would be a second, independent path to a third party.
++    // ungoogled-chromium already sets the default to off
++    // (default_dns_over_https_config_source.cc) and the Settings UI is hidden;
++    // this is the one place every consumer of the configuration goes through
++    // (the network service, Settings, the DNS probe), so a stored pref value
++    // cannot switch DoH on.
++    secure_dns_mode = net::SecureDnsMode::kOff;
+   }
+ 
+   bool check_parental_controls = false;
+diff --git a/components/captive_portal/content/captive_portal_service.cc b/components/captive_portal/content/captive_portal_service.cc
+--- a/components/captive_portal/content/captive_portal_service.cc
++++ b/components/captive_portal/content/captive_portal_service.cc
+@@ -238,8 +238,17 @@ void CaptivePortalService::ResetBackoffEntry(CaptivePortalResult result) {
+ void CaptivePortalService::UpdateEnabledState() {
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+   bool enabled_before = enabled_;
+-  enabled_ = testing_state_ != DISABLED_FOR_TESTING &&
+-             resolve_errors_with_web_service_.GetValue();
++  // davidium: captive portal detection never runs, whatever the preference or
++  // a policy says. Tor Browser turns it off (browser/app/profile/
++  // 001-base-profile.js: network.captive-portal-service.enabled = false and
++  // captivedetect.canonicalURL = ""): the probe is a request to a third party
++  // that tells the network which browser is connecting. With `enabled_` false
++  // DetectCaptivePortalInternal() sends nothing and reports "internet
++  // connected", so SSL errors and timeouts never lead to a captive portal
++  // login page. ungoogled-chromium already defaults
++  // embedder_support::kAlternateErrorPagesEnabled (the preference that used to
++  // switch this on) to false; this makes the result independent of it.
++  enabled_ = false;
+ 
+   if (enabled_before == enabled_)
+     return;
+diff --git a/components/content_settings/core/browser/content_settings_registry.cc b/components/content_settings/core/browser/content_settings_registry.cc
+--- a/components/content_settings/core/browser/content_settings_registry.cc
++++ b/components/content_settings/core/browser/content_settings_registry.cc
+@@ -145,8 +145,15 @@ void ContentSettingsRegistry::Init() {
+            ContentSettingsInfo::INHERIT_IN_INCOGNITO,
+            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
+ 
+-  Register(ContentSettingsType::GEOLOCATION, "geolocation", CONTENT_SETTING_ASK,
+-           WebsiteSettingsInfo::UNSYNCABLE, /*allowlisted_primary_schemes=*/{},
++  // davidium: location is blocked by default, so no site can ask for it. Tor
++  // Browser turns geolocation off completely (browser/app/profile/
++  // 001-base-profile.js: geo.enabled = false, geo.provider.network.url = "",
++  // geo.provider.use_geoclue = false). The permission prompt never appears
++  // with a BLOCK default. Users can still change the default or add an
++  // exception in Settings.
++  Register(ContentSettingsType::GEOLOCATION, "geolocation",
++           CONTENT_SETTING_BLOCK, WebsiteSettingsInfo::UNSYNCABLE,
++           /*allowlisted_primary_schemes=*/{},
+            /*valid_settings=*/
+            {CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK, CONTENT_SETTING_ASK},
+            WebsiteSettingsInfo::TOP_ORIGIN_ONLY_SCOPE,

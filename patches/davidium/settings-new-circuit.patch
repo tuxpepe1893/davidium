@@ -1,0 +1,22 @@
+# Settings "New circuit" sends Tor NEWNYM through TorService::NewCircuits() instead of restarting Tor.
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -124,10 +124,13 @@ void SystemHandler::HandleDavidiumSetExitMode(const base::ListValue& args) {
+ }
+ 
+ void SystemHandler::HandleDavidiumNewCircuit(const base::ListValue& args) {
+-  // TODO(davidium): call davidium::TorService::Get().NewCircuits() (Tor's
+-  // NEWNYM signal, no restart) once TorService::NewCircuits() exists. Until
+-  // then restarting Tor is the only way to get new circuits.
+-  davidium::TorService::Get().Restart();
++  // Tor Browser: "New Tor circuit for this site" and New Identity send Tor the
++  // NEWNYM signal rather than restarting it. TorService::NewCircuits() does the
++  // same and falls back to a restart only when the control port is unusable.
++  // The page sends no callback id ("davidiumNewCircuit": []), so there is
++  // nothing to resolve; direct (no-Tor) mode has no circuits and ends up here
++  // with `false`, which is ignored.
++  davidium::TorService::Get().NewCircuits();
+ }
+ 
+ }  // namespace settings

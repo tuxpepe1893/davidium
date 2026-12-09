@@ -1,0 +1,194 @@
+# window.open() popups and new windows opened by web pages become foreground tabs (Tor Browser open_newwindow.restriction=0); restored tabs use the stepped letterbox size; window sizer test covers the size rule.
+diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/davidium_letterbox.h"
+ #include "chrome/browser/ui/webui_browser/webui_browser.h"
+ #include "chrome/common/buildflags.h"
+ #include "components/sessions/content/content_serialized_navigation_builder.h"
+@@ -215,7 +216,12 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
+   // Fallback to the restore bounds if it's empty as the window is not shown
+   // yet and the bounds may not be available on all platforms.
+   if (size.IsEmpty()) {
+-    size = browser->GetWindow()->GetRestoredBounds().size();
++    // davidium: BrowserWindow::GetContentsSize() returns the stepped
++    // (letterboxed) size of the page, so the fallback has to be stepped too.
++    // An unstepped size would give a restored background tab an initial layout
++    // at the real window size, which the page could read.
++    size = davidium::letterbox::SteppedSize(
++        browser->GetWindow()->GetRestoredBounds().size());
+   }
+   raw_web_contents->Resize(gfx::Rect(size));
+ 
+diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
+--- a/chrome/browser/ui/browser_tabstrip.cc
++++ b/chrome/browser/ui/browser_tabstrip.cc
+@@ -31,6 +31,46 @@
+ 
+ namespace chrome {
+ 
++namespace {
++
++// Scheme of extension pages (extensions::kExtensionScheme), spelled out to
++// avoid a dependency on //extensions here.
++constexpr char kExtensionScheme[] = "chrome-extension";
++
++// davidium: Tor Browser opens every window.open() as a tab, including the ones
++// that ask for a popup window with features (001-base-profile.js:
++// browser.link.open_newwindow.restriction = 0, Bug 9881: "Open popups in new
++// tabs (to avoid fullscreen popups)"; browser.link.open_newwindow = 3 in
++// browser/app/profile/firefox.js is "new tab in most recent window").
++//
++// Returns true when a popup or window requested by the page in
++// `source_contents` should become a foreground tab of `browser` instead. Only
++// web pages shown in a tab of a normal (tabbed) browser window qualify:
++//  - app and PWA windows, popups and other windows without a tab strip stay
++//    as they are (they cannot hold the tab, or the app expects a window);
++//  - a source that is not in the tab strip of `browser` (dialogs, DevTools,
++//    extension popups, Document Picture-in-Picture) is left alone;
++//  - extension pages (the Tor, NoScript and uBlock Origin Lite UIs) keep their
++//    behaviour, because extensions open popup windows on purpose.
++// Windows created by chrome.windows.create() and Picture-in-Picture windows do
++// not come through AddWebContents(), so they are not affected.
++bool ShouldOpenPopupAsTab(BrowserWindowInterface* browser,
++                          content::WebContents* source_contents) {
++  if (!browser || !source_contents) {
++    return false;
++  }
++  if (browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return false;
++  }
++  if (browser->GetTabStripModel()->GetIndexOfWebContents(source_contents) ==
++      TabStripModel::kNoTab) {
++    return false;
++  }
++  return !source_contents->GetLastCommittedURL().SchemeIs(kExtensionScheme);
++}
++
++}  // namespace
++
+ GURL GetNewTabURL(const BrowserWindowInterface* browser) {
+   if (browser) {
+     if (auto* const app_browser_controller =
+@@ -111,6 +151,24 @@ content::WebContents* AddWebContents(
+   CHECK(disposition != WindowOpenDisposition::kCurrentTab,
+         base::NotFatalUntil::M162);
+ 
++  // davidium: a popup (or new window) opened by a web page becomes a tab of
++  // the opener's window. The page keeps its window.opener relationship because
++  // the WebContents already exists. The tab is laid out by ContentsWebView
++  // like any other tab, so the letterboxed (stepped) page size applies and the
++  // requested width, height and position in `window_features` are ignored.
++  if ((disposition == WindowOpenDisposition::kNewPopup ||
++       disposition == WindowOpenDisposition::kNewWindow) &&
++      ShouldOpenPopupAsTab(browser, source_contents)) {
++    // A popup that was meant to open inactive (for example from a backgrounded
++    // actor task) becomes a background tab; otherwise the tab is activated.
++    disposition =
++        window_action == NavigateParams::WindowAction::kShowWindowInactive
++            ? WindowOpenDisposition::kNewBackgroundTab
++            : WindowOpenDisposition::kNewForegroundTab;
++    // The window of the opener is already shown.
++    window_action = NavigateParams::WindowAction::kNoAction;
++  }
++
+   NavigateParams params(browser, std::move(new_contents));
+   params.source_contents = source_contents;
+   params.url = target_url;
+diff --git a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
+--- a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
++++ b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
+@@ -4,10 +4,12 @@
+ 
+ #include "base/compiler_specific.h"
+ #include "build/build_config.h"
++#include "chrome/browser/ui/window_sizer/davidium_window_size.h"
+ #include "chrome/browser/ui/window_sizer/window_sizer_common_unittest.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
+ 
+ namespace {
+ const int kWindowTilePixels = WindowSizer::kWindowTilePixels;
+@@ -610,3 +612,76 @@ TEST(WindowSizerTest, LastWindowOffscreenWithNonAggressiveRepositioning) {
+ }
+ 
+ #endif  // BUILDFLAG(IS_MAC)
++
++// davidium: new normal windows are sized by
++// WindowSizer::GetDavidiumDefaultBounds(), which only runs for a real
++// BrowserWindowInterface of type TYPE_NORMAL. The tests above pass a null
++// browser (see WindowSizerTestUtil::GetWindowBounds()), so they keep
++// exercising the upstream placement logic unchanged. The size rule itself is a
++// pure function and is tested here (Tor Browser:
++// nsContentUtils::CalcRoundedWindowSizeForResistingFingerprinting() and
++// AppWindow::ForceRoundedDimensions(); see davidium_window_size.h).
++namespace {
++
++// The frame, tab strip and toolbar around the page in these tests.
++const gfx::Size kChromeSize(0, 130);
++
++// Content height on a 768 pixel high screen. Only Linux takes
++// kLinuxDecorationAllowance (40) off the screen height: 768 - 130 - 40 = 598,
++// which rounds down to 500. Elsewhere 768 - 130 = 638 rounds down to 600.
++#if BUILDFLAG(IS_LINUX)
++constexpr int kContentHeightOn768 = 500;
++#else
++constexpr int kContentHeightOn768 = 600;
++#endif
++
++}  // namespace
++
++TEST(WindowSizerTest, DavidiumNewWindowContentSize) {
++  // Large screens get the largest content size, 1400x900.
++  EXPECT_EQ(
++      gfx::Size(1400, 900),
++      davidium::NewWindowContentSize(kChromeSize, gfx::Size(1920, 1080)));
++  EXPECT_EQ(
++      gfx::Size(1400, 900),
++      davidium::NewWindowContentSize(kChromeSize, gfx::Size(3840, 2160)));
++
++  // Smaller screens round down to multiples of 200x100 after the frame is
++  // taken off: 1366 -> 1200 wide and 1024 -> 1000 wide.
++  EXPECT_EQ(
++      gfx::Size(1200, kContentHeightOn768),
++      davidium::NewWindowContentSize(kChromeSize, gfx::Size(1366, 768)));
++  EXPECT_EQ(
++      gfx::Size(1000, kContentHeightOn768),
++      davidium::NewWindowContentSize(kChromeSize, gfx::Size(1024, 768)));
++
++  // A screen too small for one step keeps the minimum step, 200x100.
++  EXPECT_EQ(gfx::Size(200, 100),
++            davidium::NewWindowContentSize(kChromeSize, gfx::Size(100, 100)));
++}
++
++TEST(WindowSizerTest, DavidiumRoundedWindowSize) {
++  const gfx::Size screen(1920, 1080);
++
++  // Content (inner) sizes are rounded up to the next multiple of 200x100.
++  EXPECT_EQ(gfx::Size(400, 300),
++            davidium::CalcRoundedWindowSize(kChromeSize, screen,
++                                            gfx::Size(300, 250),
++                                            /*input_is_outer=*/false));
++  EXPECT_EQ(gfx::Size(200, 100),
++            davidium::CalcRoundedWindowSize(kChromeSize, screen,
++                                            gfx::Size(10, 10),
++                                            /*input_is_outer=*/false));
++  // Requests above the largest content size that fits are clamped to it.
++  EXPECT_EQ(gfx::Size(1400, 900),
++            davidium::CalcRoundedWindowSize(kChromeSize, screen,
++                                            gfx::Size(5000, 5000),
++                                            /*input_is_outer=*/false));
++
++  // Window (outer) sizes keep the frame and round only the content part:
++  // 640x480 outer is 640x350 content, which becomes 800x400, so 800x530.
++  EXPECT_EQ(gfx::Size(800, 530),
++            davidium::CalcRoundedWindowSize(kChromeSize, screen,
++                                            gfx::Size(640, 480),
++                                            /*input_is_outer=*/true));
++}

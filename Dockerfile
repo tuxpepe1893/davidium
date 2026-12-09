@@ -26,9 +26,8 @@ ARG NODE_SHA256=bdebee276e58d0ef5448f3d5ac12c67daa963dd5e0a9bb621a53d1cefbc852fd
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bison build-essential ca-certificates ccache clang-format curl flex git gperf lsb-release \
-      ninja-build patch perl pkg-config python3 python3-httplib2 python3-pip \
-      python3-requests python3-setuptools python3-six python3-venv sudo \
+      bison build-essential ca-certificates ccache clang-format curl flex git gperf \
+      ninja-build patch perl pkg-config python3 python3-setuptools \
       xz-utils zip zstd \
  && rm -rf /var/lib/apt/lists/*
 
