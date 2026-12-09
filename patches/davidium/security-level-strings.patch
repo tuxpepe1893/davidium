@@ -12,7 +12,7 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +           security-level-summary-* and security-level-preferences-bullet-*, branch tor-browser-153.9.0esr-16.0-1)
 +           and list only what davidium does: V8 jitless mode (davidium.cc AppendRendererSwitches), Blink's MathML (Safer,
 +           Safest) and SVG (Safest) switches (core/svg/davidium_policy.cc), and the NoScript capability tables
-+           (docker/components/noscript-davidium-security-level.patch). -->
++           (docker/components/patches/noscript-davidium-security-level.patch). -->
        <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_LABEL" desc="Label for the drop-down that selects the security level (Standard, Safer or Safest).">
          Security level
        </message>

@@ -116,9 +116,21 @@ physical medium or by download, for no more than the cost of doing so. Ask
 by opening an issue at https://github.com/tuxpepe1893/davidium/issues,
 naming the release.
 
+If BUILD-INFO.json has no "source_commit" (it is null when the build ran
+in a checkout without .git and without DAVIDIUM_SOURCE_COMMIT), the source is
+the Git tag named in the file name of the release the binary came from. A
+binary without either was not built by the davidium Authors from a release.
+
 The license texts that must accompany the binary are in LICENSES/ (the GPL
-text is LICENSES/GPL-3.0.txt). A browser built from this repository also
-lists the licenses of Chromium's third-party code at chrome://credits.
+text is LICENSES/GPL-3.0.txt). State of the packaging on 2026-12-09: the
+scripts that make the release archive (docker/build/build.sh), the macOS
+package (macos/package.sh) and the Flatpak copy LICENSE and NOTICE but do
+not yet copy LICENSES/ into the package. The texts are in this repository at
+the tag in (a) until they do, and a package that leaves them out is not
+complete. A browser built from this repository also lists the licenses of
+Chromium's third-party code at chrome://credits, and a credits page for the
+bundled components is added by patches/davidium/credits.patch
+(third_party/davidium_credits).
 
 
 4. Code and data in this repository
@@ -261,9 +273,12 @@ lists the licenses of Chromium's third-party code at chrome://credits.
    needs: clone with namespace flags and unshare(CLONE_NEWUSER). Both are
    marked "davidium:" in their "comment" fields. Compared with the profile
    on the main branch on 2026-12-09, these are the only differences.
-   License: Apache-2.0. Copyright 2013-2018 Docker, Inc. and the Moby
-   contributors (Moby's NOTICE says "Docker, Copyright 2012-2017 Docker,
-   Inc."; its LICENSE appendix says 2013-2018). Text: LICENSES/Apache-2.0.txt.
+   License: Apache-2.0. Copyright 2013-2018 Docker, Inc. (the line in
+   the LICENSE of https://github.com/moby/moby; Moby's NOTICE says "Docker,
+   Copyright 2012-2017 Docker, Inc."). The profile also contains work of
+   the Moby contributors; no copyright line for them was found, so none is
+   quoted here. The LICENSE of moby/profiles itself has only the unfilled
+   Apache appendix. Text: LICENSES/Apache-2.0.txt.
    JSON has no comments, so this entry is the notice for the file. The
    change is by the davidium Authors; the entry point docker/runtime/
    entrypoint.sh says why the profile is needed.
@@ -300,7 +315,12 @@ lists the licenses of Chromium's third-party code at chrome://credits.
      browser/components/newidentity/content/newidentity.js
      dom/base/ (nsScreen.cpp, Navigator.cpp, nsGlobalWindowOuter.cpp,
        nsGlobalWindowInner.cpp, Document.cpp, nsContentUtils.cpp,
-       nsIGlobalObject.cpp), dom/workers/RuntimeService.cpp,
+       nsIGlobalObject.cpp, ScreenOrientation.cpp, ResizeObserver.cpp,
+       nsNameSpaceManager.cpp), dom/events/MouseEvent.cpp,
+       dom/workers/RuntimeService.cpp,
+       dom/media/ (CubebUtils.cpp, webaudio/AudioContext.cpp and
+       AudioContext.h), dom/webidl/ (Navigator.webidl, MediaDevices.webidl,
+       MediaDeviceInfo.webidl), widget/nsXPLookAndFeel.cpp,
        dom/canvas/ (ClientWebGLContext.cpp, WebGLContext*.cpp,
        CanvasUtils.cpp, and GeneratePlaceholderCanvasData.h for the
        canvas placeholder),
@@ -308,6 +328,9 @@ lists the licenses of Chromium's third-party code at chrome://credits.
        layout/style/nsMediaFeatures.cpp, xpfe/appshell/AppWindow.cpp,
        toolkit/components/windowwatcher/nsWindowWatcher.cpp
      tor-browser-build, projects/tor-expert-bundle/torrc-defaults
+   This list is the result of reading the code comments of the patches in
+   patches/davidium on 2026-12-09. A patch that cites another file should be
+   added here when it lands.
    No Tor Browser or Firefox source file is copied into this repository, and
    the patches are BSD-3-Clause, davidium's own code. If the Tor Project or
    Mozilla consider any part of a davidium file to be a modified copy of one
@@ -357,9 +380,10 @@ ship with it.
       version 3.0 on, LICENSES/Apache-2.0.txt), zlib (LICENSES/Zlib.txt),
       xz's liblzma (0BSD or public domain, LICENSES/0BSD-xz.txt) and zstd
       (BSD-3-Clause, LICENSES/BSD-3-Clause-zstd.txt) from the Freedesktop
-      runtime, with their own license files in the runtime. The Flatpak installs Tor's
-      LICENSE as /app/share/licenses/io.github.tuxpepe1893.Davidium/
-      tor-LICENSE.txt.
+      runtime, with their own license files in the runtime. The Flatpak
+      manifest does not install Tor's LICENSE file as a separate file (it
+      installs only LICENSE and NOTICE of davidium, see section 3); Tor's
+      license text is LICENSES/BSD-3-Clause-Tor.txt in this repository.
     - Docker image: the Ubuntu package "tor" (0.4.9.11-0ubuntu0.24.04.1 when
       this was checked on 2026-12-09), with tor-geoipdb. Its license is
       in /usr/share/doc/tor/copyright inside the image. That file says the
@@ -368,7 +392,9 @@ ship with it.
       liblz4, each a library of the Ubuntu release with its own copyright
       file. The source is "apt-get source tor" for that version
       (https://packages.ubuntu.com/source/noble/tor).
-    - macOS: macos/build-tor.sh builds Tor 0.4.9.17 without --enable-gpl and
+    - macOS: macos/build-tor.sh builds Tor 0.4.9.17 (the LICENSE text in
+      LICENSES/ is that of 0.4.9.18; the 0.4.9.17 file was not compared)
+      without --enable-gpl and
       links libevent 2.1.13-stable (BSD-3-Clause) and OpenSSL 3.5.9
       (Apache-2.0) statically, with the system zlib. The statically linked
       OpenSSL means Tor's LICENSE sentence applies: "This product includes
@@ -379,9 +405,9 @@ ship with it.
    The geoip and geoip6 files (tor/geoip and tor/geoip6 next to the browser;
    src/config/geoip and geoip6 in Tor's source, /usr/share/tor in Ubuntu's
    tor-geoipdb) are the IPFire Location database (https://location.ipfire.org/) converted by
-   Tor's geoip-db-tool, unmodified. License: CC BY-SA 4.0, Copyright IPFire
-   Project (their headers say "Vendor: IPFire Project, License: CC BY-SA
-   4.0"). Text: LICENSES/CC-BY-SA-4.0.txt. The credit is the header in each
+   Tor's geoip-db-tool, unmodified. License: CC BY-SA 4.0. The vendor named in
+   the file headers is the IPFire Project ("Vendor: IPFire Project, License:
+   CC BY-SA 4.0"); the headers give no copyright line. Text: LICENSES/CC-BY-SA-4.0.txt. The credit is the header in each
    file. Ubuntu's tor-geoipdb copyright file is out of date: it still
    describes the old WebHosting.Info database, but the data it ships has the
    IPFire header.
@@ -392,7 +418,10 @@ ship with it.
    the release asset noscript-13.6.40-chrome.zip of that tag and checks its
    SHA-256 (docker/components.env).
    License: GPL-3.0-or-later. Copyright (C) 2005-2026 Giorgio Maone
-   <https://maone.net> (its COPYRIGHT file). Text: LICENSES/GPL-3.0.txt; the
+   <https://maone.net> (its COPYRIGHT file; some source files in the
+   extension, such as ui/popup.css, carry "2005-2024" and others "2005-2026",
+   and the credits page of patches/davidium/credits.patch quotes the former
+   unchanged). Text: LICENSES/GPL-3.0.txt; the
    extension also ships LICENSE and COPYRIGHT. Its lib/ folders hold other
    projects' libraries with their own notices (SPDX .license files for
    flextabs, MIT, mdmoreau, and he, MIT, Mathias Bynens, and other
@@ -415,6 +444,15 @@ ship with it.
    and holds no source). Source: https://github.com/gorhill/uBlock,
    platform/mv3, built with tools/make-mv3.sh (make mv3-chromium, as the
    README inside the zip says; the build downloads the filter lists).
+   No tag or file says which commit this release was built from: the version
+   number is the build date (4 December 2026), and the manifest, README and
+   zip name no commit. The master branch of that repository at that date
+   was at commit d3161528674aaf3f51ca66258fbefb3646789929 (2026-12-03,
+   the last commit before 2026-12-05); this is an inference, not a record
+   by the maintainer. The exact corresponding source of the bundled files
+   is therefore the release asset itself (pinned by SHA-256 in
+   docker/components.env), which the davidium Authors provide with the
+   repository above under the offer in section 3.
    License: GPL-3.0. Copyright Raymond Hill and contributors. Text:
    LICENSES/GPL-3.0.txt (the extension ships LICENSE.txt, with the same
    text). It also ships csstree (MIT, Copyright 2016-2022 Roman Dvornov),

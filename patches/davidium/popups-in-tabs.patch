@@ -1,8 +1,16 @@
-# window.open() popups and new windows opened by web pages become foreground tabs (Tor Browser open_newwindow.restriction=0); restored tabs use the stepped letterbox size; window sizer test covers the size rule.
+# window.open() popups and new windows opened by web pages become foreground tabs (Tor Browser open_newwindow.restriction=0), also when released from the popup blocker via davidium::MaybeOpenPopupAsTab(); restored tabs use the stepped letterbox size; window sizer test covers the size rule.
 diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
 --- a/chrome/browser/ui/browser_tabrestore.cc
 +++ b/chrome/browser/ui/browser_tabrestore.cc
-@@ -25,6 +25,7 @@
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ 
++#include <algorithm>
+ #include <map>
+ #include <memory>
+ #include <utility>
+@@ -25,6 +26,7 @@
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -10,95 +18,144 @@ diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser
  #include "chrome/browser/ui/webui_browser/webui_browser.h"
  #include "chrome/common/buildflags.h"
  #include "components/sessions/content/content_serialized_navigation_builder.h"
-@@ -215,7 +216,12 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
+@@ -215,7 +217,20 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
    // Fallback to the restore bounds if it's empty as the window is not shown
    // yet and the bounds may not be available on all platforms.
    if (size.IsEmpty()) {
 -    size = browser->GetWindow()->GetRestoredBounds().size();
 +    // davidium: BrowserWindow::GetContentsSize() returns the stepped
-+    // (letterboxed) size of the page, so the fallback has to be stepped too.
-+    // An unstepped size would give a restored background tab an initial layout
-+    // at the real window size, which the page could read.
-+    size = davidium::letterbox::SteppedSize(
-+        browser->GetWindow()->GetRestoredBounds().size());
++    // (letterboxed) size of the page container, so the fallback has to be the
++    // stepped size of the page too. The restored bounds are the whole window,
++    // so the frame, tab strip and toolbar are taken off before stepping, the
++    // same estimate a new window is sized with
++    // (kDavidiumEstimatedChromeHeight in window_sizer.cc). An unstepped size
++    // would give a restored background tab an initial layout at the real
++    // window size, which the page could read.
++    constexpr int kDavidiumEstimatedChromeHeight = 130;
++    gfx::Size restored_size =
++        browser->GetWindow()->GetRestoredBounds().size();
++    restored_size.set_height(
++        std::max(0, restored_size.height() - kDavidiumEstimatedChromeHeight));
++    size = davidium::letterbox::SteppedSize(restored_size);
    }
    raw_web_contents->Resize(gfx::Rect(size));
  
 diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
 --- a/chrome/browser/ui/browser_tabstrip.cc
 +++ b/chrome/browser/ui/browser_tabstrip.cc
-@@ -31,6 +31,46 @@
+@@ -123,6 +123,13 @@ content::WebContents* AddWebContents(
+   params.user_gesture = true;
+   params.original_user_gesture = user_gesture;
  
- namespace chrome {
++  // davidium: a popup (or new window) opened by a web page becomes a tab of
++  // the opener's window (Tor Browser open_newwindow.restriction = 0; see
++  // davidium::MaybeOpenPopupAsTab() for the rules). The page keeps its
++  // window.opener relationship because the WebContents already exists, and the
++  // tab joins the opener's tab group below like a target=_blank link.
++  davidium::MaybeOpenPopupAsTab(&params);
++
+   ConfigureTabGroupForNavigation(&params);
  
+   Navigate(&params);
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -1238,6 +1238,72 @@ base::WeakPtr<content::NavigationHandle> ShowTabModalPopup(
+ 
+ }  // namespace internal
+ 
++namespace davidium {
++
 +namespace {
 +
 +// Scheme of extension pages (extensions::kExtensionScheme), spelled out to
 +// avoid a dependency on //extensions here.
 +constexpr char kExtensionScheme[] = "chrome-extension";
 +
-+// davidium: Tor Browser opens every window.open() as a tab, including the ones
-+// that ask for a popup window with features (001-base-profile.js:
++}  // namespace
++
++// Tor Browser opens every window.open() as a tab, including the ones that ask
++// for a popup window with features (browser/app/profile/001-base-profile.js:
 +// browser.link.open_newwindow.restriction = 0, Bug 9881: "Open popups in new
 +// tabs (to avoid fullscreen popups)"; browser.link.open_newwindow = 3 in
 +// browser/app/profile/firefox.js is "new tab in most recent window").
 +//
-+// Returns true when a popup or window requested by the page in
-+// `source_contents` should become a foreground tab of `browser` instead. Only
-+// web pages shown in a tab of a normal (tabbed) browser window qualify:
++// Only web pages shown in a tab of a normal (tabbed) browser window qualify:
 +//  - app and PWA windows, popups and other windows without a tab strip stay
 +//    as they are (they cannot hold the tab, or the app expects a window);
-+//  - a source that is not in the tab strip of `browser` (dialogs, DevTools,
++//  - a source that is not in the tab strip of its browser (dialogs, DevTools,
 +//    extension popups, Document Picture-in-Picture) is left alone;
 +//  - extension pages (the Tor, NoScript and uBlock Origin Lite UIs) keep their
 +//    behaviour, because extensions open popup windows on purpose.
 +// Windows created by chrome.windows.create() and Picture-in-Picture windows do
-+// not come through AddWebContents(), so they are not affected.
-+bool ShouldOpenPopupAsTab(BrowserWindowInterface* browser,
-+                          content::WebContents* source_contents) {
-+  if (!browser || !source_contents) {
++// not use these dispositions and are not affected.
++bool MaybeOpenPopupAsTab(NavigateParams* params) {
++  if (params->disposition != WindowOpenDisposition::kNewPopup &&
++      params->disposition != WindowOpenDisposition::kNewWindow) {
 +    return false;
 +  }
-+  if (browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++  WebContents* const source = params->source_contents;
++  if (!source) {
 +    return false;
 +  }
-+  if (browser->GetTabStripModel()->GetIndexOfWebContents(source_contents) ==
-+      TabStripModel::kNoTab) {
++  tabs::TabInterface* const tab =
++      tabs::TabInterface::MaybeGetFromContents(source);
++  if (!tab) {
 +    return false;
 +  }
-+  return !source_contents->GetLastCommittedURL().SchemeIs(kExtensionScheme);
++  BrowserWindowInterface* const browser = tab->GetBrowserWindowInterface();
++  if (!browser ||
++      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++      (params->browser && params->browser != browser) ||
++      browser->GetTabStripModel()->GetIndexOfWebContents(source) ==
++          TabStripModel::kNoTab ||
++      source->GetLastCommittedURL().SchemeIs(kExtensionScheme)) {
++    return false;
++  }
++
++  // A popup that was meant to open inactive (for example from a backgrounded
++  // actor task) becomes a background tab; otherwise the tab is activated.
++  params->disposition =
++      params->window_action == NavigateParams::WindowAction::kShowWindowInactive
++          ? WindowOpenDisposition::kNewBackgroundTab
++          : WindowOpenDisposition::kNewForegroundTab;
++  // The window of the opener is already shown. The requested width, height and
++  // position in `window_features` are not used for a tab; the tab is laid out
++  // by ContentsWebView like any other, so the letterboxed (stepped) page size
++  // applies.
++  params->window_action = NavigateParams::WindowAction::kNoAction;
++  params->browser = browser;
++  return true;
 +}
 +
-+}  // namespace
++}  // namespace davidium
 +
- GURL GetNewTabURL(const BrowserWindowInterface* browser) {
-   if (browser) {
-     if (auto* const app_browser_controller =
-@@ -111,6 +151,24 @@ content::WebContents* AddWebContents(
-   CHECK(disposition != WindowOpenDisposition::kCurrentTab,
-         base::NotFatalUntil::M162);
+ base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {
+   AdditionalParams additional_params;
+   return internal::NavigateImpl(params, additional_params);
+diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -394,4 +394,19 @@ struct NavigateParams {
+   NavigateParams();
+ };
  
-+  // davidium: a popup (or new window) opened by a web page becomes a tab of
-+  // the opener's window. The page keeps its window.opener relationship because
-+  // the WebContents already exists. The tab is laid out by ContentsWebView
-+  // like any other tab, so the letterboxed (stepped) page size applies and the
-+  // requested width, height and position in `window_features` are ignored.
-+  if ((disposition == WindowOpenDisposition::kNewPopup ||
-+       disposition == WindowOpenDisposition::kNewWindow) &&
-+      ShouldOpenPopupAsTab(browser, source_contents)) {
-+    // A popup that was meant to open inactive (for example from a backgrounded
-+    // actor task) becomes a background tab; otherwise the tab is activated.
-+    disposition =
-+        window_action == NavigateParams::WindowAction::kShowWindowInactive
-+            ? WindowOpenDisposition::kNewBackgroundTab
-+            : WindowOpenDisposition::kNewForegroundTab;
-+    // The window of the opener is already shown.
-+    window_action = NavigateParams::WindowAction::kNoAction;
-+  }
++#if !BUILDFLAG(IS_ANDROID)
++namespace davidium {
 +
-   NavigateParams params(browser, std::move(new_contents));
-   params.source_contents = source_contents;
-   params.url = target_url;
++// davidium: Tor Browser opens a window.open() popup as a tab (see
++// browser_navigator.cc). If `params` asks for a popup or a new window on behalf
++// of a web page in a tab of a normal browser window, turns it into a
++// foreground tab (a background tab when the window was to open inactive) of
++// that browser and returns true; otherwise leaves `params` alone and returns
++// false. Call it before Navigate() on every path where a web page's popup is
++// opened through Navigate(), such as the popup blocker's "show blocked popup".
++bool MaybeOpenPopupAsTab(NavigateParams* params);
++
++}  // namespace davidium
++#endif  // !BUILDFLAG(IS_ANDROID)
++
+ #endif  // CHROME_BROWSER_UI_NAVIGATOR_BROWSER_NAVIGATOR_PARAMS_H_
 diff --git a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
 --- a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc

@@ -1,4 +1,4 @@
-# Tor Browser web API surface follow-ups: WebRTC interfaces, media devices (navigator.mediaDevices, getUserMedia) hidden, screen.orientation from the spoofed viewport, AudioContext values, Global Privacy Control forced on, runtime features for geolocation, userAgentData and SharedArrayBuffer. Apply after fingerprinting-web-apis.patch.
+# Tor Browser web API surface follow-ups: WebRTC interfaces (and the webkitRTCPeerConnection alias), media devices and the camera/microphone/usermedia elements hidden, screen.orientation from the spoofed viewport, AudioContext values, Global Privacy Control forced on, runtime features for geolocation, userAgentData and SharedArrayBuffer. Apply after fingerprinting-web-apis.patch.
 diff --git a/third_party/blink/renderer/modules/mediastream/input_device_info.idl b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
 --- a/third_party/blink/renderer/modules/mediastream/input_device_info.idl
 +++ b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
@@ -162,14 +162,21 @@ diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_ice_candidate
 diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
 --- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
 +++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl
-@@ -62,6 +62,7 @@ enum RTCPeerConnectionState {
+@@ -62,9 +62,13 @@ enum RTCPeerConnectionState {
  
  [
      ActiveScriptWrappable,
 +    RuntimeEnabled=DavidiumExposeWebRTC,
      Exposed=Window,
      LegacyWindowAlias=webkitRTCPeerConnection,
-     LegacyWindowAlias_Measure
+-    LegacyWindowAlias_Measure
++    LegacyWindowAlias_Measure,
++    // The alias gets its own exposure in idl_compiler.py
++    // (make_legacy_window_alias) and does not inherit RuntimeEnabled above.
++    LegacyWindowAlias_RuntimeEnabled=DavidiumExposeWebRTC
+ ] interface RTCPeerConnection : EventTarget {
+     [CallWith=ExecutionContext, RaisesException] constructor(optional RTCConfiguration configuration = {});
+     [CallWith=ScriptState, RaisesException] Promise<RTCSessionDescriptionInit> createOffer(optional RTCOfferOptions options = {});
 diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
 --- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
 +++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_ice_error_event.idl
@@ -276,9 +283,13 @@ diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_track_event.i
 diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
 --- a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
 +++ b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
-@@ -13,14 +13,58 @@
+@@ -11,16 +11,62 @@
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
  #include "third_party/blink/renderer/bindings/modules/v8/v8_orientation_lock_type.h"
++#include "third_party/blink/renderer/core/dom/document.h"
  #include "third_party/blink/renderer/core/dom/dom_exception.h"
++#include "third_party/blink/renderer/core/fullscreen/fullscreen.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 +#include "third_party/blink/renderer/core/frame/local_frame.h"
  #include "third_party/blink/renderer/modules/event_target_modules.h"
@@ -335,7 +346,7 @@ diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orient
  V8OrientationType::Enum ScreenOrientation::OrientationTypeToV8Enum(
      display::mojom::blink::ScreenOrientation orientation) {
    switch (orientation) {
-@@ -88,10 +132,22 @@ ExecutionContext* ScreenOrientation::GetExecutionContext() const {
+@@ -88,10 +134,22 @@ ExecutionContext* ScreenOrientation::GetExecutionContext() const {
  }
  
  V8OrientationType ScreenOrientation::type() const {
@@ -358,22 +369,42 @@ diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orient
    return angle_;
  }
  
-@@ -129,6 +185,21 @@ ScriptPromise<IDLUndefined> ScreenOrientation::lock(
+@@ -129,6 +187,41 @@ ScriptPromise<IDLUndefined> ScreenOrientation::lock(
    auto* resolver =
        MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(state);
    auto promise = resolver->Promise();
-+  // davidium: Tor Browser desktop cannot lock the orientation, lock() rejects
-+  // with NotSupportedError (dom/base/ScreenOrientation.cpp, LockInternal,
-+  // "#if !defined(MOZ_WIDGET_ANDROID) && !defined(XP_WIN)"). Do not ask the
-+  // browser, so nothing about the real display is learned from the answer.
++  // davidium: Tor Browser desktop cannot lock the orientation. Order of
++  // checks follows dom/base/ScreenOrientation.cpp (LockInternal):
++  //   CommonSafetyChecks: a hidden document gives SecurityError (the sandbox
++  //     flag was already checked above);
++  //   GetLockOrientationPermission: content must be fullscreen, otherwise
++  //     LOCK_DENIED gives SecurityError;
++  //   "#if !defined(MOZ_WIDGET_ANDROID) && !defined(XP_WIN)": a fullscreen
++  //     document gets NotSupportedError.
++  // Firefox also accepts a pending fullscreen request as fullscreen; Blink has
++  // no equivalent state, so only a document that is already fullscreen reaches
++  // NotSupportedError. The browser is never asked, so nothing about the real
++  // display is learned from the answer.
 +  {
 +    display::mojom::blink::ScreenOrientation spoofed_type;
 +    uint16_t spoofed_angle;
 +    if (GetSpoofedOrientation(GetExecutionContext(), &spoofed_type,
 +                              &spoofed_angle)) {
-+      resolver->RejectWithDOMException(
-+          DOMExceptionCode::kNotSupportedError,
-+          "screen.orientation.lock() is not available on this device.");
++      Document* document =
++          To<LocalDOMWindow>(GetExecutionContext())->document();
++      if (document->hidden()) {
++        resolver->RejectWithDOMException(
++            DOMExceptionCode::kSecurityError,
++            "The document is hidden, so the orientation cannot be locked.");
++      } else if (!Fullscreen::FullscreenElementFrom(*document)) {
++        resolver->RejectWithDOMException(
++            DOMExceptionCode::kSecurityError,
++            "The page needs to be fullscreen to lock the orientation.");
++      } else {
++        resolver->RejectWithDOMException(
++            DOMExceptionCode::kNotSupportedError,
++            "screen.orientation.lock() is not available on this device.");
++      }
 +      return promise;
 +    }
 +  }
@@ -525,7 +556,21 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_destination_node.
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -3364,6 +3364,54 @@
+@@ -1065,9 +1065,13 @@
+       // Enables the <camera> and <microphone> HTML elements, allowing sites to
+       // embed camera and microphone permission request controls directly in the page.
+       // https://chromestatus.com/feature/5153829504024576
++      // davidium: Tor Browser has no camera or microphone access
++      // (media.navigator.enabled=false), so no <camera>, <microphone> or
++      // <usermedia> elements either.
+       name: "CameraAndMicrophoneElements",
+       status: "stable",
+       public: true,
++      depends_on: ["DavidiumExposeMediaDevices"],
+     },
+     {
+       name: "Canvas2dCanvasFilter",
+@@ -3364,6 +3368,54 @@
        // events.
        name: "DavidiumExposeSensors",
      },
@@ -580,7 +625,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      {
        name: "Fledge",
        public: true,
-@@ -3634,9 +3682,12 @@
+@@ -3634,9 +3686,12 @@
      },
      {
        // Tracking bug for the implementation: https://crbug.com/430204832
@@ -593,7 +638,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        // A feature flag that controls whether the geometry mapper singular
-@@ -3734,7 +3785,18 @@
+@@ -3734,7 +3789,18 @@
        status: "experimental",
      },
      {
@@ -612,7 +657,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "GraphemeClusterBoundsCheck",
-@@ -5783,8 +5845,12 @@
+@@ -5783,8 +5849,12 @@
        status: "stable",
      },
      {
@@ -625,3 +670,17 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "RTCRtpTransport",
+@@ -7284,9 +7354,13 @@
+       status: "experimental",
+     },
+     {
++      // davidium: Tor Browser has no camera or microphone access
++      // (media.navigator.enabled=false), so no <camera>, <microphone> or
++      // <usermedia> elements either.
+       name: "UserMediaElement",
+       status: "stable",
+       public: true,
++      depends_on: ["DavidiumExposeMediaDevices"],
+     },
+     {
+       // Allowing legacy compatibility paths for usermedia element (such as

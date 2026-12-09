@@ -1,4 +1,4 @@
-# Renderer, timing and client hint follow-ups to fingerprinting-renderer.patch, after Tor Browser 16.0 (RFP): maxTouchPoints 5, Date resolution 16667us with jitter, MouseEvent screen point = client point, no screen change events, ResizeObserver device pixel box and Sec-CH-Prefers-Color-Scheme/page color scheme follow the spoofed values, no high entropy UA metadata.
+# Wave 2 follow-up to fingerprinting-renderer.patch, after Tor Browser 16.0 RFP: maxTouchPoints, Date resolution, MouseEvent screen point, screen change events, ResizeObserver device pixels, page color scheme and no high entropy UA metadata.
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
@@ -29,7 +29,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
-@@ -637,6 +637,16 @@ std::string GetPlatformForUAMetadata() {
+@@ -637,6 +637,17 @@ std::string GetPlatformForUAMetadata() {
  blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    if (base::FeatureList::IsEnabled(blink::features::kReducedSystemInfo))
      only_low_entropy_ch = true;
@@ -41,8 +41,9 @@ diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedd
 +  // WoW64, form factors, platform version) are then not even computed, so no
 +  // other consumer of this metadata (DevTools, workers, the renderer) can see
 +  // the kernel version or the CPU of the machine.
-+  if (base::FeatureList::IsEnabled(blink::features::kRemoveClientHints))
++  if (base::FeatureList::IsEnabled(blink::features::kRemoveClientHints)) {
 +    only_low_entropy_ch = true;
++  }
    blink::UserAgentMetadata metadata;
  
    // Low entropy client hints.

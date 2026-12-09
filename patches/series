@@ -139,3 +139,4 @@ davidium/branding-product-name.patch
 davidium/first-run-page.patch
 davidium/credits.patch
 davidium/security-level-strings.patch
+davidium/fingerprinting-renderer-2.patch

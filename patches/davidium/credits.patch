@@ -20,11 +20,35 @@ diff --git a/third_party/davidium_credits/LICENSE.noscript b/third_party/davidiu
 new file mode 100644
 --- /dev/null
 +++ b/third_party/davidium_credits/LICENSE.noscript
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,292 @@
 +NoScript 13.6.40 (the Chromium build, bundled as davidium-extensions/noscript).
 +
-+The copyright and license notice from NoScript's source files (for example
-+ui/popup.css in noscript-13.6.40-chrome.zip), copied unchanged:
++The file COPYRIGHT from noscript-13.6.40-chrome.zip, copied unchanged:
++
++-----------------------------------------------------------------------
++
++NoScript - a Firefox extension for whitelist driven safe JavaScript execution
++
++Copyright (C) 2005-2026 Giorgio Maone <https://maone.net>
++
++SPDX-License-Identifier: GPL-3.0-or-later
++
++This program is free software: you can redistribute it and/or modify it under
++the terms of the GNU General Public License as published by the Free Software
++Foundation, either version 3 of the License, or (at your option) any later
++version.
++
++This program is distributed in the hope that it will be useful, but WITHOUT
++ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
++FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
++
++You should have received a copy of the GNU General Public License along with
++this program. If not, see <https://www.gnu.org/licenses/>.
++
++-----------------------------------------------------------------------
++
++The copyright and license notice from an older NoScript source file (ui/popup.css in the
++same zip), copied unchanged:
 +
 +/*
 + * Copyright (C) 2005-2024 Giorgio Maone <https://maone.net>
@@ -33,7 +57,7 @@ new file mode 100644
 + */
 +
 +davidium changes NoScript before it bundles it. The change is
-+docker/components/noscript-davidium-security-level.patch in
++docker/components/patches/noscript-davidium-security-level.patch in
 +https://github.com/tuxpepe1893/davidium. The modified NoScript is distributed under the
 +license below.
 +
@@ -714,11 +738,15 @@ diff --git a/third_party/davidium_credits/LICENSE.tor-browser b/third_party/davi
 new file mode 100644
 --- /dev/null
 +++ b/third_party/davidium_credits/LICENSE.tor-browser
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,408 @@
 +Values that davidium takes from Tor Browser's source code: preference values, security level
 +tables, window size steps, keyboard shortcut and similar constants (see the comments in
 +davidium's source files for the file each value comes from). davidium re-implements the
-+behavior in its own code and does not copy Tor Browser's source files.
++behavior in its own code. The one exception is the NoScript security-level patch
++(docker/components/patches/noscript-davidium-security-level.patch), which copies the
++capability and policy tables from toolkit/components/securitylevel/SecurityLevel.sys.mjs;
++the Mozilla Public License 2.0 below applies to that part. Other Tor Browser source files
++are not copied.
 +
 +Tor Browser is a project of The Tor Project, Inc. (https://www.torproject.org/), built on
 +Mozilla Firefox ESR, copyright Mozilla and others. The source code is at
@@ -1594,7 +1622,7 @@ diff --git a/third_party/davidium_credits/LICENSE.ubol b/third_party/davidium_cr
 new file mode 100644
 --- /dev/null
 +++ b/third_party/davidium_credits/LICENSE.ubol
-@@ -0,0 +1,901 @@
+@@ -0,0 +1,914 @@
 +uBlock Origin Lite 2026.1204.2038 (the Chromium build, bundled as davidium-extensions/ubol).
 +
 +The copyright and license notice from uBlock Origin Lite's source files (for example
@@ -2305,6 +2333,19 @@ new file mode 100644
 +
 +-----------------------------------------------------------------------
 +
++Filter lists. uBlock Origin Lite does not ship its filter lists as files. It ships rulesets
++compiled from them (rulesets/ruleset-details.json in the extension names all 56 and their
++home pages), and davidium turns every one of them on by default. They include uBlock
++filters and uAssets (https://github.com/uBlockOrigin/uAssets, GPL-3.0), EasyList and
++EasyPrivacy (https://easylist.to/, dual licensed GPL-3.0-or-later or CC BY-SA
++3.0-or-later, see https://easylist.to/pages/licence.html), Peter Lowe's list
++(https://pgl.yoyo.org/adservers/), the AdGuard filters
++(https://github.com/AdguardTeam/AdguardFilters, GPL-3.0), the URLhaus malware filter
++(https://gitlab.com/malware-filter/urlhaus-filter) and many regional lists (EasyList
++Germany, Italy and Spanish, RU AdList, ABPindo and others), each with its own maintainers.
++Each list remains under its maintainers' license; davidium has not checked those licenses
++one by one, and ruleset-details.json is the record of which lists are used.
++
 +Third-party files inside uBlock Origin Lite carry their own notices (copied unchanged
 +from the same zip file).
 +
@@ -2500,7 +2541,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 new file mode 100644
 --- /dev/null
 +++ b/third_party/davidium_credits/README.chromium
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,108 @@
 +Name: Tor
 +URL: https://www.torproject.org/
 +Version: 0.4.9.18
@@ -2553,11 +2594,11 @@ new file mode 100644
 +(NOSCRIPT_VERSION, NOSCRIPT_URL); this entry must be changed together with it.
 +Copyright: Giorgio Maone
 +Source: https://github.com/hackademix/noscript
-+Source of LICENSE.noscript: the files LICENSE, lib/*.license and the source file header
-+(ui/popup.css) in
++Source of LICENSE.noscript: the files COPYRIGHT, LICENSE, lib/*.license and the source file
++header (ui/popup.css) in
 +https://github.com/hackademix/noscript/releases/download/13.6.40/noscript-13.6.40-chrome.zip
 +(SHA256 191dafc07c2db72078be233fe7d03b27232cb053f55fe4f4057e885f5c6a807d), unchanged.
-+Local modifications: docker/components/noscript-davidium-security-level.patch (the
++Local modifications: docker/components/patches/noscript-davidium-security-level.patch (the
 +security level of davidium is passed to NoScript).
 +
 +-------------------- DEPENDENCY DIVIDER --------------------
@@ -2572,6 +2613,10 @@ new file mode 100644
 +The uBlock Origin Lite browser extension, bundled as davidium-extensions/ubol. The
 +version and the SHA256 of the zip file are pinned in docker/components.env of the
 +davidium repository (UBOL_VERSION, UBOL_URL); this entry must be changed together with it.
++The extension ships rulesets compiled from third-party filter lists (EasyList, EasyPrivacy,
++uBlock filters, the AdGuard filters, Peter Lowe's list, URLhaus, regional lists and others;
++rulesets/ruleset-details.json in the extension names all 56). Each stays under its
++maintainers' license; see LICENSE.ubol.
 +Copyright: Raymond Hill
 +Source: https://github.com/gorhill/uBlock
 +Source of LICENSE.ubol: the files LICENSE.txt, lib/csstree/LICENSE,
@@ -2594,8 +2639,12 @@ new file mode 100644
 +Description:
 +davidium follows Tor Browser's behavior (security levels, letterboxing, New Identity,
 +fingerprinting defaults). Constants such as preference values and window size steps are
-+taken from Tor Browser 16.0; the behavior is re-implemented in davidium's own code and
-+Tor Browser's source files are not copied. The Tor Browser name and logo are not used.
++taken from Tor Browser 16.0; the behavior is re-implemented in davidium's own code. The
++one exception is the NoScript security-level patch
++(docker/components/patches/noscript-davidium-security-level.patch), which copies the
++capability and policy tables from toolkit/components/securitylevel/SecurityLevel.sys.mjs,
++so the MPL-2.0 text applies to that part. Other Tor Browser source files are not copied.
++The Tor Browser name and logo are not used.
 +Copyright: The Tor Project, Inc., Mozilla and others
 +Source of LICENSE.tor-browser: the file LICENSE of the branch above, unchanged, and the
 +Mozilla Public License 2.0 text from
