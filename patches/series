@@ -152,3 +152,4 @@ davidium/onion-network-errors.patch
 davidium/onion-network-mixed-content.patch
 davidium/onion-network-origin-referrer.patch
 davidium/onion-network-https-upgrades.patch
+davidium/tor-connection.patch

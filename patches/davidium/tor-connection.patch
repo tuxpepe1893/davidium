@@ -1,0 +1,3088 @@
+# Tor connection settings in chrome://settings/system: bridges and pluggable transports, an upstream proxy and a firewall (torrc, 0600), the transports from the tor expert bundle, ExtendedErrors on the SocksPort, .onion stays untrusted in direct mode, and the corrected --jitless comment.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -3938,6 +3938,94 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_EXIT_DESC" desc="Explains the exit node country drop-down.">
+         By default Tor picks the exit node at random. Choosing a country limits exit nodes to that country, which can make connections slower and your traffic easier to recognize. If the country has no exit nodes, a random exit is used instead.
+       </message>
++      <!-- davidium: Connection settings (bridges, proxy, firewall) of Tor, as in Tor Browser's Connection settings. -->
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_TITLE" desc="Heading of the group of settings that say how the browser's Tor connects to the Tor network.">
++        Connection
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_DESC" desc="Explains the group of Tor connection settings (bridges, proxy, firewall).">
++        How Tor connects to the Tor network. Saving a change restarts Tor.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_DIRECT" desc="Shown instead of the Tor connection settings when the browser was started in direct mode, in which Tor is not used at all.">
++        These settings have no effect: this browser was started in direct mode, without Tor.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_LABEL" desc="Label of the switch that makes Tor connect through a bridge. A bridge is a Tor relay that is not listed publicly.">
++        Use a bridge
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_DESC" desc="Explains what a Tor bridge is for.">
++        A bridge is a Tor relay that is not listed publicly. Use one if Tor is blocked where you are, or to hide that you use Tor.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_BUILTIN" desc="Option: use one of the bridges that come with the browser.">
++        Choose a built-in bridge
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_CUSTOM" desc="Option: enter the addresses of bridges the user got from somewhere else.">
++        Enter a bridge I know
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_TYPE_LABEL" desc="Label of the drop-down that selects the kind of built-in bridge (obfs4, meek or Snowflake).">
++        Built-in bridge type
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_LABEL" desc="Label of the text box where bridge addresses are entered.">
++        Bridge addresses
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC" desc="Explains how to enter bridge addresses.">
++        One bridge per line, like: obfs4 192.0.2.1:443 FINGERPRINT cert=KEY iat-mode=0
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_LABEL" desc="Label of the switch that makes Tor connect to the Tor network through a proxy server.">
++        Connect to Tor through a proxy
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_DESC" desc="Explains when to use a proxy for the Tor connection.">
++        Use this if your network only lets you reach the internet through a proxy server.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL" desc="Label of the drop-down that selects the type of the proxy server (SOCKS4, SOCKS5 or HTTP/HTTPS).">
++        Proxy type
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_ADDRESS_LABEL" desc="Label of the text box for the host name or IP address of the proxy server.">
++        Proxy address
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_PORT_LABEL" desc="Label of the text box for the port number of the proxy server.">
++        Port
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_USERNAME_LABEL" desc="Label of the text box for the user name of the proxy server. It can be left empty.">
++        Username (optional)
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_PROXY_PASSWORD_LABEL" desc="Label of the text box for the password of the proxy server. It can be left empty.">
++        Password (optional)
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_FIREWALL_LABEL" desc="Label of the switch that limits Tor to some network ports, for a computer behind a firewall.">
++        This computer is behind a firewall that only allows some ports
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_FIREWALL_DESC" desc="Explains the firewall setting.">
++        Tor then only connects to relays on these ports.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_FIREWALL_PORTS_LABEL" desc="Label of the text box for the allowed network ports, separated by commas.">
++        Allowed ports, separated by commas
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_APPLY" desc="Label of the button that saves the Tor connection settings and restarts Tor.">
++        Save and restart Tor
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_SAVED" desc="Shown after the Tor connection settings were saved.">
++        Saved. Tor is restarting.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_LINES" desc="Error: the bridge addresses are missing or not valid. A list of line numbers can follow.">
++        Check the bridge addresses. Each line needs an address and a port, like 192.0.2.1:443, and most bridges need the name of a transport in front. Lines with a problem:
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_TYPE" desc="Error: no built-in bridge type was chosen.">
++        Choose a built-in bridge type.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_TYPE" desc="Error: no proxy type was chosen.">
++        Choose a proxy type.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_ADDRESS" desc="Error: the address of the proxy is missing or not valid.">
++        Enter the address of the proxy, a host name or an IP address, without the port.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT" desc="Error: the port of the proxy is not valid.">
++        Enter a port from 1 to 65535.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS" desc="Error: the user name or password of the proxy is not valid.">
++        Check the user name and password. A SOCKS5 proxy needs both or neither, up to 255 bytes each. The user name of an HTTP/HTTPS proxy cannot contain a colon.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS" desc="Error: the list of allowed ports is empty or has something that is not a port number.">
++        Enter port numbers from 1 to 65535, separated by commas.
++      </message>
+     </if>
+     <if expr="_google_chrome">
+       <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL" desc="Label for the toggle that allows or prevents chrome to download on device GenAI models to local disk.">
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1059,6 +1059,8 @@ source_set("core") {
+ 
+   deps = [
+     "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:tor_connection_config",
++    "//chrome/browser/davidium:tor_pt_config",
+     ":active_use_util",
+     ":after_startup_task_utils",
+     ":bad_message",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -13,12 +13,38 @@ source_set("exit_country") {
+   ]
+ }
+ 
++# How Tor connects to the network (bridges, an upstream proxy, a firewall):
++# validation of the settings and the torrc options they become. Plain C++ with
++# no dependencies at all, so it can be tested without building the browser.
++source_set("tor_connection_config") {
++  sources = [
++    "tor_connection_config.cc",
++    "tor_connection_config.h",
++  ]
++}
++
++# pt_config.json of the tor expert bundle (pluggable transports and built-in
++# bridges). Needs base for the JSON parser only.
++source_set("tor_pt_config") {
++  sources = [
++    "tor_pt_config.cc",
++    "tor_pt_config.h",
++  ]
++  deps = [ "//base" ]
++}
++
+ # Small, fast tests for davidium code that has no browser dependencies:
+ #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
+ test("davidium_unittests") {
+-  sources = [ "exit_country_unittest.cc" ]
++  sources = [
++    "exit_country_unittest.cc",
++    "tor_connection_config_unittest.cc",
++    "tor_pt_config_unittest.cc",
++  ]
+   deps = [
+     ":exit_country",
++    ":tor_connection_config",
++    ":tor_pt_config",
+     "//testing/gtest",
+ 
+     # Not //base/test:run_all_unittests: it needs the test fonts, which the
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -28,6 +28,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/common/chrome_paths.h"
+ #include "components/prefs/pref_registry_simple.h"
+@@ -62,6 +63,12 @@ constexpr char kLevelFileName[] = "davidium-level.json";
+ constexpr char kProcessTypeSwitch[] = "type";
+ constexpr char kLoadExtensionSwitch[] = "load-extension";
+ constexpr char kJsFlagsSwitch[] = "js-flags";
++constexpr char kDisableFeaturesSwitch[] = "disable-features";
++
++// The base::Feature that makes http and ws .onion origins potentially
++// trustworthy (net/base/is_potentially_trustworthy.h). BASE_FEATURE with two
++// arguments names the feature after the C++ symbol without its "k".
++constexpr char kOnionTrustFeatureName[] = "OnionPotentiallyTrustworthy";
+ 
+ // Switch that makes the proxy of the command line the only one (see
+ // components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
+@@ -280,6 +287,92 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   registry->RegisterStringPref(kExitModePref, kExitModeRandom);
+   registry->RegisterStringPref(kLegacyHostCountryPref, std::string());
+   registry->RegisterTimePref(kLegacyHostCountryCheckedPref, base::Time());
++
++  // Connection settings (bridges, proxy, firewall). Everything off by
++  // default, as in Tor Browser (TorSettings.sys.mjs, #defaultSettings).
++  const TorConnectionSettings defaults;
++  registry->RegisterBooleanPref(kBridgesEnabledPref, defaults.bridges.enabled);
++  registry->RegisterStringPref(kBridgesSourcePref, defaults.bridges.source);
++  registry->RegisterStringPref(kBridgesBuiltinTypePref,
++                               defaults.bridges.builtin_type);
++  registry->RegisterStringPref(kBridgesCustomPref,
++                               defaults.bridges.custom_lines);
++  registry->RegisterBooleanPref(kProxyEnabledPref, defaults.proxy.enabled);
++  registry->RegisterStringPref(kProxyTypePref, defaults.proxy.type);
++  registry->RegisterStringPref(kProxyAddressPref, defaults.proxy.address);
++  registry->RegisterIntegerPref(kProxyPortPref, defaults.proxy.port);
++  registry->RegisterStringPref(kProxyUsernamePref, defaults.proxy.username);
++  registry->RegisterStringPref(kProxyPasswordPref, defaults.proxy.password);
++  registry->RegisterBooleanPref(kFirewallEnabledPref,
++                                defaults.firewall.enabled);
++  registry->RegisterStringPref(kFirewallPortsPref,
++                               defaults.firewall.allowed_ports);
++}
++
++TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = local_state->GetBoolean(kBridgesEnabledPref);
++  settings.bridges.source = local_state->GetString(kBridgesSourcePref);
++  settings.bridges.builtin_type =
++      local_state->GetString(kBridgesBuiltinTypePref);
++  settings.bridges.custom_lines = local_state->GetString(kBridgesCustomPref);
++  settings.proxy.enabled = local_state->GetBoolean(kProxyEnabledPref);
++  settings.proxy.type = local_state->GetString(kProxyTypePref);
++  settings.proxy.address = local_state->GetString(kProxyAddressPref);
++  settings.proxy.port = local_state->GetInteger(kProxyPortPref);
++  settings.proxy.username = local_state->GetString(kProxyUsernamePref);
++  settings.proxy.password = local_state->GetString(kProxyPasswordPref);
++  settings.firewall.enabled = local_state->GetBoolean(kFirewallEnabledPref);
++  settings.firewall.allowed_ports = local_state->GetString(kFirewallPortsPref);
++
++  // Like Tor Browser (TorSettings.sys.mjs, #loadFromPrefs): a group that does
++  // not pass the checks is replaced by its defaults, which is "off". Values
++  // can only be wrong if Local State was edited by hand.
++  const ValidationResult result = NormalizeConnectionSettings(&settings);
++  if (result.ok()) {
++    return settings;
++  }
++  for (const ConnectionError error : result.errors) {
++    LOG(WARNING) << "davidium: the stored Tor connection settings are not "
++                 << "valid (" << ConnectionErrorName(error)
++                 << "), the group is switched off";
++    switch (error) {
++      case ConnectionError::kBridgeLines:
++      case ConnectionError::kBridgeType:
++        settings.bridges = BridgeSettings();
++        break;
++      case ConnectionError::kProxyType:
++      case ConnectionError::kProxyAddress:
++      case ConnectionError::kProxyPort:
++      case ConnectionError::kProxyCredentials:
++        settings.proxy = ProxySettings();
++        break;
++      case ConnectionError::kFirewallPorts:
++        settings.firewall = FirewallSettings();
++        break;
++    }
++  }
++  return settings;
++}
++
++void WriteConnectionSettings(PrefService* local_state,
++                             const TorConnectionSettings& settings) {
++  local_state->SetBoolean(kBridgesEnabledPref, settings.bridges.enabled);
++  local_state->SetString(kBridgesSourcePref, settings.bridges.source);
++  local_state->SetString(kBridgesBuiltinTypePref,
++                         settings.bridges.builtin_type);
++  local_state->SetString(kBridgesCustomPref, settings.bridges.custom_lines);
++  local_state->SetBoolean(kProxyEnabledPref, settings.proxy.enabled);
++  local_state->SetString(kProxyTypePref, settings.proxy.type);
++  local_state->SetString(kProxyAddressPref, settings.proxy.address);
++  local_state->SetInteger(kProxyPortPref, settings.proxy.port);
++  local_state->SetString(kProxyUsernamePref, settings.proxy.username);
++  local_state->SetString(kProxyPasswordPref, settings.proxy.password);
++  local_state->SetBoolean(kFirewallEnabledPref, settings.firewall.enabled);
++  local_state->SetString(kFirewallPortsPref, settings.firewall.allowed_ports);
++  // Written now, so the next start has what the user just chose even after a
++  // crash. (The reset on exit does not delete Local State.)
++  local_state->CommitPendingWrite();
+ }
+ 
+ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -293,6 +386,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+     command_line->AppendSwitch("no-proxy-server");
+     // The lock below only makes sense with the Tor proxy.
+     command_line->RemoveSwitch(kLockProxySwitch);
++    // A .onion name is only trustworthy because Tor authenticates it by its
++    // address. Without Tor, Chromium sends the name to the system resolver
++    // (net/dns has no special case for .onion), so whoever answers the lookup
++    // could serve a page that would then count as a secure context. The
++    // feature (net/base/is_potentially_trustworthy.cc, kOnionPotentiallyTrustworthy,
++    // whose name drops the "k") is switched off, so such a host is treated like
++    // any other plain-HTTP host. Tor Browser has no direct mode. Features
++    // reach the child processes through the command line.
++    AppendToCommaSeparatedSwitch(command_line, kDisableFeaturesSwitch,
++                                 kOnionTrustFeatureName);
+     // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
+     // to, and never enables, anything else. IP literals are resolved through
+     // the same rules, so with the allowlist set they fail like any other
+@@ -405,6 +508,7 @@ void OnBrowserStartup(PrefService* local_state,
+   config.work_dir = work_dir.AppendASCII("tor");
+   config.socks_port = GetSocksPort(*command_line);
+   config.exit_mode = local_state->GetString(kExitModePref);
++  config.connection = ReadConnectionSettings(local_state);
+   const bool direct = IsDirectMode(*command_line);
+   if (direct) {
+     // The one line that says so. Logged at WARNING so it is not filtered out.
+@@ -434,9 +538,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+           : kSecurityLevelSafest;
+   if (level >= kSecurityLevelSafer) {
+     // Tor Browser turns off the JIT and native regexps at Safer and Safest
+-    // (SecurityLevel.sys.mjs). V8's jitless mode covers both. It also turns
+-    // asm.js off at every level, but V8 in Chromium 158 has no asm.js, so
+-    // there is nothing to switch off.
++    // (SecurityLevel.sys.mjs: javascript.options.ion, .baselinejit and
++    // .native_regexp). --jitless (v8/src/flags/flag-definitions.h) turns off
++    // every JIT tier (Sparkplug, Maglev, TurboFan), interprets all regular
++    // expressions (regexp_interpret_all), and takes the WebAssembly object out
++    // of the global scope (v8/src/wasm/wasm-js.cc, expose_wasm), which Tor
++    // Browser leaves to NoScript at those levels. SecurityLevel.sys.mjs also
++    // keeps javascript.options.asmjs off at every level, but V8 in Chromium 158
++    // has no asm.js pipeline (no src/asmjs, no flag), so --jitless has nothing
++    // to switch off there and no other switch is needed.
+     AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
+   }
+   AppendFingerprintingRendererSwitches(command_line, level);
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -26,6 +26,8 @@ class CommandLine;
+ 
+ namespace davidium {
+ 
++struct TorConnectionSettings;
++
+ // Local State (browser-wide) preferences.
+ inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
+ inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
+@@ -35,6 +37,33 @@ inline constexpr char kLegacyHostCountryPref[] = "davidium.tor.host_country";
+ inline constexpr char kLegacyHostCountryCheckedPref[] =
+     "davidium.tor.host_country_checked";
+ 
++// How Tor connects to the Tor network (tor_connection_config.h): bridges, an
++// upstream proxy and a firewall that only allows some ports. They match Tor
++// Browser's Connection settings (torbrowser.settings.* in its prefs.js). They
++// are in Local State, which the reset on exit does not delete (it deletes the
++// profile directory, not Local State), so they stay across runs, as in Tor
++// Browser. Bridge lines and the proxy password are stored as plain text, as
++// they are there.
++inline constexpr char kBridgesEnabledPref[] = "davidium.tor.bridges.enabled";
++// "builtin" or "custom".
++inline constexpr char kBridgesSourcePref[] = "davidium.tor.bridges.source";
++// "obfs4", "meek" or "snowflake".
++inline constexpr char kBridgesBuiltinTypePref[] =
++    "davidium.tor.bridges.builtin_type";
++// Bridge lines, one per line.
++inline constexpr char kBridgesCustomPref[] = "davidium.tor.bridges.custom";
++inline constexpr char kProxyEnabledPref[] = "davidium.tor.proxy.enabled";
++// "socks4", "socks5" or "https".
++inline constexpr char kProxyTypePref[] = "davidium.tor.proxy.type";
++inline constexpr char kProxyAddressPref[] = "davidium.tor.proxy.address";
++inline constexpr char kProxyPortPref[] = "davidium.tor.proxy.port";
++inline constexpr char kProxyUsernamePref[] = "davidium.tor.proxy.username";
++inline constexpr char kProxyPasswordPref[] = "davidium.tor.proxy.password";
++inline constexpr char kFirewallEnabledPref[] = "davidium.tor.firewall.enabled";
++// Comma-separated port numbers.
++inline constexpr char kFirewallPortsPref[] =
++    "davidium.tor.firewall.allowed_ports";
++
+ // Security levels, matching Tor Browser's Standard, Safer and Safest.
+ inline constexpr int kSecurityLevelSafe = 0;
+ inline constexpr int kSecurityLevelSafer = 1;
+@@ -68,6 +97,15 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+ 
++// Reads the connection settings from Local State. Like Tor Browser
++// (TorSettings.sys.mjs, #loadFromPrefs), a group whose stored values are not
++// valid gets its defaults, which is "off".
++TorConnectionSettings ReadConnectionSettings(PrefService* local_state);
++
++// Stores `settings`, which must have passed NormalizeConnectionSettings().
++void WriteConnectionSettings(PrefService* local_state,
++                             const TorConnectionSettings& settings);
++
+ // True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
+ bool IsDirectMode(const base::CommandLine& command_line);
+ 
+diff --git a/chrome/browser/davidium/tor_connection_config.cc b/chrome/browser/davidium/tor_connection_config.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_connection_config.cc
+@@ -0,0 +1,633 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/tor_connection_config.h"
++
++#include <stddef.h>
++
++#include <algorithm>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace davidium {
++
++namespace {
++
++bool IsAsciiSpace(char c) {
++  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' ||
++         c == '\v';
++}
++
++bool IsDigit(char c) {
++  return c >= '0' && c <= '9';
++}
++
++bool IsHexDigit(char c) {
++  return IsDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++}
++
++bool IsAlnum(char c) {
++  return IsDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++}
++
++// A byte that cannot go into a torrc line or a command line as it is.
++bool IsControl(char c) {
++  const unsigned char u = static_cast<unsigned char>(c);
++  return u < 0x20 || u == 0x7f;
++}
++
++bool HasControl(std::string_view text) {
++  return std::ranges::any_of(text, IsControl);
++}
++
++std::string_view TrimSpace(std::string_view text) {
++  while (!text.empty() && IsAsciiSpace(text.front())) {
++    text.remove_prefix(1);
++  }
++  while (!text.empty() && IsAsciiSpace(text.back())) {
++    text.remove_suffix(1);
++  }
++  return text;
++}
++
++// Splits on runs of ASCII white space.
++std::vector<std::string_view> SplitWords(std::string_view text) {
++  std::vector<std::string_view> words;
++  size_t pos = 0;
++  while (pos < text.size()) {
++    while (pos < text.size() && IsAsciiSpace(text[pos])) {
++      ++pos;
++    }
++    const size_t start = pos;
++    while (pos < text.size() && !IsAsciiSpace(text[pos])) {
++      ++pos;
++    }
++    if (pos > start) {
++      words.push_back(text.substr(start, pos - start));
++    }
++  }
++  return words;
++}
++
++bool EqualsIgnoreCase(std::string_view a, std::string_view b) {
++  if (a.size() != b.size()) {
++    return false;
++  }
++  for (size_t i = 0; i < a.size(); ++i) {
++    char x = a[i];
++    char y = b[i];
++    if (x >= 'A' && x <= 'Z') {
++      x = static_cast<char>(x - 'A' + 'a');
++    }
++    if (y >= 'A' && y <= 'Z') {
++      y = static_cast<char>(y - 'A' + 'a');
++    }
++    if (x != y) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool ParseDecimal(std::string_view text, size_t max_digits, int* value) {
++  if (text.empty() || text.size() > max_digits) {
++    return false;
++  }
++  int result = 0;
++  for (char c : text) {
++    if (!IsDigit(c)) {
++      return false;
++    }
++    result = result * 10 + (c - '0');
++  }
++  *value = result;
++  return true;
++}
++
++// "1.2.3.4:443" or "[2001:db8::1]:443". The character set is the one of the
++// regular expression in TorParsers.sys.mjs parseBridgeLine; on top of that the
++// port must be from 1 to 65535 and an IPv6 address must have its brackets.
++bool IsAddressAndPort(std::string_view token) {
++  const size_t colon = token.rfind(':');
++  if (colon == std::string_view::npos || colon == 0) {
++    return false;
++  }
++  int port = 0;
++  if (!ParseDecimal(token.substr(colon + 1), 5, &port) || !IsValidPort(port)) {
++    return false;
++  }
++  std::string_view host = token.substr(0, colon);
++  if (host.front() == '[') {
++    if (host.size() < 3 || host.back() != ']') {
++      return false;
++    }
++    host = host.substr(1, host.size() - 2);
++    return std::ranges::all_of(host, [](char c) {
++             return IsHexDigit(c) || c == ':' || c == '.';
++           }) &&
++           host.find(':') != std::string_view::npos;
++  }
++  return std::ranges::all_of(
++      host, [](char c) { return IsHexDigit(c) || c == '.'; });
++}
++
++bool IsTransportName(std::string_view name) {
++  return !name.empty() && name.size() <= 64 &&
++         std::ranges::all_of(name,
++                             [](char c) { return IsAlnum(c) || c == '_'; });
++}
++
++bool IsFingerprint(std::string_view token) {
++  return token.size() == 40 && std::ranges::all_of(token, IsHexDigit);
++}
++
++// Checks one bridge line that has already been trimmed and had its "bridge"
++// prefix dropped. On success `normalized` is the line with single spaces.
++bool ParseBridgeLine(std::string_view line, std::string* normalized) {
++  if (line.size() > kMaxBridgeLineLength) {
++    return false;
++  }
++  const std::vector<std::string_view> words = SplitWords(line);
++  if (words.empty()) {
++    return false;
++  }
++  for (std::string_view word : words) {
++    // Only printable ASCII: nothing else belongs in a bridge line.
++    if (std::ranges::any_of(word, [](char c) {
++          const unsigned char u = static_cast<unsigned char>(c);
++          return u < 0x21 || u > 0x7e;
++        })) {
++      return false;
++    }
++  }
++
++  size_t index = 0;
++  bool has_transport = false;
++  if (!IsAddressAndPort(words[index])) {
++    if (!IsTransportName(words[index])) {
++      return false;
++    }
++    has_transport = true;
++    ++index;
++  }
++  if (index >= words.size() || !IsAddressAndPort(words[index])) {
++    return false;
++  }
++  ++index;
++  if (index < words.size() && IsFingerprint(words[index])) {
++    ++index;
++  }
++  // What is left are the arguments of the transport.
++  if (index < words.size() && !has_transport) {
++    return false;
++  }
++  for (; index < words.size(); ++index) {
++    const size_t equals = words[index].find('=');
++    if (equals == std::string_view::npos || equals == 0) {
++      return false;
++    }
++  }
++
++  normalized->clear();
++  for (size_t i = 0; i < words.size(); ++i) {
++    if (i > 0) {
++      normalized->push_back(' ');
++    }
++    normalized->append(words[i]);
++  }
++  return true;
++}
++
++// TorSettings.sys.mjs splitBridgeLines: trim, and drop a leading "bridge" that
++// is followed by white space and then something else.
++std::string_view StripBridgePrefix(std::string_view line) {
++  line = TrimSpace(line);
++  constexpr std::string_view kPrefix = "bridge";
++  if (line.size() > kPrefix.size() &&
++      EqualsIgnoreCase(line.substr(0, kPrefix.size()), kPrefix) &&
++      IsAsciiSpace(line[kPrefix.size()])) {
++    const std::string_view rest = TrimSpace(line.substr(kPrefix.size()));
++    if (!rest.empty()) {
++      return rest;
++    }
++  }
++  return line;
++}
++
++std::string JoinLines(const std::vector<std::string>& lines) {
++  std::string joined;
++  for (size_t i = 0; i < lines.size(); ++i) {
++    if (i > 0) {
++      joined.push_back('\n');
++    }
++    joined += lines[i];
++  }
++  return joined;
++}
++
++std::vector<std::string> SplitLines(std::string_view text) {
++  std::vector<std::string> lines;
++  size_t pos = 0;
++  while (pos <= text.size()) {
++    size_t end = text.find('\n', pos);
++    if (end == std::string_view::npos) {
++      end = text.size();
++    }
++    lines.emplace_back(text.substr(pos, end - pos));
++    pos = end + 1;
++  }
++  return lines;
++}
++
++bool IsBuiltinBridgeType(std::string_view type) {
++  return std::ranges::any_of(kBuiltinBridgeTypes, [&](const char* known) {
++    return type == known;
++  });
++}
++
++// Bridges of a group that is not enabled: the choices stay if they are usable
++// (like TorSettings.sys.mjs, which keeps the source and type), and are reset if
++// they are not. Never an error.
++void NormalizeDisabledBridges(BridgeSettings* bridges) {
++  BridgeSettings cleaned;
++  if (bridges->source == kBridgeSourceBuiltin ||
++      bridges->source == kBridgeSourceCustom) {
++    cleaned.source = bridges->source;
++  }
++  if (IsBuiltinBridgeType(bridges->builtin_type)) {
++    cleaned.builtin_type = bridges->builtin_type;
++  }
++  const BridgeLineValidation lines = ValidateBridgeLines(bridges->custom_lines);
++  if (lines.error_lines.empty()) {
++    cleaned.custom_lines = JoinLines(lines.valid_bridges);
++  }
++  *bridges = cleaned;
++}
++
++void NormalizeBridges(BridgeSettings* bridges, ValidationResult* result) {
++  if (!bridges->enabled) {
++    NormalizeDisabledBridges(bridges);
++    return;
++  }
++  if (bridges->source == kBridgeSourceBuiltin) {
++    if (!IsBuiltinBridgeType(bridges->builtin_type)) {
++      result->errors.push_back(ConnectionError::kBridgeType);
++    }
++    bridges->custom_lines.clear();
++    return;
++  }
++  if (bridges->source == kBridgeSourceCustom) {
++    const BridgeLineValidation lines =
++        ValidateBridgeLines(bridges->custom_lines);
++    if (lines.empty || !lines.error_lines.empty()) {
++      result->errors.push_back(ConnectionError::kBridgeLines);
++      result->bridge_error_lines = lines.error_lines;
++      return;
++    }
++    bridges->custom_lines = JoinLines(lines.valid_bridges);
++    if (!IsBuiltinBridgeType(bridges->builtin_type)) {
++      bridges->builtin_type = kBridgeTypeObfs4;
++    }
++    return;
++  }
++  result->errors.push_back(ConnectionError::kBridgeType);
++}
++
++// The account part of HTTPSProxyAuthenticator "user:password".
++bool IsValidHttpsCredentials(std::string_view username,
++                             std::string_view password) {
++  if (HasControl(username) || HasControl(password)) {
++    return false;
++  }
++  // The first colon ends the user name, so a name cannot have one.
++  if (username.find(':') != std::string_view::npos) {
++    return false;
++  }
++  return username.size() + 1 + password.size() <= kMaxHttpsCredentialsLength;
++}
++
++void NormalizeProxy(ProxySettings* proxy, ValidationResult* result) {
++  if (!proxy->enabled) {
++    *proxy = ProxySettings();
++    return;
++  }
++  if (proxy->type != kProxyTypeSocks4 && proxy->type != kProxyTypeSocks5 &&
++      proxy->type != kProxyTypeHttps) {
++    result->errors.push_back(ConnectionError::kProxyType);
++  }
++  const std::string address = NormalizeProxyAddress(proxy->address);
++  if (address.empty()) {
++    result->errors.push_back(ConnectionError::kProxyAddress);
++  } else {
++    proxy->address = address;
++  }
++  // Not 0: Tor would take that as "the default port", which the page does not
++  // show (TorSettings.sys.mjs, #fixupProxySettings).
++  if (!IsValidPort(proxy->port)) {
++    result->errors.push_back(ConnectionError::kProxyPort);
++  }
++  if (proxy->type == kProxyTypeSocks4) {
++    // Never uses a user name or password.
++    proxy->username.clear();
++    proxy->password.clear();
++  } else if (proxy->type == kProxyTypeSocks5) {
++    if (!IsValidSocks5Credentials(proxy->username, proxy->password)) {
++      result->errors.push_back(ConnectionError::kProxyCredentials);
++    }
++  } else if (proxy->type == kProxyTypeHttps) {
++    if (!IsValidHttpsCredentials(proxy->username, proxy->password)) {
++      result->errors.push_back(ConnectionError::kProxyCredentials);
++    }
++  }
++}
++
++void NormalizeFirewall(FirewallSettings* firewall, ValidationResult* result) {
++  if (!firewall->enabled) {
++    *firewall = FirewallSettings();
++    return;
++  }
++  std::vector<int> ports;
++  if (!ParsePortList(firewall->allowed_ports, &ports)) {
++    result->errors.push_back(ConnectionError::kFirewallPorts);
++    return;
++  }
++  std::string text;
++  for (size_t i = 0; i < ports.size(); ++i) {
++    if (i > 0) {
++      text.push_back(',');
++    }
++    text += std::to_string(ports[i]);
++  }
++  firewall->allowed_ports = text;
++}
++
++void AppendOption(std::string* torrc,
++                  std::string_view key,
++                  std::string_view value) {
++  torrc->append(key);
++  torrc->push_back(' ');
++  torrc->append(value);
++  torrc->push_back('\n');
++}
++
++std::string HostPort(const ProxySettings& proxy) {
++  return proxy.address + ":" + std::to_string(proxy.port);
++}
++
++}  // namespace
++
++ValidationResult::ValidationResult() = default;
++ValidationResult::ValidationResult(const ValidationResult&) = default;
++ValidationResult& ValidationResult::operator=(const ValidationResult&) =
++    default;
++ValidationResult::~ValidationResult() = default;
++
++BridgeLineValidation::BridgeLineValidation() = default;
++BridgeLineValidation::BridgeLineValidation(const BridgeLineValidation&) =
++    default;
++BridgeLineValidation& BridgeLineValidation::operator=(
++    const BridgeLineValidation&) = default;
++BridgeLineValidation::~BridgeLineValidation() = default;
++
++const char* ConnectionErrorName(ConnectionError error) {
++  switch (error) {
++    case ConnectionError::kBridgeLines:
++      return "bridgeLines";
++    case ConnectionError::kBridgeType:
++      return "bridgeType";
++    case ConnectionError::kProxyType:
++      return "proxyType";
++    case ConnectionError::kProxyAddress:
++      return "proxyAddress";
++    case ConnectionError::kProxyPort:
++      return "proxyPort";
++    case ConnectionError::kProxyCredentials:
++      return "proxyCredentials";
++    case ConnectionError::kFirewallPorts:
++      return "firewallPorts";
++  }
++  return "";
++}
++
++BridgeLineValidation ValidateBridgeLines(std::string_view text) {
++  BridgeLineValidation result;
++  const std::vector<std::string> lines = SplitLines(text);
++  for (size_t i = 0; i < lines.size(); ++i) {
++    const std::string_view line = StripBridgePrefix(lines[i]);
++    if (line.empty()) {
++      continue;
++    }
++    result.empty = false;
++    std::string normalized;
++    if (result.valid_bridges.size() >= kMaxBridgeLines ||
++        !ParseBridgeLine(line, &normalized)) {
++      result.error_lines.push_back(static_cast<int>(i) + 1);
++      continue;
++    }
++    result.valid_bridges.push_back(std::move(normalized));
++  }
++  return result;
++}
++
++bool IsValidPort(int port) {
++  return port >= 1 && port <= 65535;
++}
++
++bool ParsePortList(std::string_view text, std::vector<int>* ports) {
++  std::vector<int> result;
++  size_t pos = 0;
++  while (pos <= text.size()) {
++    size_t end = text.find(',', pos);
++    if (end == std::string_view::npos) {
++      end = text.size();
++    }
++    const std::string_view entry = TrimSpace(text.substr(pos, end - pos));
++    pos = end + 1;
++    if (entry.empty()) {
++      // TorSettings.sys.mjs drops empty entries ("80,,443").
++      continue;
++    }
++    int port = 0;
++    if (!ParseDecimal(entry, 5, &port) || !IsValidPort(port)) {
++      return false;
++    }
++    if (!std::ranges::contains(result, port)) {
++      result.push_back(port);
++    }
++    if (result.size() > kMaxFirewallPorts) {
++      return false;
++    }
++  }
++  if (result.empty()) {
++    return false;
++  }
++  *ports = std::move(result);
++  return true;
++}
++
++bool IsValidSocks5Credentials(std::string_view username,
++                              std::string_view password) {
++  if (username.empty() && password.empty()) {
++    return true;
++  }
++  for (std::string_view value : {username, password}) {
++    if (value.empty() || value.size() > kMaxSocks5CredentialBytes ||
++        HasControl(value)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++std::string NormalizeProxyAddress(std::string_view address) {
++  address = TrimSpace(address);
++  if (address.empty() || address.size() > kMaxProxyAddressLength) {
++    return std::string();
++  }
++  const auto is_ipv6_char = [](char c) {
++    return IsHexDigit(c) || c == ':' || c == '.';
++  };
++  if (address.front() == '[') {
++    if (address.size() < 5 || address.back() != ']') {
++      return std::string();
++    }
++    const std::string_view inner = address.substr(1, address.size() - 2);
++    if (!std::ranges::all_of(inner, is_ipv6_char) ||
++        std::ranges::count(inner, ':') < 2) {
++      return std::string();
++    }
++    return std::string(address);
++  }
++  if (address.find(':') != std::string_view::npos) {
++    // An IPv6 address without brackets. "host:port" in the address field is a
++    // mistake, and has at most one colon.
++    if (!std::ranges::all_of(address, is_ipv6_char) ||
++        std::ranges::count(address, ':') < 2) {
++      return std::string();
++    }
++    return "[" + std::string(address) + "]";
++  }
++  const bool ok = std::ranges::all_of(address, [](char c) {
++    return IsAlnum(c) || c == '.' || c == '-' || c == '_';
++  });
++  if (!ok || address.front() == '.' || address.front() == '-' ||
++      address.back() == '-') {
++    return std::string();
++  }
++  return std::string(address);
++}
++
++ValidationResult NormalizeConnectionSettings(TorConnectionSettings* settings) {
++  ValidationResult result;
++  NormalizeBridges(&settings->bridges, &result);
++  NormalizeProxy(&settings->proxy, &result);
++  NormalizeFirewall(&settings->firewall, &result);
++  return result;
++}
++
++std::string QuoteTorrcValue(std::string_view value) {
++  static constexpr char kHex[] = "0123456789abcdef";
++  std::string quoted = "\"";
++  for (char c : value) {
++    const unsigned char u = static_cast<unsigned char>(c);
++    if (c == '\\' || c == '"') {
++      quoted.push_back('\\');
++      quoted.push_back(c);
++    } else if (u < 0x20 || u >= 0x7f) {
++      quoted += "\\x";
++      quoted.push_back(kHex[u >> 4]);
++      quoted.push_back(kHex[u & 0xf]);
++    } else {
++      quoted.push_back(c);
++    }
++  }
++  quoted.push_back('"');
++  return quoted;
++}
++
++TorrcResult BuildConnectionTorrc(
++    const TorConnectionSettings& settings,
++    const std::vector<std::string>& builtin_bridges,
++    const std::vector<std::string>& transport_plugins,
++    std::string* torrc) {
++  // Do not trust the caller: write nothing that has not been checked.
++  TorConnectionSettings checked = settings;
++  if (!NormalizeConnectionSettings(&checked).ok()) {
++    return TorrcResult::kInvalid;
++  }
++
++  std::string text =
++      "# Managed by davidium. Options are passed on the command line, except "
++      "the connection settings below.\n";
++
++  if (checked.bridges.enabled) {
++    std::vector<std::string> bridges;
++    if (checked.bridges.source == kBridgeSourceBuiltin) {
++      // The built-in lines come from a file on disk. Check them like the ones
++      // the user types.
++      bridges = ValidateBridgeLines(JoinLines(builtin_bridges)).valid_bridges;
++    } else {
++      bridges = SplitLines(checked.bridges.custom_lines);
++    }
++    if (bridges.empty()) {
++      return TorrcResult::kNoBridges;
++    }
++    for (const std::string& plugin : transport_plugins) {
++      if (plugin.empty() || HasControl(plugin)) {
++        return TorrcResult::kInvalid;
++      }
++    }
++    AppendOption(&text, "UseBridges", "1");
++    for (const std::string& bridge : bridges) {
++      AppendOption(&text, "Bridge", QuoteTorrcValue(bridge));
++    }
++    for (const std::string& plugin : transport_plugins) {
++      AppendOption(&text, "ClientTransportPlugin", QuoteTorrcValue(plugin));
++    }
++  }
++
++  const ProxySettings& proxy = checked.proxy;
++  if (proxy.enabled) {
++    if (proxy.type == kProxyTypeSocks4) {
++      AppendOption(&text, "Socks4Proxy", HostPort(proxy));
++    } else if (proxy.type == kProxyTypeSocks5) {
++      AppendOption(&text, "Socks5Proxy", HostPort(proxy));
++      if (!proxy.username.empty()) {
++        AppendOption(&text, "Socks5ProxyUsername",
++                     QuoteTorrcValue(proxy.username));
++        AppendOption(&text, "Socks5ProxyPassword",
++                     QuoteTorrcValue(proxy.password));
++      }
++    } else {
++      AppendOption(&text, "HTTPSProxy", HostPort(proxy));
++      if (!proxy.username.empty() || !proxy.password.empty()) {
++        AppendOption(&text, "HTTPSProxyAuthenticator",
++                     QuoteTorrcValue(proxy.username + ":" + proxy.password));
++      }
++    }
++  }
++
++  if (checked.firewall.enabled) {
++    std::vector<int> ports;
++    if (!ParsePortList(checked.firewall.allowed_ports, &ports)) {
++      return TorrcResult::kInvalid;
++    }
++    // TorProvider.sys.mjs writeFirewallSettings: "*:80,*:443".
++    std::string reachable;
++    for (size_t i = 0; i < ports.size(); ++i) {
++      if (i > 0) {
++        reachable.push_back(',');
++      }
++      reachable += "*:" + std::to_string(ports[i]);
++    }
++    AppendOption(&text, "ReachableAddresses", reachable);
++  }
++
++  *torrc = std::move(text);
++  return TorrcResult::kOk;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_connection_config.h
+@@ -0,0 +1,212 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
++#define CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++// How Tor connects to the Tor network: bridges and pluggable transports, an
++// upstream proxy, and a firewall that only lets some ports through. This is
++// the same set of settings as Tor Browser's Connection pane. Plain C++ with no
++// browser dependencies, so it can be tested without building the browser.
++//
++// Tor Browser: toolkit/modules/TorSettings.sys.mjs (the settings and how they
++// are validated) and toolkit/components/tor-launcher/TorProvider.sys.mjs
++// (writeBridgeSettings, writeProxySettings and writeFirewallSettings, which
++// say which tor options they become). Moat, Lox and Connection Assist (asking
++// the Tor Project for bridges) are not part of this.
++//
++// The settings live in Local State. Local State is not part of the profile that
++// is deleted when the browser exits, so they stay across runs, as Tor
++// Browser's torbrowser.settings.* preferences stay in its prefs.js. Bridge
++// lines and proxy credentials are stored as plain text, as they are there.
++
++namespace davidium {
++
++// The kinds of bridge, as in TorSettings.sys.mjs TorBridgeSource (the sources
++// that need no server: built-in, and user provided).
++inline constexpr char kBridgeSourceBuiltin[] = "builtin";
++inline constexpr char kBridgeSourceCustom[] = "custom";
++
++// Names of the built-in bridge types, as in pt_config.json of the tor expert
++// bundle ("bridges"). Tor Browser 16.0 renamed meek-azure to meek
++// (TorSettings.sys.mjs, #loadFromPrefs). The recommended one (pt_config.json,
++// "recommendedDefault") comes first, as in TorSettings.builtinBridgeTypes.
++inline constexpr char kBridgeTypeObfs4[] = "obfs4";
++inline constexpr char kBridgeTypeSnowflake[] = "snowflake";
++inline constexpr char kBridgeTypeMeek[] = "meek";
++inline constexpr const char* kBuiltinBridgeTypes[] = {
++    kBridgeTypeObfs4, kBridgeTypeMeek, kBridgeTypeSnowflake};
++
++// Proxy types, as in TorSettings.sys.mjs TorProxyType.
++inline constexpr char kProxyTypeSocks4[] = "socks4";
++inline constexpr char kProxyTypeSocks5[] = "socks5";
++inline constexpr char kProxyTypeHttps[] = "https";
++
++// Limits that keep a hostile or broken preference from making a huge torrc.
++inline constexpr size_t kMaxBridgeLines = 64;
++inline constexpr size_t kMaxBridgeLineLength = 2048;
++inline constexpr size_t kMaxProxyAddressLength = 255;
++// Tor: MAX_SOCKS5_AUTH_FIELD_SIZE, and TorSettings.validSocks5Credentials.
++inline constexpr size_t kMaxSocks5CredentialBytes = 255;
++// Tor: HTTPSProxyAuthenticator must be shorter than 512 characters
++// (options_validate_cb, config.c).
++inline constexpr size_t kMaxHttpsCredentialsLength = 511;
++inline constexpr size_t kMaxFirewallPorts = 64;
++
++struct BridgeSettings {
++  bool enabled = false;
++  // kBridgeSourceBuiltin or kBridgeSourceCustom.
++  std::string source = kBridgeSourceBuiltin;
++  // One of kBuiltinBridgeTypes. Only used with the built-in source.
++  std::string builtin_type = kBridgeTypeObfs4;
++  // Bridge lines, one per line, separated by "\n". Only used with the custom
++  // source. Stored the way ValidateBridgeLines() returns them.
++  std::string custom_lines;
++};
++
++struct ProxySettings {
++  bool enabled = false;
++  // kProxyTypeSocks4, kProxyTypeSocks5 or kProxyTypeHttps.
++  std::string type = kProxyTypeSocks5;
++  // A host name or an IP address. An IPv6 address is bracketed.
++  std::string address;
++  int port = 0;
++  std::string username;
++  std::string password;
++};
++
++struct FirewallSettings {
++  bool enabled = false;
++  // Comma-separated port numbers, like "80,443".
++  std::string allowed_ports;
++};
++
++struct TorConnectionSettings {
++  BridgeSettings bridges;
++  ProxySettings proxy;
++  FirewallSettings firewall;
++};
++
++// What was wrong with a setting. The names are what the settings page gets.
++enum class ConnectionError {
++  kBridgeLines,        // No bridge line, or a line that is not valid.
++  kBridgeType,         // Not a built-in bridge type.
++  kProxyType,          // Not a proxy type.
++  kProxyAddress,       // Empty or not a host name or IP address.
++  kProxyPort,          // Not 1 to 65535.
++  kProxyCredentials,   // Wrong length, or a character that cannot be used.
++  kFirewallPorts,      // No port, or one that is not 1 to 65535.
++};
++
++const char* ConnectionErrorName(ConnectionError error);
++
++struct ValidationResult {
++  ValidationResult();
++  ValidationResult(const ValidationResult&);
++  ValidationResult& operator=(const ValidationResult&);
++  ~ValidationResult();
++
++  bool ok() const { return errors.empty(); }
++
++  std::vector<ConnectionError> errors;
++  // With kBridgeLines: the lines (counting from 1) that are not valid. Empty
++  // when there were no lines at all.
++  std::vector<int> bridge_error_lines;
++};
++
++// The bridge lines of a text, the way TorSettings.sys.mjs validateBridgeLines
++// does it: lines are separated by "\n" or "\r\n", each is trimmed, an optional
++// leading "bridge" word is dropped, and blank lines are skipped. Where Tor
++// Browser only runs a loose regular expression over a line, this checks the
++// shape Tor expects: [transport] address:port [fingerprint] [key=value ...].
++struct BridgeLineValidation {
++  BridgeLineValidation();
++  BridgeLineValidation(const BridgeLineValidation&);
++  BridgeLineValidation& operator=(const BridgeLineValidation&);
++  ~BridgeLineValidation();
++
++  // No line had any content.
++  bool empty = true;
++  // Lines (counting from 1) that are not valid.
++  std::vector<int> error_lines;
++  // The valid lines, normalized (spaces collapsed, no "bridge" prefix).
++  std::vector<std::string> valid_bridges;
++};
++BridgeLineValidation ValidateBridgeLines(std::string_view text);
++
++// TorSettings.validPort: an integer from 1 to 65535.
++bool IsValidPort(int port);
++
++// Parses "80, 443,8080". Every entry must be only digits and a valid port.
++// Duplicates are removed, the order is kept. Returns false if there is no port,
++// too many of them, or an entry that is not a port.
++bool ParsePortList(std::string_view text, std::vector<int>* ports);
++
++// TorSettings.validSocks5Credentials: both empty, or both from 1 to 255 bytes.
++// Also false for control characters, which cannot go into the torrc.
++bool IsValidSocks5Credentials(std::string_view username,
++                              std::string_view password);
++
++// Returns `address` in the form Tor wants in "address:port": an IPv6 address
++// without brackets gets them. Returns an empty string if `address` is not a
++// host name or an IP address (letters, digits, "-", "_", ".", ":" and, around
++// an IPv6 address, "[" and "]").
++std::string NormalizeProxyAddress(std::string_view address);
++
++// Checks and cleans `settings`, the way TorSettings.sys.mjs does in
++// #fixupBridgeSettings, #fixupProxySettings and #fixupFirewallSettings:
++//   * a group that is not enabled is reset to its defaults;
++//   * a SOCKS4 proxy never has credentials;
++//   * the custom bridge lines and the port list are replaced by their
++//     normalized form.
++// Returns what is wrong. When `ok()` is false, `settings` is not usable and
++// must not be given to BuildConnectionTorrc().
++ValidationResult NormalizeConnectionSettings(TorConnectionSettings* settings);
++
++enum class TorrcResult {
++  kOk,
++  // Bridges are on, but there is no bridge line to use. Tor would not start
++  // with UseBridges and no Bridge, and starting it without bridges would
++  // connect directly, which is what the user turned bridges on to avoid.
++  kNoBridges,
++  // `settings` did not pass NormalizeConnectionSettings(), or a value cannot
++  // be written.
++  kInvalid,
++};
++
++// Builds the torrc text for `settings`, which must have passed
++// NormalizeConnectionSettings(). This is TorProvider.sys.mjs
++// writeBridgeSettings, writeProxySettings and writeFirewallSettings:
++//   UseBridges 1 / Bridge <line> ...      bridges
++//   Socks4Proxy / Socks5Proxy (+ Socks5ProxyUsername and Socks5ProxyPassword) /
++//   HTTPSProxy (+ HTTPSProxyAuthenticator)   the proxy
++//   ReachableAddresses *:80,*:443         the firewall
++//
++// `builtin_bridges` are the lines of the chosen built-in type (from
++// pt_config.json); they are used with the built-in source. `transport_plugins`
++// are the values of the ClientTransportPlugin options ("meek_lite,obfs4 exec
++// ./pluggable_transports/lyrebird", ...); they are only written when bridges
++// are on. Values are written in double quotes where a character could
++// otherwise be read as a comment or an escape (confline.c in tor), so a
++// password with a "#" in it is kept whole.
++//
++// `torrc` is replaced. Settings with nothing enabled give a comment only.
++TorrcResult BuildConnectionTorrc(
++    const TorConnectionSettings& settings,
++    const std::vector<std::string>& builtin_bridges,
++    const std::vector<std::string>& transport_plugins,
++    std::string* torrc);
++
++// Writes `value` as a double-quoted torrc value, the way tor's
++// unescape_string reads it: backslash and double quote are escaped, and so is
++// every byte that is not printable ASCII (as \xHH).
++std::string QuoteTorrcValue(std::string_view value);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
+diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/browser/davidium/tor_connection_config_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_connection_config_unittest.cc
+@@ -0,0 +1,522 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/tor_connection_config.h"
++
++#include <iterator>
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kObfs4Line[] =
++    "obfs4 192.0.2.1:443 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D "
++    "cert=AAAA+bbb/CCC iat-mode=0";
++
++std::vector<std::string> Plugins() {
++  return {"meek_lite,obfs4,webtunnel exec ./pluggable_transports/lyrebird",
++          "snowflake exec ./pluggable_transports/lyrebird"};
++}
++
++bool Contains(const ValidationResult& result, ConnectionError error) {
++  for (ConnectionError found : result.errors) {
++    if (found == error) {
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace
++
++TEST(DavidiumConnectionBridgeLinesTest, AcceptsTheUsualShapes) {
++  const BridgeLineValidation result = ValidateBridgeLines(
++      std::string(kObfs4Line) +
++      "\n"
++      "192.0.2.5:9001 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D\n"
++      "192.0.2.5:9001\n"
++      "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
++      "url=https://example.invalid/ ice=stun:a:3478,stun:b:3478\n"
++      "obfs4 [2001:db8::1]:443 cert=xyz iat-mode=0\n"
++      "webtunnel [2001:db8:1::2]:443 "
++      "D9A82D2F9C2F65A18407B1D2B764F130847F8B5D "
++      "url=https://example.invalid/path ver=0.0.3\n");
++  EXPECT_FALSE(result.empty);
++  EXPECT_TRUE(result.error_lines.empty());
++  EXPECT_EQ(6u, result.valid_bridges.size());
++  EXPECT_EQ(kObfs4Line, result.valid_bridges[0]);
++}
++
++TEST(DavidiumConnectionBridgeLinesTest, NormalizesLines) {
++  const BridgeLineValidation result = ValidateBridgeLines(
++      "  Bridge   obfs4   192.0.2.1:443  cert=A   iat-mode=0 \r\n"
++      "\r\n"
++      "\n"
++      "bridge 192.0.2.7:80\n"
++      "bridgeobfs4 192.0.2.8:80\n");
++  EXPECT_FALSE(result.empty);
++  // "bridgeobfs4" is a transport name, not the "bridge" prefix.
++  EXPECT_TRUE(result.error_lines.empty());
++  ASSERT_EQ(3u, result.valid_bridges.size());
++  EXPECT_EQ("obfs4 192.0.2.1:443 cert=A iat-mode=0", result.valid_bridges[0]);
++  EXPECT_EQ("192.0.2.7:80", result.valid_bridges[1]);
++  EXPECT_EQ("bridgeobfs4 192.0.2.8:80", result.valid_bridges[2]);
++}
++
++TEST(DavidiumConnectionBridgeLinesTest, EmptyTextHasNoBridges) {
++  EXPECT_TRUE(ValidateBridgeLines("").empty);
++  EXPECT_TRUE(ValidateBridgeLines("\n \r\n\t\n").empty);
++  EXPECT_TRUE(ValidateBridgeLines("").valid_bridges.empty());
++}
++
++TEST(DavidiumConnectionBridgeLinesTest, ReportsTheBadLines) {
++  const BridgeLineValidation result = ValidateBridgeLines(
++      "obfs4 192.0.2.1:443 cert=A\n"       // 1 fine
++      "obfs4 192.0.2.1 cert=A\n"           // 2 no port
++      "\n"                                 // 3 blank
++      "obfs4 192.0.2.1:0\n"                // 4 port 0
++      "obfs4 192.0.2.1:65536\n"            // 5 port too large
++      "obfs4 2001:db8::1:443\n"            // 6 IPv6 without brackets
++      "192.0.2.1:443 cert=A\n"             // 7 arguments without transport
++      "obfs4 192.0.2.1:443 notkeyvalue\n"  // 8 argument without "="
++      "obfs4;rm 192.0.2.1:443\n"           // 9 not a transport name
++      "just words\n"                       // 10
++      "obfs4 192.0.2.1:443 cert=\x01x\n"   // 11 control character
++      "obfs4 example.com:443\n"            // 12 host names are not allowed
++      "obfs4 192.0.2.9:443 =novalue\n");   // 13 empty key
++  EXPECT_FALSE(result.empty);
++  const std::vector<int> expected = {2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
++  EXPECT_EQ(expected, result.error_lines);
++  EXPECT_EQ(1u, result.valid_bridges.size());
++}
++
++TEST(DavidiumConnectionBridgeLinesTest, LimitsTheNumberOfLines) {
++  std::string text;
++  for (size_t i = 0; i < kMaxBridgeLines + 2; ++i) {
++    text += "192.0.2.1:443\n";
++  }
++  const BridgeLineValidation result = ValidateBridgeLines(text);
++  EXPECT_EQ(kMaxBridgeLines, result.valid_bridges.size());
++  EXPECT_EQ(2u, result.error_lines.size());
++
++  EXPECT_EQ(1u, ValidateBridgeLines(
++                    "obfs4 192.0.2.1:443 cert=" +
++                    std::string(kMaxBridgeLineLength, 'A'))
++                    .error_lines.size());
++}
++
++TEST(DavidiumConnectionPortsTest, ValidPort) {
++  EXPECT_FALSE(IsValidPort(0));
++  EXPECT_TRUE(IsValidPort(1));
++  EXPECT_TRUE(IsValidPort(65535));
++  EXPECT_FALSE(IsValidPort(65536));
++  EXPECT_FALSE(IsValidPort(-1));
++}
++
++TEST(DavidiumConnectionPortsTest, ParsePortList) {
++  std::vector<int> ports;
++  ASSERT_TRUE(ParsePortList("80, 443,8080 ,,443", &ports));
++  EXPECT_EQ((std::vector<int>{80, 443, 8080}), ports);
++
++  EXPECT_FALSE(ParsePortList("", &ports));
++  EXPECT_FALSE(ParsePortList(" , ", &ports));
++  EXPECT_FALSE(ParsePortList("80,0", &ports));
++  EXPECT_FALSE(ParsePortList("80,65536", &ports));
++  EXPECT_FALSE(ParsePortList("80,abc", &ports));
++  EXPECT_FALSE(ParsePortList("80abc", &ports));
++  EXPECT_FALSE(ParsePortList("-80", &ports));
++  EXPECT_FALSE(ParsePortList("1 2", &ports));
++  EXPECT_FALSE(ParsePortList("123456", &ports));
++  // A failed parse leaves the output alone.
++  EXPECT_EQ((std::vector<int>{80, 443, 8080}), ports);
++
++  std::string many;
++  for (size_t i = 1; i <= kMaxFirewallPorts + 1; ++i) {
++    many += std::to_string(i) + ",";
++  }
++  EXPECT_FALSE(ParsePortList(many, &ports));
++}
++
++TEST(DavidiumConnectionProxyTest, Socks5Credentials) {
++  EXPECT_TRUE(IsValidSocks5Credentials("", ""));
++  EXPECT_TRUE(IsValidSocks5Credentials("user", "pass"));
++  EXPECT_FALSE(IsValidSocks5Credentials("user", ""));
++  EXPECT_FALSE(IsValidSocks5Credentials("", "pass"));
++  EXPECT_TRUE(IsValidSocks5Credentials(std::string(255, 'a'), "p"));
++  EXPECT_FALSE(IsValidSocks5Credentials(std::string(256, 'a'), "p"));
++  EXPECT_FALSE(IsValidSocks5Credentials("u", std::string(256, 'a')));
++  EXPECT_FALSE(IsValidSocks5Credentials("us\ner", "pass"));
++  EXPECT_FALSE(IsValidSocks5Credentials("user", std::string("pa\0ss", 5)));
++  // Bytes, not characters: 128 two-byte characters are 256 bytes.
++  std::string wide;
++  for (int i = 0; i < 128; ++i) {
++    wide += "\xc3\xa9";
++  }
++  EXPECT_FALSE(IsValidSocks5Credentials(wide, "p"));
++}
++
++TEST(DavidiumConnectionProxyTest, NormalizeAddress) {
++  EXPECT_EQ("127.0.0.1", NormalizeProxyAddress("127.0.0.1"));
++  EXPECT_EQ("proxy.example.com", NormalizeProxyAddress("  proxy.example.com "));
++  EXPECT_EQ("[::1]", NormalizeProxyAddress("::1"));
++  EXPECT_EQ("[2001:db8::2]", NormalizeProxyAddress("[2001:db8::2]"));
++  EXPECT_EQ("my_proxy-1", NormalizeProxyAddress("my_proxy-1"));
++
++  EXPECT_EQ("", NormalizeProxyAddress(""));
++  EXPECT_EQ("", NormalizeProxyAddress("   "));
++  EXPECT_EQ("", NormalizeProxyAddress("host:1080"));  // the port has its own field
++  EXPECT_EQ("", NormalizeProxyAddress("[host]"));
++  EXPECT_EQ("", NormalizeProxyAddress("[::1"));
++  EXPECT_EQ("", NormalizeProxyAddress("a b"));
++  EXPECT_EQ("", NormalizeProxyAddress("a#b"));
++  EXPECT_EQ("", NormalizeProxyAddress("a\"b"));
++  EXPECT_EQ("", NormalizeProxyAddress("-a"));
++  EXPECT_EQ("", NormalizeProxyAddress(".a"));
++  EXPECT_EQ("", NormalizeProxyAddress(std::string(256, 'a')));
++  EXPECT_EQ("", NormalizeProxyAddress("socks5://a"));
++}
++
++TEST(DavidiumConnectionNormalizeTest, DefaultsAreValidAndEmpty) {
++  TorConnectionSettings settings;
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  std::string torrc;
++  EXPECT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  // Comments only: nothing is configured.
++  EXPECT_EQ(std::string::npos, torrc.find("UseBridges"));
++  EXPECT_EQ(std::string::npos, torrc.find("Proxy"));
++  EXPECT_EQ(std::string::npos, torrc.find("Reachable"));
++  EXPECT_EQ('#', torrc[0]);
++}
++
++TEST(DavidiumConnectionNormalizeTest, DisabledGroupsAreReset) {
++  TorConnectionSettings settings;
++  settings.proxy.type = "nonsense";
++  settings.proxy.address = "bad address";
++  settings.proxy.port = 0;
++  settings.proxy.password = "secret";
++  settings.firewall.allowed_ports = "80,nonsense";
++  settings.bridges.source = "nonsense";
++  settings.bridges.builtin_type = "nonsense";
++  settings.bridges.custom_lines = "not a bridge line";
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  EXPECT_EQ(ProxySettings().password, settings.proxy.password);
++  EXPECT_EQ(std::string(), settings.proxy.address);
++  EXPECT_EQ(std::string(), settings.firewall.allowed_ports);
++  EXPECT_EQ(kBridgeSourceBuiltin, settings.bridges.source);
++  EXPECT_EQ(kBridgeTypeObfs4, settings.bridges.builtin_type);
++  EXPECT_EQ(std::string(), settings.bridges.custom_lines);
++}
++
++TEST(DavidiumConnectionNormalizeTest, DisabledBridgesKeepWhatWorks) {
++  TorConnectionSettings settings;
++  settings.bridges.source = kBridgeSourceCustom;
++  settings.bridges.builtin_type = kBridgeTypeSnowflake;
++  settings.bridges.custom_lines = " bridge  obfs4 192.0.2.1:443 cert=A\n";
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  EXPECT_FALSE(settings.bridges.enabled);
++  EXPECT_EQ(kBridgeSourceCustom, settings.bridges.source);
++  EXPECT_EQ(kBridgeTypeSnowflake, settings.bridges.builtin_type);
++  EXPECT_EQ("obfs4 192.0.2.1:443 cert=A", settings.bridges.custom_lines);
++}
++
++TEST(DavidiumConnectionNormalizeTest, BridgeErrors) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceBuiltin;
++  settings.bridges.builtin_type = "obfs5";
++  ValidationResult result = NormalizeConnectionSettings(&settings);
++  EXPECT_TRUE(Contains(result, ConnectionError::kBridgeType));
++
++  settings.bridges.source = "bogus";
++  result = NormalizeConnectionSettings(&settings);
++  EXPECT_TRUE(Contains(result, ConnectionError::kBridgeType));
++
++  settings.bridges.source = kBridgeSourceCustom;
++  settings.bridges.custom_lines = "";
++  result = NormalizeConnectionSettings(&settings);
++  EXPECT_TRUE(Contains(result, ConnectionError::kBridgeLines));
++  EXPECT_TRUE(result.bridge_error_lines.empty());
++
++  settings.bridges.custom_lines = std::string(kObfs4Line) + "\nbroken\n";
++  result = NormalizeConnectionSettings(&settings);
++  EXPECT_TRUE(Contains(result, ConnectionError::kBridgeLines));
++  EXPECT_EQ((std::vector<int>{2}), result.bridge_error_lines);
++}
++
++TEST(DavidiumConnectionNormalizeTest, ProxyErrors) {
++  TorConnectionSettings base;
++  base.proxy.enabled = true;
++  base.proxy.type = kProxyTypeSocks5;
++  base.proxy.address = "127.0.0.1";
++  base.proxy.port = 1080;
++  {
++    TorConnectionSettings settings = base;
++    EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  }
++  {
++    TorConnectionSettings settings = base;
++    settings.proxy.type = "ftp";
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyType));
++  }
++  {
++    TorConnectionSettings settings = base;
++    settings.proxy.address = "";
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyAddress));
++  }
++  {
++    TorConnectionSettings settings = base;
++    settings.proxy.port = 0;
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyPort));
++    settings.proxy.port = 70000;
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyPort));
++  }
++  {
++    TorConnectionSettings settings = base;
++    settings.proxy.username = "user";  // password missing
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyCredentials));
++  }
++  {
++    // HTTPS: a user name cannot hold the colon that ends it.
++    TorConnectionSettings settings = base;
++    settings.proxy.type = kProxyTypeHttps;
++    settings.proxy.username = "us:er";
++    settings.proxy.password = "pass";
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyCredentials));
++    settings.proxy.username = "user";
++    settings.proxy.password = std::string(kMaxHttpsCredentialsLength, 'p');
++    EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                         ConnectionError::kProxyCredentials));
++    settings.proxy.password = "pass";
++    EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  }
++  {
++    // SOCKS4 has no credentials, whatever was given.
++    TorConnectionSettings settings = base;
++    settings.proxy.type = kProxyTypeSocks4;
++    settings.proxy.username = "user";
++    settings.proxy.password = "pass";
++    EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++    EXPECT_EQ(std::string(), settings.proxy.username);
++    EXPECT_EQ(std::string(), settings.proxy.password);
++  }
++}
++
++TEST(DavidiumConnectionNormalizeTest, FirewallErrors) {
++  TorConnectionSettings settings;
++  settings.firewall.enabled = true;
++  settings.firewall.allowed_ports = "";
++  EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                       ConnectionError::kFirewallPorts));
++  settings.firewall.allowed_ports = "80, 443 ,80";
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  EXPECT_EQ("80,443", settings.firewall.allowed_ports);
++}
++
++TEST(DavidiumConnectionNormalizeTest, ErrorNamesAreDistinct) {
++  const ConnectionError all[] = {
++      ConnectionError::kBridgeLines,       ConnectionError::kBridgeType,
++      ConnectionError::kProxyType,         ConnectionError::kProxyAddress,
++      ConnectionError::kProxyPort,         ConnectionError::kProxyCredentials,
++      ConnectionError::kFirewallPorts};
++  for (size_t i = 0; i < std::size(all); ++i) {
++    EXPECT_NE(std::string(), ConnectionErrorName(all[i]));
++    for (size_t j = i + 1; j < std::size(all); ++j) {
++      EXPECT_NE(std::string(ConnectionErrorName(all[i])),
++                std::string(ConnectionErrorName(all[j])));
++    }
++  }
++}
++
++TEST(DavidiumConnectionTorrcTest, QuoteTorrcValue) {
++  EXPECT_EQ("\"plain\"", QuoteTorrcValue("plain"));
++  EXPECT_EQ("\"a#b\"", QuoteTorrcValue("a#b"));
++  EXPECT_EQ("\"a\\\"b\\\\c\"", QuoteTorrcValue("a\"b\\c"));
++  EXPECT_EQ("\"line\\x0abreak\"", QuoteTorrcValue("line\nbreak"));
++  EXPECT_EQ("\"\\xc3\\xa9\"", QuoteTorrcValue("\xc3\xa9"));
++  EXPECT_EQ("\"\"", QuoteTorrcValue(""));
++}
++
++TEST(DavidiumConnectionTorrcTest, CustomBridges) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceCustom;
++  settings.bridges.custom_lines = std::string(kObfs4Line) + "\n192.0.2.5:9001";
++  std::string torrc;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings, {"ignored 192.0.2.99:1"}, Plugins(),
++                                 &torrc));
++  EXPECT_EQ(
++      "# Managed by davidium. Options are passed on the command line, except "
++      "the connection settings below.\n"
++      "UseBridges 1\n"
++      "Bridge \"obfs4 192.0.2.1:443 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D "
++      "cert=AAAA+bbb/CCC iat-mode=0\"\n"
++      "Bridge \"192.0.2.5:9001\"\n"
++      "ClientTransportPlugin \"meek_lite,obfs4,webtunnel exec "
++      "./pluggable_transports/lyrebird\"\n"
++      "ClientTransportPlugin \"snowflake exec "
++      "./pluggable_transports/lyrebird\"\n",
++      torrc);
++}
++
++TEST(DavidiumConnectionTorrcTest, BuiltinBridgesComeFromTheFile) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceBuiltin;
++  settings.bridges.builtin_type = kBridgeTypeObfs4;
++  std::string torrc;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings, {kObfs4Line, "garbage"}, Plugins(),
++                                 &torrc));
++  EXPECT_NE(std::string::npos, torrc.find("UseBridges 1\n"));
++  EXPECT_NE(std::string::npos, torrc.find("Bridge \"obfs4 192.0.2.1:443 "));
++  // A line of the file that is not a bridge line is dropped.
++  EXPECT_EQ(std::string::npos, torrc.find("garbage"));
++}
++
++TEST(DavidiumConnectionTorrcTest, BridgesOnWithoutBridgesFailsClosed) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceBuiltin;
++  std::string torrc = "unchanged";
++  EXPECT_EQ(TorrcResult::kNoBridges,
++            BuildConnectionTorrc(settings, {}, Plugins(), &torrc));
++  EXPECT_EQ(TorrcResult::kNoBridges,
++            BuildConnectionTorrc(settings, {"garbage"}, Plugins(), &torrc));
++  EXPECT_EQ("unchanged", torrc);
++}
++
++TEST(DavidiumConnectionTorrcTest, NoTransportsWithoutBridges) {
++  TorConnectionSettings settings;
++  settings.proxy.enabled = true;
++  settings.proxy.type = kProxyTypeSocks4;
++  settings.proxy.address = "10.0.0.1";
++  settings.proxy.port = 9050;
++  std::string torrc;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings, {kObfs4Line}, Plugins(), &torrc));
++  EXPECT_EQ(std::string::npos, torrc.find("ClientTransportPlugin"));
++  EXPECT_EQ(std::string::npos, torrc.find("UseBridges"));
++  EXPECT_NE(std::string::npos, torrc.find("Socks4Proxy 10.0.0.1:9050\n"));
++}
++
++TEST(DavidiumConnectionTorrcTest, ProxyTypes) {
++  TorConnectionSettings settings;
++  settings.proxy.enabled = true;
++  settings.proxy.address = "::1";
++  settings.proxy.port = 1080;
++  std::string torrc;
++
++  settings.proxy.type = kProxyTypeSocks5;
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_NE(std::string::npos, torrc.find("Socks5Proxy [::1]:1080\n"));
++  EXPECT_EQ(std::string::npos, torrc.find("Username"));
++
++  settings.proxy.username = "us\"er";
++  settings.proxy.password = "pa#ss\\";
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_NE(std::string::npos,
++            torrc.find("Socks5ProxyUsername \"us\\\"er\"\n"));
++  EXPECT_NE(std::string::npos,
++            torrc.find("Socks5ProxyPassword \"pa#ss\\\\\"\n"));
++
++  settings.proxy.type = kProxyTypeHttps;
++  settings.proxy.address = "proxy.example.com";
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_NE(std::string::npos, torrc.find("HTTPSProxy proxy.example.com:1080\n"));
++  EXPECT_NE(std::string::npos,
++            torrc.find("HTTPSProxyAuthenticator \"us\\\"er:pa#ss\\\\\"\n"));
++  EXPECT_EQ(std::string::npos, torrc.find("Socks5"));
++
++  settings.proxy.username.clear();
++  settings.proxy.password.clear();
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_EQ(std::string::npos, torrc.find("Authenticator"));
++
++  settings.proxy.type = kProxyTypeSocks4;
++  settings.proxy.username = "ignored";
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_NE(std::string::npos,
++            torrc.find("Socks4Proxy proxy.example.com:1080\n"));
++  EXPECT_EQ(std::string::npos, torrc.find("ignored"));
++}
++
++TEST(DavidiumConnectionTorrcTest, Firewall) {
++  TorConnectionSettings settings;
++  settings.firewall.enabled = true;
++  settings.firewall.allowed_ports = "80, 443";
++  std::string torrc;
++  ASSERT_EQ(TorrcResult::kOk, BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_NE(std::string::npos, torrc.find("ReachableAddresses *:80,*:443\n"));
++}
++
++TEST(DavidiumConnectionTorrcTest, EverythingTogether) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.builtin_type = kBridgeTypeSnowflake;
++  settings.proxy.enabled = true;
++  settings.proxy.type = kProxyTypeSocks5;
++  settings.proxy.address = "192.0.2.50";
++  settings.proxy.port = 1080;
++  settings.firewall.enabled = true;
++  settings.firewall.allowed_ports = "443";
++  std::string torrc;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings,
++                                 {"snowflake 192.0.2.3:80 "
++                                  "2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
++                                  "fingerprint=2B280B23E1107BB62ABFC40DDCC88"
++                                  "24814F80A72"},
++                                 Plugins(), &torrc));
++  EXPECT_NE(std::string::npos, torrc.find("UseBridges 1\n"));
++  EXPECT_NE(std::string::npos, torrc.find("Socks5Proxy 192.0.2.50:1080\n"));
++  EXPECT_NE(std::string::npos, torrc.find("ReachableAddresses *:443\n"));
++}
++
++TEST(DavidiumConnectionTorrcTest, RejectsWhatWasNotNormalized) {
++  TorConnectionSettings settings;
++  settings.proxy.enabled = true;
++  settings.proxy.type = kProxyTypeSocks5;
++  settings.proxy.address = "bad host\nUseBridges 0";
++  settings.proxy.port = 1080;
++  std::string torrc = "unchanged";
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(settings, {}, {}, &torrc));
++  EXPECT_EQ("unchanged", torrc);
++
++  TorConnectionSettings bridges;
++  bridges.bridges.enabled = true;
++  bridges.bridges.source = kBridgeSourceBuiltin;
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(bridges, {kObfs4Line},
++                                 {"x exec a\nUseBridges 0"}, &torrc));
++  EXPECT_EQ("unchanged", torrc);
++}
++
++TEST(DavidiumConnectionTorrcTest, NewlinesNeverStartANewOption) {
++  // A password with a newline cannot pass validation, so it never reaches
++  // the torrc; one with other special characters is quoted.
++  TorConnectionSettings settings;
++  settings.proxy.enabled = true;
++  settings.proxy.type = kProxyTypeSocks5;
++  settings.proxy.address = "192.0.2.50";
++  settings.proxy.port = 1080;
++  settings.proxy.username = "user";
++  settings.proxy.password = "pass\nUseBridges 0";
++  std::string torrc;
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(settings, {}, {}, &torrc));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_pt_config.cc b/chrome/browser/davidium/tor_pt_config.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_pt_config.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/tor_pt_config.h"
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/json/json_reader.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++
++namespace davidium {
++
++PtConfig::PtConfig() = default;
++PtConfig::PtConfig(const PtConfig&) = default;
++PtConfig& PtConfig::operator=(const PtConfig&) = default;
++PtConfig::~PtConfig() = default;
++
++bool ParsePtConfig(std::string_view json, PtConfig* config) {
++  std::optional<base::DictValue> root =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!root) {
++    return false;
++  }
++  PtConfig result;
++  if (const std::string* recommended =
++          root->FindString("recommendedDefault")) {
++    result.recommended_default = *recommended;
++  }
++  if (const base::DictValue* plugins = root->FindDict("pluggableTransports")) {
++    constexpr std::string_view kOption = "ClientTransportPlugin ";
++    for (const auto [name, line] : *plugins) {
++      // Only a line of the form the torrc-defaults of Tor Browser have.
++      if (line.is_string() &&
++          base::StartsWith(line.GetString(), kOption)) {
++        result.transport_plugins.push_back(
++            line.GetString().substr(kOption.size()));
++      }
++    }
++  }
++  if (const base::DictValue* bridges = root->FindDict("bridges")) {
++    for (const auto [type, lines] : *bridges) {
++      if (!lines.is_list()) {
++        continue;
++      }
++      std::vector<std::string>& out = result.bridges[type];
++      for (const base::Value& line : lines.GetList()) {
++        if (line.is_string()) {
++          out.push_back(line.GetString());
++        }
++      }
++    }
++  }
++  *config = std::move(result);
++  return true;
++}
++
++std::string ExpandTransportPlugin(std::string_view line) {
++  std::string expanded(line);
++  base::ReplaceSubstringsAfterOffset(&expanded, 0, kPtPathPlaceholder,
++                                     kPtPathPrefix);
++  return expanded;
++}
++
++std::string TransportPluginProgram(std::string_view line) {
++  constexpr std::string_view kExec = " exec ";
++  const size_t exec = line.find(kExec);
++  if (exec == std::string_view::npos) {
++    return std::string();
++  }
++  std::string_view rest = line.substr(exec + kExec.size());
++  while (!rest.empty() && rest.front() == ' ') {
++    rest.remove_prefix(1);
++  }
++  const size_t end = rest.find(' ');
++  return std::string(rest.substr(0, end));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_pt_config.h b/chrome/browser/davidium/tor_pt_config.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_pt_config.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_TOR_PT_CONFIG_H_
++#define CHROME_BROWSER_DAVIDIUM_TOR_PT_CONFIG_H_
++
++#include <map>
++#include <string>
++#include <string_view>
++#include <vector>
++
++// pt_config.json of the tor expert bundle: how Tor starts the pluggable
++// transport clients, and the built-in bridges. It sits next to the transports,
++// in tor/pluggable_transports/. Tor Browser reads the same file
++// (toolkit/modules/TorSettings.sys.mjs, #initInternal, which loads
++// chrome://global/content/pt_config.json), and the lines of its
++// "pluggableTransports" are the ClientTransportPlugin lines of the
++// torrc-defaults of Tor Browser.
++
++namespace davidium {
++
++// The directory of the pluggable transports, next to the tor executable.
++inline constexpr char kPluggableTransportsDirName[] = "pluggable_transports";
++inline constexpr char kPtConfigFileName[] = "pt_config.json";
++// What "${pt_path}" in pt_config.json becomes. Tor is started with the
++// directory of its executable as the working directory, so this finds the
++// transports next to it whatever the path of the installation is (and a path
++// with a space in it cannot split a ClientTransportPlugin line). Tor Browser
++// does the same with "./TorBrowser/Tor/PluggableTransports/".
++inline constexpr char kPtPathPlaceholder[] = "${pt_path}";
++inline constexpr char kPtPathPrefix[] = "./pluggable_transports/";
++
++struct PtConfig {
++  PtConfig();
++  PtConfig(const PtConfig&);
++  PtConfig& operator=(const PtConfig&);
++  ~PtConfig();
++
++  // "recommendedDefault". May be empty.
++  std::string recommended_default;
++  // The values of the ClientTransportPlugin options ("meek_lite,obfs4 exec
++  // ${pt_path}lyrebird"), in the order of the keys of the file (the
++  // parser sorts them; Tor does not care), with kPtPathPlaceholder still in
++  // them. The lines of the file start with the option name, which is dropped;
++  // a line that does not is skipped.
++  std::vector<std::string> transport_plugins;
++  // The built-in bridge lines by type ("obfs4", "snowflake", "meek").
++  std::map<std::string, std::vector<std::string>> bridges;
++};
++
++// Parses the text of pt_config.json. Returns false if it is not a JSON
++// object. Entries of the wrong type are skipped.
++bool ParsePtConfig(std::string_view json, PtConfig* config);
++
++// Replaces kPtPathPlaceholder in `line` with kPtPathPrefix.
++std::string ExpandTransportPlugin(std::string_view line);
++
++// The program of a ClientTransportPlugin line ("exec <program> ..."), or an
++// empty string if the line has no "exec" part.
++std::string TransportPluginProgram(std::string_view line);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_TOR_PT_CONFIG_H_
+diff --git a/chrome/browser/davidium/tor_pt_config_unittest.cc b/chrome/browser/davidium/tor_pt_config_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/tor_pt_config_unittest.cc
+@@ -0,0 +1,100 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/tor_pt_config.h"
++
++#include <algorithm>
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// The shape of pt_config.json in tor-expert-bundle 16.0.4 (the bridge lines
++// are shortened).
++constexpr char kConfig[] = R"({
++  "recommendedDefault" : "obfs4",
++  "pluggableTransports" : {
++    "lyrebird" : "ClientTransportPlugin meek_lite,obfs2,obfs3,obfs4,scramblesuit,webtunnel exec ${pt_path}lyrebird",
++    "snowflake": "ClientTransportPlugin snowflake exec ${pt_path}lyrebird",
++    "conjure" : "ClientTransportPlugin conjure exec ${pt_path}conjure-client -registerURL https://registration.refraction.network/api"
++  },
++  "bridges" : {
++    "meek" : [
++      "meek_lite 192.0.2.20:80 url=https://example.invalid/ front=example.invalid utls=HelloRandomizedALPN"
++    ],
++    "obfs4" : [
++      "obfs4 192.0.2.1:443 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D cert=AAAA iat-mode=0",
++      "obfs4 192.0.2.2:80 74FAD13168806246602538555B5521A0383A1875 cert=BBBB iat-mode=1"
++    ],
++    "snowflake" : [
++      "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72"
++    ]
++  }
++})";
++
++}  // namespace
++
++TEST(DavidiumTorPtConfigTest, ParsesTheBundleFile) {
++  PtConfig config;
++  ASSERT_TRUE(ParsePtConfig(kConfig, &config));
++  EXPECT_EQ("obfs4", config.recommended_default);
++  ASSERT_EQ(3u, config.transport_plugins.size());
++  EXPECT_NE(config.transport_plugins.end(),
++            std::find(config.transport_plugins.begin(),
++                      config.transport_plugins.end(),
++                      "meek_lite,obfs2,obfs3,obfs4,scramblesuit,webtunnel exec "
++                      "${pt_path}lyrebird"));
++  EXPECT_NE(config.transport_plugins.end(),
++            std::find(config.transport_plugins.begin(),
++                      config.transport_plugins.end(),
++                      "snowflake exec ${pt_path}lyrebird"));
++  ASSERT_EQ(3u, config.bridges.size());
++  EXPECT_EQ(2u, config.bridges["obfs4"].size());
++  EXPECT_EQ(1u, config.bridges["snowflake"].size());
++  EXPECT_EQ(1u, config.bridges["meek"].size());
++}
++
++TEST(DavidiumTorPtConfigTest, RejectsWhatIsNotAnObject) {
++  PtConfig config;
++  EXPECT_FALSE(ParsePtConfig("", &config));
++  EXPECT_FALSE(ParsePtConfig("[]", &config));
++  EXPECT_FALSE(ParsePtConfig("{not json", &config));
++}
++
++TEST(DavidiumTorPtConfigTest, SkipsEntriesOfTheWrongType) {
++  PtConfig config;
++  ASSERT_TRUE(ParsePtConfig(
++      R"({"pluggableTransports": {"a": 1, "b": "ClientTransportPlugin x exec ${pt_path}y",
++                                  "c": "no option name exec ${pt_path}z"},
++          "bridges": {"obfs4": ["obfs4 1.2.3.4:5", 7], "bad": "no"}})",
++      &config));
++  ASSERT_EQ(1u, config.transport_plugins.size());
++  EXPECT_EQ("x exec ${pt_path}y", config.transport_plugins[0]);
++  ASSERT_EQ(1u, config.bridges["obfs4"].size());
++  EXPECT_TRUE(config.bridges.count("bad") == 0);
++  EXPECT_EQ("", config.recommended_default);
++}
++
++TEST(DavidiumTorPtConfigTest, ExpandsThePath) {
++  EXPECT_EQ(
++      "snowflake exec ./pluggable_transports/lyrebird",
++      ExpandTransportPlugin("snowflake exec ${pt_path}lyrebird"));
++  EXPECT_EQ("nothing to do", ExpandTransportPlugin("nothing to do"));
++}
++
++TEST(DavidiumTorPtConfigTest, FindsTheProgram) {
++  EXPECT_EQ("./pluggable_transports/lyrebird",
++            TransportPluginProgram("meek_lite,obfs4 exec "
++                                   "./pluggable_transports/lyrebird"));
++  EXPECT_EQ("./pluggable_transports/conjure-client",
++            TransportPluginProgram("conjure exec "
++                                   "./pluggable_transports/conjure-client "
++                                   "-registerURL https://example.invalid/"));
++  EXPECT_EQ("", TransportPluginProgram("obfs4 socks5 127.0.0.1:1080"));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <string_view>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/command_line.h"
+ #include "base/files/file_util.h"
+@@ -14,12 +15,15 @@
+ #include "base/process/kill.h"
+ #include "base/process/launch.h"
+ #include "base/process/process_handle.h"
++#include "base/rand_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/task/thread_pool.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_control.h"
++#include "chrome/browser/davidium/tor_pt_config.h"
+ 
+ namespace davidium {
+ 
+@@ -40,6 +44,7 @@ constexpr base::TimeDelta kConsensusPollInterval = base::Seconds(3);
+ constexpr int kMaxConsensusPolls = 100;
+ 
+ constexpr size_t kMaxLogBytes = 1024 * 1024;
++constexpr size_t kMaxPtConfigBytes = 1024 * 1024;
+ constexpr size_t kMaxErrorChars = 200;
+ 
+ // Returns the percentage from the last "Bootstrapped N%" line, or 0.
+@@ -156,6 +161,12 @@ void TorService::SetExitMode(const std::string& mode) {
+   Restart();
+ }
+ 
++void TorService::SetConnectionSettings(
++    const TorConnectionSettings& settings) {
++  config_.connection = settings;
++  Restart();
++}
++
+ void TorService::NewCircuits(base::OnceCallback<void(bool)> callback) {
+   if (!started_) {
+     if (callback) {
+@@ -383,6 +394,87 @@ void TorService::OnProbed(Status base_status,
+ 
+ namespace {
+ 
++// Builds the torrc text for the connection settings of `config`. With bridges
++// on it reads tor/pluggable_transports/pt_config.json, which says how to start
++// the transports and has the built-in bridges (Tor Browser: TorSettings.sys.mjs
++// #initInternal, TorProvider.sys.mjs writeBridgeSettings). Returns an empty
++// string and sets `torrc`, or returns the error to show. Runs on the thread
++// pool.
++//
++// The torrc is the only way the settings reach Tor: unlike the other options
++// they can hold a proxy password, which must not show in the command line of
++// the process (it is readable by every user of the computer).
++std::string BuildTorrcForLaunch(const TorService::Config& config,
++                                std::string* torrc) {
++  const TorConnectionSettings& settings = config.connection;
++  std::vector<std::string> builtin_bridges;
++  std::vector<std::string> transport_plugins;
++
++  if (settings.bridges.enabled) {
++    const base::FilePath tor_dir = config.tor_binary.DirName();
++    const base::FilePath pt_dir =
++        tor_dir.AppendASCII(kPluggableTransportsDirName);
++    std::string json;
++    PtConfig pt_config;
++    if (!base::ReadFileToStringWithMaxSize(
++            pt_dir.AppendASCII(kPtConfigFileName), &json,
++            kMaxPtConfigBytes) ||
++        !ParsePtConfig(json, &pt_config)) {
++      // Never start Tor without the bridges the user asked for: it would
++      // connect to the network directly, which is what bridges are meant to
++      // avoid.
++      return "Bridges are on, but " + pt_dir.AsUTF8Unsafe() +
++             "/pt_config.json is missing or not valid, so the pluggable "
++             "transports are not available";
++    }
++    for (const std::string& templ : pt_config.transport_plugins) {
++      const std::string line = ExpandTransportPlugin(templ);
++      // Only programs in the transports directory next to tor.
++      const std::string program = TransportPluginProgram(line);
++      constexpr std::string_view kPrefix = kPtPathPrefix;
++      if (program.size() <= kPrefix.size() ||
++          !std::string_view(program).starts_with(kPrefix) ||
++          program.find("..") != std::string::npos) {
++        continue;
++      }
++      const base::FilePath executable = tor_dir.AppendASCII(
++          std::string(kPluggableTransportsDirName) + "/" +
++          program.substr(kPrefix.size()));
++      if (base::PathExists(executable)) {
++        transport_plugins.push_back(line);
++      }
++    }
++    if (transport_plugins.empty()) {
++      return "Bridges are on, but no pluggable transport program was found in " +
++             pt_dir.AsUTF8Unsafe();
++    }
++    if (settings.bridges.source == kBridgeSourceBuiltin) {
++      const auto found = pt_config.bridges.find(settings.bridges.builtin_type);
++      if (found != pt_config.bridges.end()) {
++        builtin_bridges = found->second;
++      }
++      // Tor Browser shuffles the built-in bridges so that its users do not
++      // all try them in the same order (TorSettings.sys.mjs, arrayShuffle).
++      base::RandomShuffle(builtin_bridges.begin(), builtin_bridges.end());
++    }
++  }
++
++  switch (BuildConnectionTorrc(settings, builtin_bridges, transport_plugins,
++                               torrc)) {
++    case TorrcResult::kOk:
++      return std::string();
++    case TorrcResult::kNoBridges:
++      return "Bridges are on, but there is no bridge line to use for " +
++             (settings.bridges.source == kBridgeSourceBuiltin
++                  ? "the built-in type " + settings.bridges.builtin_type
++                  : std::string("the custom bridges"));
++    case TorrcResult::kInvalid:
++      break;
++  }
++  return "The Tor connection settings are not valid";
++}
++
++// Runs on the thread pool. Stops `previous` (if any), then starts Tor.
+ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+                                         base::Process previous) {
+   TorService::LaunchResult result;
+@@ -408,12 +500,27 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+   base::SetPosixFilePermissions(data_dir, base::FILE_PERMISSION_USER_MASK);
+ #endif
+ 
+-  // Everything is passed on the command line. The torrc only exists so Tor
+-  // does not go looking for a system-wide one.
++  // Everything is passed on the command line, except the connection settings
++  // (bridges, upstream proxy, firewall ports), which are in the torrc: a proxy
++  // password must not be in the command line. The torrc also stops Tor from
++  // going looking for a system-wide one. Only this user can read it.
++  std::string torrc_text;
++  result.error = BuildTorrcForLaunch(config, &torrc_text);
++  if (!result.error.empty()) {
++    return result;
++  }
+   const base::FilePath torrc = config.work_dir.AppendASCII("torrc");
+-  if (!base::WriteFile(torrc,
+-                       "# Managed by davidium. Options are passed on the "
+-                       "command line.\n")) {
++  base::DeleteFile(torrc);
++  if (!base::WriteFile(torrc, std::string_view())) {
++    result.error = "Could not write " + torrc.AsUTF8Unsafe();
++    return result;
++  }
++#if BUILDFLAG(IS_POSIX)
++  base::SetPosixFilePermissions(config.work_dir, base::FILE_PERMISSION_USER_MASK);
++  base::SetPosixFilePermissions(torrc, base::FILE_PERMISSION_READ_BY_USER |
++                                           base::FILE_PERMISSION_WRITE_BY_USER);
++#endif
++  if (!base::WriteFile(torrc, torrc_text)) {
+     result.error = "Could not write " + torrc.AsUTF8Unsafe();
+     return result;
+   }
+@@ -450,14 +557,20 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+   command_line.AppendArg("-f");
+   command_line.AppendArgPath(torrc);
+   // Same SOCKS port flags as Tor Browser's default
+-  // (extensions.torlauncher.socks_port_flags in TorProcess.sys.mjs).
++  // (extensions.torlauncher.socks_port_flags in 000-tor-browser.js, read by
++  // TorProcess.sys.mjs #addSocksPortArg): "ExtendedErrors IPv6Traffic
++  // PreferIPv6 KeepAliveIsolateSOCKSAuth".
++  // ExtendedErrors makes Tor answer a failed onion service connection with the
++  // SOCKS5 reply codes 0xF0 to 0xF7 (tor man page, SocksPort, ExtendedErrors)
++  // instead of a general failure, so the browser can say why it failed.
+   // KeepAliveIsolateSOCKSAuth keeps a circuit that has a SOCKS-auth stream
+   // alive, so the per-site circuits of davidium stay. Tor isolates streams by
+   // SOCKS credentials by default (IsolateSOCKSAuth), which is what the browser
+   // relies on for per-site circuits.
+   command_line.AppendArg("--SocksPort");
+-  command_line.AppendArg("127.0.0.1:" + base::NumberToString(config.socks_port) +
+-                         " IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth");
++  command_line.AppendArg(
++      "127.0.0.1:" + base::NumberToString(config.socks_port) +
++      " ExtendedErrors IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth");
+   // Tor Browser's torrc-defaults (tor-browser-build,
+   // projects/tor-expert-bundle/torrc-defaults): never start dormant. The
+   // browser starts Tor because the user opened it.
+@@ -495,6 +608,11 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+   command_line.AppendArg(base::NumberToString(base::GetCurrentProcId()));
+ 
+   base::LaunchOptions options;
++  // Tor starts the pluggable transports from "./pluggable_transports/...", so
++  // its working directory is the one that has them, like Tor Browser's
++  // (TorProcess.sys.mjs, workdir "pt-startup-dir"). tor/ next to the browser is
++  // not written to: Tor keeps its files in the data directory.
++  options.current_directory = config.tor_binary.DirName();
+ #if BUILDFLAG(IS_WIN)
+   options.start_hidden = true;
+ #endif
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+--- a/chrome/browser/davidium/tor_service.h
++++ b/chrome/browser/davidium/tor_service.h
+@@ -15,6 +15,7 @@
+ #include "base/process/process.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_control.h"
+ 
+ namespace davidium {
+@@ -47,6 +48,9 @@ class TorService {
+     int socks_port = 0;
+     // "random" or a two-letter country code. See exit_country.h.
+     std::string exit_mode;
++    // Bridges, upstream proxy and firewall ports. Must have passed
++    // NormalizeConnectionSettings(). See tor_connection_config.h.
++    TorConnectionSettings connection;
+   };
+ 
+   struct Status {
+@@ -98,6 +102,13 @@ class TorService {
+   // restarts Tor so it takes effect.
+   void SetExitMode(const std::string& mode);
+ 
++  // Changes how Tor connects to the network (bridges, upstream proxy, firewall
++  // ports) and restarts Tor so it takes effect, as SetExitMode() does. Tor
++  // Browser applies these through the control port (TorSettings.sys.mjs); a
++  // restart gives the same result, and Tor reads them from its torrc at start.
++  // `settings` must have passed NormalizeConnectionSettings().
++  void SetConnectionSettings(const TorConnectionSettings& settings);
++
+   // Asks the process to exit. Safe to call more than once.
+   void Stop();
+ 
+diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
+--- a/chrome/browser/resources/settings/system_page/system_page.css
++++ b/chrome/browser/resources/settings/system_page/system_page.css
+@@ -15,3 +15,18 @@
+   flex-shrink: 0;
+   margin-inline-start: 16px;
+ }
++
++/* The Tor connection settings: the rows under a switch are indented, and the
++ * port box is narrow. */
++.davidium-sub-row {
++  gap: 16px;
++  padding-inline-start: 32px;
++}
++
++.davidium-port {
++  flex: 0 0 96px;
++}
++
++.davidium-error {
++  color: var(--cr-input-error-color);
++}
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -79,6 +79,190 @@ export function getHtml(this: SettingsSystemPageElement) {
+       `)}
+     </select>
+   </div>
++  ${this.davidiumConnection_ ? html`
++  <div class="hr"></div>
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumConnectionTitle}</div>
++      <div class="secondary">$i18n{davidiumConnectionDesc}</div>
++      ${this.davidiumConnection_.directMode ? html`
++        <div class="secondary" id="davidiumConnectionDirect">
++          $i18n{davidiumConnectionDirect}
++        </div>
++      ` : ''}
++    </div>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div id="davidiumBridgesLabel">$i18n{davidiumBridgesLabel}</div>
++      <div class="secondary">$i18n{davidiumBridgesDesc}</div>
++    </div>
++    <cr-toggle id="davidiumBridgesToggle"
++        aria-labelledby="davidiumBridgesLabel"
++        ?checked="${this.davidiumConnection_.bridges.enabled}"
++        ?disabled="${this.davidiumConnectionDisabled_()}"
++        @change="${this.onDavidiumBridgesEnabledChange_}">
++    </cr-toggle>
++  </div>
++  ${this.davidiumConnection_.bridges.enabled ? html`
++    <div class="cr-row davidium-sub-row">
++      <select id="davidiumBridgeSource" class="md-select"
++          aria-label="$i18n{davidiumBridgesLabel}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @change="${this.onDavidiumBridgeSourceChange_}">
++        <option value="builtin"
++            ?selected="${this.davidiumConnection_.bridges.source !== 'custom'}">
++          $i18n{davidiumBridgeSourceBuiltin}
++        </option>
++        <option value="custom"
++            ?selected="${this.davidiumConnection_.bridges.source === 'custom'}">
++          $i18n{davidiumBridgeSourceCustom}
++        </option>
++      </select>
++    </div>
++    ${this.davidiumConnection_.bridges.source !== 'custom' ? html`
++      <div class="cr-row davidium-sub-row">
++        <div class="flex cr-row-text">
++          <div>$i18n{davidiumBridgeTypeLabel}</div>
++        </div>
++        <select id="davidiumBridgeType" class="md-select"
++            aria-label="$i18n{davidiumBridgeTypeLabel}"
++            ?disabled="${this.davidiumConnectionDisabled_()}"
++            @change="${this.onDavidiumBridgeTypeChange_}">
++          ${this.davidiumConnection_.builtinTypes.map(type => html`
++            <option value="${type}"
++                ?selected="${this.davidiumConnection_?.bridges.builtinType === type}">
++              ${type}
++            </option>
++          `)}
++        </select>
++      </div>
++    ` : html`
++      <div class="cr-row davidium-sub-row">
++        <cr-textarea id="davidiumBridgeLines" class="flex"
++            label="$i18n{davidiumBridgeCustomLabel}"
++            rows="4" spellcheck="false" autocomplete="off"
++            placeholder="$i18n{davidiumBridgeCustomDesc}"
++            .value="${this.davidiumConnection_.bridges.customLines}"
++            ?disabled="${this.davidiumConnectionDisabled_()}"
++            @value-changed="${this.onDavidiumBridgeLinesValueChanged_}">
++        </cr-textarea>
++      </div>
++    `}
++  ` : ''}
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div id="davidiumProxyLabel">$i18n{davidiumProxyLabel}</div>
++      <div class="secondary">$i18n{davidiumProxyDesc}</div>
++    </div>
++    <cr-toggle id="davidiumProxyToggle"
++        aria-labelledby="davidiumProxyLabel"
++        ?checked="${this.davidiumConnection_.proxy.enabled}"
++        ?disabled="${this.davidiumConnectionDisabled_()}"
++        @change="${this.onDavidiumProxyEnabledChange_}">
++    </cr-toggle>
++  </div>
++  ${this.davidiumConnection_.proxy.enabled ? html`
++    <div class="cr-row davidium-sub-row">
++      <div class="flex cr-row-text">
++        <div>$i18n{davidiumProxyTypeLabel}</div>
++      </div>
++      <select id="davidiumProxyType" class="md-select"
++          aria-label="$i18n{davidiumProxyTypeLabel}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @change="${this.onDavidiumProxyTypeChange_}">
++        <option value="socks4"
++            ?selected="${this.davidiumConnection_.proxy.type === 'socks4'}">
++          SOCKS4
++        </option>
++        <option value="socks5"
++            ?selected="${this.davidiumConnection_.proxy.type === 'socks5'}">
++          SOCKS5
++        </option>
++        <option value="https"
++            ?selected="${this.davidiumConnection_.proxy.type === 'https'}">
++          HTTP / HTTPS
++        </option>
++      </select>
++    </div>
++    <div class="cr-row davidium-sub-row">
++      <cr-input id="davidiumProxyAddress" class="flex"
++          label="$i18n{davidiumProxyAddressLabel}"
++          spellcheck="false" autocomplete="off"
++          .value="${this.davidiumConnection_.proxy.address}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @value-changed="${this.onDavidiumProxyAddressValueChanged_}">
++      </cr-input>
++      <cr-input id="davidiumProxyPort" class="davidium-port"
++          label="$i18n{davidiumProxyPortLabel}"
++          inputmode="numeric" spellcheck="false" autocomplete="off"
++          .value="${this.davidiumProxyPortText_()}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @value-changed="${this.onDavidiumProxyPortValueChanged_}">
++      </cr-input>
++    </div>
++    ${this.davidiumConnection_.proxy.type !== 'socks4' ? html`
++      <div class="cr-row davidium-sub-row">
++        <cr-input id="davidiumProxyUsername" class="flex"
++            label="$i18n{davidiumProxyUsernameLabel}"
++            spellcheck="false" autocomplete="off"
++            .value="${this.davidiumConnection_.proxy.username}"
++            ?disabled="${this.davidiumConnectionDisabled_()}"
++            @value-changed="${this.onDavidiumProxyUsernameValueChanged_}">
++        </cr-input>
++        <cr-input id="davidiumProxyPassword" class="flex"
++            type="password"
++            label="$i18n{davidiumProxyPasswordLabel}"
++            spellcheck="false" autocomplete="off"
++            .value="${this.davidiumConnection_.proxy.password}"
++            ?disabled="${this.davidiumConnectionDisabled_()}"
++            @value-changed="${this.onDavidiumProxyPasswordValueChanged_}">
++        </cr-input>
++      </div>
++    ` : ''}
++  ` : ''}
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div id="davidiumFirewallLabel">$i18n{davidiumFirewallLabel}</div>
++      <div class="secondary">$i18n{davidiumFirewallDesc}</div>
++    </div>
++    <cr-toggle id="davidiumFirewallToggle"
++        aria-labelledby="davidiumFirewallLabel"
++        ?checked="${this.davidiumConnection_.firewall.enabled}"
++        ?disabled="${this.davidiumConnectionDisabled_()}"
++        @change="${this.onDavidiumFirewallEnabledChange_}">
++    </cr-toggle>
++  </div>
++  ${this.davidiumConnection_.firewall.enabled ? html`
++    <div class="cr-row davidium-sub-row">
++      <cr-input id="davidiumFirewallPorts" class="flex"
++          label="$i18n{davidiumFirewallPortsLabel}"
++          placeholder="80, 443"
++          spellcheck="false" autocomplete="off"
++          .value="${this.davidiumConnection_.firewall.allowedPorts}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @value-changed="${this.onDavidiumFirewallPortsValueChanged_}">
++      </cr-input>
++    </div>
++  ` : ''}
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      ${this.davidiumConnectionErrorTexts_().map(text => html`
++        <div class="secondary davidium-error" role="alert">${text}</div>
++      `)}
++      ${this.davidiumConnectionSaved_ ? html`
++        <div class="secondary" id="davidiumConnectionSaved" role="status">
++          $i18n{davidiumConnectionSaved}
++        </div>
++      ` : ''}
++    </div>
++    <cr-button id="davidiumConnectionApply" class="action-button"
++        ?disabled="${this.davidiumConnectionDisabled_()}"
++        @click="${this.onDavidiumConnectionApplyClick_}">
++      $i18n{davidiumConnectionApply}
++    </cr-button>
++  </div>
++  ` : ''}
+   <div class="hr"></div>
+ <if expr="not is_macosx">
+   <settings-toggle-button
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -7,10 +7,15 @@
+  * operating system (i.e. network, background processes, hardware).
+  *
+  * davidium: this page also holds the security level and Tor controls. It has
+- * no proxy row: davidium ignores the system proxy settings and always uses Tor.
++ * no row for the system proxy: davidium ignores the system proxy settings and
++ * always uses Tor. The Connection settings (bridges, a proxy that Tor itself
++ * connects through, firewall ports) are the ones of Tor Browser.
+  */
+ 
+ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
++import 'chrome://resources/cr_elements/cr_input/cr_input.js';
++import 'chrome://resources/cr_elements/cr_textarea/cr_textarea.js';
++import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
+ import '../controls/settings_toggle_button.js';
+ import '../relaunch_confirmation_dialog.js';
+ import '../settings_page/settings_section.js';
+@@ -33,7 +38,7 @@ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+ 
+ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
+-import type {DavidiumState} from './system_page_browser_proxy.js';
++import type {DavidiumConnection, DavidiumConnectionResult, DavidiumState} from './system_page_browser_proxy.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
+ export interface SettingsSystemPageElement {
+@@ -69,6 +74,10 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       // </if>
+ 
+       davidiumState_: {type: Object},
++      davidiumConnection_: {type: Object},
++      davidiumConnectionErrors_: {type: Array},
++      davidiumConnectionSaved_: {type: Boolean},
++      davidiumConnectionBusy_: {type: Boolean},
+ 
+       hardwareAccelerationModeEnabledPref_: {type: Object},
+       // <if expr="is_win">
+@@ -88,6 +97,13 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   // </if>
+ 
+   protected accessor davidiumState_: DavidiumState|null = null;
++  // What the Connection rows show. Not refreshed by the timer below: that
++  // would replace what the user is typing.
++  protected accessor davidiumConnection_: DavidiumConnection|null = null;
++  protected accessor davidiumConnectionErrors_: string[] = [];
++  private davidiumConnectionErrorLines_: number[] = [];
++  protected accessor davidiumConnectionSaved_: boolean = false;
++  protected accessor davidiumConnectionBusy_: boolean = false;
+   private davidiumRefreshTimer_: number|null = null;
+ 
+   protected accessor hardwareAccelerationModeEnabledPref_:
+@@ -101,6 +117,10 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     super.connectedCallback();
+ 
+     this.refreshDavidiumState_();
++    SystemPageBrowserProxyImpl.getInstance().getDavidiumConnection().then(
++        connection => {
++          this.davidiumConnection_ = connection;
++        });
+     this.davidiumRefreshTimer_ =
+         window.setInterval(() => this.refreshDavidiumState_(), 2000);
+ 
+@@ -220,6 +240,209 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     this.refreshDavidiumState_();
+   }
+ 
++  // Connection settings (bridges, proxy, firewall). Each handler replaces
++  // `davidiumConnection_` with a changed copy, so the page redraws, and clears
++  // what was shown about the last save.
++  private updateDavidiumConnection_(
++      change: (connection: DavidiumConnection) => void) {
++    if (!this.davidiumConnection_) {
++      return;
++    }
++    const connection: DavidiumConnection =
++        structuredClone(this.davidiumConnection_);
++    change(connection);
++    this.davidiumConnection_ = connection;
++    this.davidiumConnectionErrors_ = [];
++    this.davidiumConnectionSaved_ = false;
++  }
++
++  protected onDavidiumBridgesEnabledChange_(e: CustomEvent<boolean>) {
++    this.updateDavidiumConnection_(c => {
++      c.bridges.enabled = e.detail;
++    });
++  }
++
++  protected onDavidiumBridgeSourceChange_(e: Event) {
++    const source = (e.target as HTMLSelectElement).value;
++    this.updateDavidiumConnection_(c => {
++      c.bridges.source = source === 'custom' ? 'custom' : 'builtin';
++    });
++  }
++
++  protected onDavidiumBridgeTypeChange_(e: Event) {
++    const type = (e.target as HTMLSelectElement).value;
++    this.updateDavidiumConnection_(c => {
++      c.bridges.builtinType = type;
++    });
++  }
++
++  protected onDavidiumBridgeLinesValueChanged_(e: CustomEvent<{value: string}>) {
++    const lines = e.detail.value;
++    if (lines === this.davidiumConnection_?.bridges.customLines) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.bridges.customLines = lines;
++    });
++  }
++
++  protected onDavidiumProxyEnabledChange_(e: CustomEvent<boolean>) {
++    this.updateDavidiumConnection_(c => {
++      c.proxy.enabled = e.detail;
++    });
++  }
++
++  protected onDavidiumProxyTypeChange_(e: Event) {
++    const type = (e.target as HTMLSelectElement).value;
++    this.updateDavidiumConnection_(c => {
++      c.proxy.type = type === 'socks4' || type === 'https' ? type : 'socks5';
++    });
++  }
++
++  protected onDavidiumProxyAddressValueChanged_(e: CustomEvent<{value: string}>) {
++    const address = e.detail.value;
++    if (address === this.davidiumConnection_?.proxy.address) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.proxy.address = address;
++    });
++  }
++
++  protected onDavidiumProxyPortValueChanged_(e: CustomEvent<{value: string}>) {
++    // Only digits are kept. Empty is 0, which the browser rejects with a
++    // message.
++    const digits = e.detail.value.replace(/\D/g, '').slice(0, 5);
++    const parsed = digits ? parseInt(digits, 10) : 0;
++    if (parsed === this.davidiumConnection_?.proxy.port) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.proxy.port = parsed;
++    });
++  }
++
++  protected onDavidiumProxyUsernameValueChanged_(e: CustomEvent<{value: string}>) {
++    const username = e.detail.value;
++    if (username === this.davidiumConnection_?.proxy.username) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.proxy.username = username;
++    });
++  }
++
++  protected onDavidiumProxyPasswordValueChanged_(e: CustomEvent<{value: string}>) {
++    const password = e.detail.value;
++    if (password === this.davidiumConnection_?.proxy.password) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.proxy.password = password;
++    });
++  }
++
++  protected onDavidiumFirewallEnabledChange_(e: CustomEvent<boolean>) {
++    this.updateDavidiumConnection_(c => {
++      c.firewall.enabled = e.detail;
++    });
++  }
++
++  protected onDavidiumFirewallPortsValueChanged_(e: CustomEvent<{value: string}>) {
++    const ports = e.detail.value;
++    if (ports === this.davidiumConnection_?.firewall.allowedPorts) {
++      return;
++    }
++    this.updateDavidiumConnection_(c => {
++      c.firewall.allowedPorts = ports;
++    });
++  }
++
++  protected davidiumConnectionDisabled_(): boolean {
++    return !this.davidiumConnection_ || this.davidiumConnection_.directMode ||
++        this.davidiumConnectionBusy_;
++  }
++
++  protected davidiumProxyPortText_(): string {
++    const port = this.davidiumConnection_?.proxy.port ?? 0;
++    return port > 0 ? String(port) : '';
++  }
++
++  protected async onDavidiumConnectionApplyClick_() {
++    const connection = this.davidiumConnection_;
++    if (!connection || connection.directMode) {
++      return;
++    }
++    this.davidiumConnectionBusy_ = true;
++    this.davidiumConnectionSaved_ = false;
++    let result: DavidiumConnectionResult;
++    try {
++      result = await SystemPageBrowserProxyImpl.getInstance()
++                   .setDavidiumConnection({
++                     bridges: connection.bridges,
++                     proxy: connection.proxy,
++                     firewall: connection.firewall,
++                   });
++    } finally {
++      this.davidiumConnectionBusy_ = false;
++    }
++    this.davidiumConnectionErrors_ = result.errors;
++    this.davidiumConnectionErrorLines_ = result.bridgeErrorLines;
++    if (result.ok && result.settings && this.davidiumConnection_) {
++      // Show the settings the way they were stored (cleaned up).
++      this.davidiumConnection_ = {
++        ...this.davidiumConnection_,
++        ...result.settings,
++      };
++      this.davidiumConnectionSaved_ = true;
++      this.refreshDavidiumState_();
++    }
++  }
++
++  // The messages for what was wrong in the last save, one per problem.
++  protected davidiumConnectionErrorTexts_(): string[] {
++    const texts: string[] = [];
++    for (const error of this.davidiumConnectionErrors_) {
++      switch (error) {
++        case 'bridgeLines':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorBridgeLines') +
++              (this.davidiumConnectionErrorLines_.length ?
++                   ` ${this.davidiumConnectionErrorLines_.join(', ')}` :
++                   ''));
++          break;
++        case 'bridgeType':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorBridgeType'));
++          break;
++        case 'proxyType':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorProxyType'));
++          break;
++        case 'proxyAddress':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorProxyAddress'));
++          break;
++        case 'proxyPort':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorProxyPort'));
++          break;
++        case 'proxyCredentials':
++          texts.push(loadTimeData.getString(
++              'davidiumConnectionErrorProxyCredentials'));
++          break;
++        case 'firewallPorts':
++          texts.push(
++              loadTimeData.getString('davidiumConnectionErrorFirewallPorts'));
++          break;
++        case 'directMode':
++          texts.push(loadTimeData.getString('davidiumConnectionDirect'));
++          break;
++      }
++    }
++    return texts;
++  }
++
+   protected onRestartClick_(e: Event) {
+     // Prevent event from bubbling up to the toggle button.
+     e.stopPropagation();
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -22,6 +22,60 @@ export interface DavidiumState {
+   exitCountries: string[];
+ }
+ 
++/**
++ * How Tor connects to the Tor network: bridges, an upstream proxy and a
++ * firewall that only allows some ports. Same settings as Tor Browser's
++ * Connection settings. See tor_connection_config.h.
++ */
++export interface DavidiumBridgeSettings {
++  enabled: boolean;
++  source: 'builtin'|'custom';
++  /** 'obfs4', 'meek' or 'snowflake'. Used with the built-in source. */
++  builtinType: string;
++  /** One bridge per line. Used with the custom source. */
++  customLines: string;
++}
++
++export interface DavidiumProxySettings {
++  enabled: boolean;
++  type: 'socks4'|'socks5'|'https';
++  address: string;
++  port: number;
++  username: string;
++  password: string;
++}
++
++export interface DavidiumFirewallSettings {
++  enabled: boolean;
++  /** Port numbers separated by commas. */
++  allowedPorts: string;
++}
++
++export interface DavidiumConnectionSettings {
++  bridges: DavidiumBridgeSettings;
++  proxy: DavidiumProxySettings;
++  firewall: DavidiumFirewallSettings;
++}
++
++export interface DavidiumConnection extends DavidiumConnectionSettings {
++  /** True in direct (no-Tor) mode, where these settings have no effect. */
++  directMode: boolean;
++  builtinTypes: string[];
++}
++
++export interface DavidiumConnectionResult {
++  ok: boolean;
++  /**
++   * What was wrong: 'bridgeLines', 'bridgeType', 'proxyType', 'proxyAddress',
++   * 'proxyPort', 'proxyCredentials', 'firewallPorts', or 'directMode'.
++   */
++  errors: string[];
++  /** With 'bridgeLines': the lines (from 1) that are not valid. */
++  bridgeErrorLines: number[];
++  /** The settings as stored, when ok. */
++  settings?: DavidiumConnectionSettings;
++}
++
+ export interface SystemPageBrowserProxy {
+   /**
+    * @return Whether hardware acceleration was enabled when the user
+@@ -39,6 +93,14 @@ export interface SystemPageBrowserProxy {
+ 
+   /** Makes Tor use new circuits (different relays and exit) for new traffic. */
+   davidiumNewCircuit(): void;
++
++  getDavidiumConnection(): Promise<DavidiumConnection>;
++
++  /**
++   * Checks and stores the settings, and restarts Tor if they changed.
++   */
++  setDavidiumConnection(settings: DavidiumConnectionSettings):
++      Promise<DavidiumConnectionResult>;
+ }
+ 
+ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+@@ -62,6 +124,15 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+     chrome.send('davidiumNewCircuit');
+   }
+ 
++  getDavidiumConnection() {
++    return sendWithPromise<DavidiumConnection>('davidiumGetConnection');
++  }
++
++  setDavidiumConnection(settings: DavidiumConnectionSettings) {
++    return sendWithPromise<DavidiumConnectionResult>(
++        'davidiumSetConnection', settings);
++  }
++
+   static getInstance(): SystemPageBrowserProxy {
+     return instance || (instance = new SystemPageBrowserProxyImpl());
+   }
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4372,6 +4372,35 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+       {"davidiumExitLabel", IDS_SETTINGS_DAVIDIUM_EXIT_LABEL},
+       {"davidiumExitRandom", IDS_SETTINGS_DAVIDIUM_EXIT_RANDOM},
+       {"davidiumExitDesc", IDS_SETTINGS_DAVIDIUM_EXIT_DESC},
++      {"davidiumConnectionTitle", IDS_SETTINGS_DAVIDIUM_CONNECTION_TITLE},
++      {"davidiumConnectionDesc", IDS_SETTINGS_DAVIDIUM_CONNECTION_DESC},
++      {"davidiumConnectionDirect", IDS_SETTINGS_DAVIDIUM_CONNECTION_DIRECT},
++      {"davidiumBridgesLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_LABEL},
++      {"davidiumBridgesDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_DESC},
++      {"davidiumBridgeSourceBuiltin", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_BUILTIN},
++      {"davidiumBridgeSourceCustom", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_CUSTOM},
++      {"davidiumBridgeTypeLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_TYPE_LABEL},
++      {"davidiumBridgeCustomLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_LABEL},
++      {"davidiumBridgeCustomDesc", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC},
++      {"davidiumProxyLabel", IDS_SETTINGS_DAVIDIUM_PROXY_LABEL},
++      {"davidiumProxyDesc", IDS_SETTINGS_DAVIDIUM_PROXY_DESC},
++      {"davidiumProxyTypeLabel", IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL},
++      {"davidiumProxyAddressLabel", IDS_SETTINGS_DAVIDIUM_PROXY_ADDRESS_LABEL},
++      {"davidiumProxyPortLabel", IDS_SETTINGS_DAVIDIUM_PROXY_PORT_LABEL},
++      {"davidiumProxyUsernameLabel", IDS_SETTINGS_DAVIDIUM_PROXY_USERNAME_LABEL},
++      {"davidiumProxyPasswordLabel", IDS_SETTINGS_DAVIDIUM_PROXY_PASSWORD_LABEL},
++      {"davidiumFirewallLabel", IDS_SETTINGS_DAVIDIUM_FIREWALL_LABEL},
++      {"davidiumFirewallDesc", IDS_SETTINGS_DAVIDIUM_FIREWALL_DESC},
++      {"davidiumFirewallPortsLabel", IDS_SETTINGS_DAVIDIUM_FIREWALL_PORTS_LABEL},
++      {"davidiumConnectionApply", IDS_SETTINGS_DAVIDIUM_CONNECTION_APPLY},
++      {"davidiumConnectionSaved", IDS_SETTINGS_DAVIDIUM_CONNECTION_SAVED},
++      {"davidiumConnectionErrorBridgeLines", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_LINES},
++      {"davidiumConnectionErrorBridgeType", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_TYPE},
++      {"davidiumConnectionErrorProxyType", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_TYPE},
++      {"davidiumConnectionErrorProxyAddress", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_ADDRESS},
++      {"davidiumConnectionErrorProxyPort", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT},
++      {"davidiumConnectionErrorProxyCredentials", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS},
++      {"davidiumConnectionErrorFirewallPorts", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS},
+   };
+   html_source->AddLocalizedStrings(kLocalizedStrings);
+ 
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -8,12 +8,14 @@
+ #include <string>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
+ #include "content/public/browser/web_ui.h"
+ #include "components/prefs/pref_service.h"
+@@ -21,6 +23,76 @@
+ 
+ namespace settings {
+ 
++namespace {
++
++// The settings the page sends and gets, as a dictionary. The names are the
++// ones of system_page_browser_proxy.ts (DavidiumConnection).
++base::DictValue ConnectionToDict(const davidium::TorConnectionSettings& s) {
++  base::DictValue bridges;
++  bridges.Set("enabled", s.bridges.enabled);
++  bridges.Set("source", s.bridges.source);
++  bridges.Set("builtinType", s.bridges.builtin_type);
++  bridges.Set("customLines", s.bridges.custom_lines);
++  base::DictValue proxy;
++  proxy.Set("enabled", s.proxy.enabled);
++  proxy.Set("type", s.proxy.type);
++  proxy.Set("address", s.proxy.address);
++  proxy.Set("port", s.proxy.port);
++  proxy.Set("username", s.proxy.username);
++  proxy.Set("password", s.proxy.password);
++  base::DictValue firewall;
++  firewall.Set("enabled", s.firewall.enabled);
++  firewall.Set("allowedPorts", s.firewall.allowed_ports);
++  base::DictValue dict;
++  dict.Set("bridges", std::move(bridges));
++  dict.Set("proxy", std::move(proxy));
++  dict.Set("firewall", std::move(firewall));
++  return dict;
++}
++
++// A missing or wrong-typed field keeps the value in `out`: the checks that
++// follow reject what is not usable.
++void ReadBool(const base::DictValue* dict, const char* key, bool* out) {
++  if (dict) {
++    if (std::optional<bool> value = dict->FindBool(key)) {
++      *out = *value;
++    }
++  }
++}
++
++void ReadString(const base::DictValue* dict, const char* key, std::string* out) {
++  if (dict) {
++    if (const std::string* value = dict->FindString(key)) {
++      *out = *value;
++    }
++  }
++}
++
++davidium::TorConnectionSettings ConnectionFromDict(const base::DictValue& dict) {
++  davidium::TorConnectionSettings s;
++  const base::DictValue* bridges = dict.FindDict("bridges");
++  ReadBool(bridges, "enabled", &s.bridges.enabled);
++  ReadString(bridges, "source", &s.bridges.source);
++  ReadString(bridges, "builtinType", &s.bridges.builtin_type);
++  ReadString(bridges, "customLines", &s.bridges.custom_lines);
++  const base::DictValue* proxy = dict.FindDict("proxy");
++  ReadBool(proxy, "enabled", &s.proxy.enabled);
++  ReadString(proxy, "type", &s.proxy.type);
++  ReadString(proxy, "address", &s.proxy.address);
++  if (proxy) {
++    // A port that is not an integer is 0, which the checks reject.
++    s.proxy.port = proxy->FindInt("port").value_or(0);
++  }
++  ReadString(proxy, "username", &s.proxy.username);
++  ReadString(proxy, "password", &s.proxy.password);
++  const base::DictValue* firewall = dict.FindDict("firewall");
++  ReadBool(firewall, "enabled", &s.firewall.enabled);
++  ReadString(firewall, "allowedPorts", &s.firewall.allowed_ports);
++  return s;
++}
++
++}  // namespace
++
+ SystemHandler::SystemHandler() = default;
+ 
+ SystemHandler::~SystemHandler() = default;
+@@ -49,6 +121,14 @@ void SystemHandler::RegisterMessages() {
+       "davidiumNewCircuit",
+       base::BindRepeating(&SystemHandler::HandleDavidiumNewCircuit,
+                           base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumGetConnection",
++      base::BindRepeating(&SystemHandler::HandleDavidiumGetConnection,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumSetConnection",
++      base::BindRepeating(&SystemHandler::HandleDavidiumSetConnection,
++                          base::Unretained(this)));
+ }
+ 
+ void SystemHandler::HandleDavidiumGetState(const base::ListValue& args) {
+@@ -133,4 +213,71 @@ void SystemHandler::HandleDavidiumNewCircuit(const base::ListValue& args) {
+   davidium::TorService::Get().NewCircuits();
+ }
+ 
++void SystemHandler::HandleDavidiumGetConnection(const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  AllowJavascript();
++  base::DictValue state = ConnectionToDict(
++      davidium::ReadConnectionSettings(g_browser_process->local_state()));
++  // Direct (no-Tor) mode starts no Tor, so there is nothing to connect: the
++  // page shows the section disabled.
++  state.Set("directMode", davidium::IsDirectMode(
++                              *base::CommandLine::ForCurrentProcess()));
++  base::ListValue types;
++  for (const char* type : davidium::kBuiltinBridgeTypes) {
++    types.Append(type);
++  }
++  state.Set("builtinTypes", std::move(types));
++  ResolveJavascriptCallback(args[0], state);
++}
++
++void SystemHandler::HandleDavidiumSetConnection(const base::ListValue& args) {
++  CHECK_EQ(2U, args.size());
++  AllowJavascript();
++  base::DictValue response;
++  base::ListValue errors;
++  base::ListValue error_lines;
++
++  // Tor Browser applies these only when it owns a Tor (TorSettings.sys.mjs,
++  // `enabled`). In direct mode there is none, and nothing is stored: the
++  // values could not take effect, and the page does not offer the change.
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess()) ||
++      !args[1].is_dict()) {
++    errors.Append("directMode");
++    response.Set("ok", false);
++    response.Set("errors", std::move(errors));
++    response.Set("bridgeErrorLines", std::move(error_lines));
++    ResolveJavascriptCallback(args[0], response);
++    return;
++  }
++
++  davidium::TorConnectionSettings settings =
++      ConnectionFromDict(args[1].GetDict());
++  const davidium::ValidationResult result =
++      davidium::NormalizeConnectionSettings(&settings);
++  for (davidium::ConnectionError error : result.errors) {
++    errors.Append(davidium::ConnectionErrorName(error));
++  }
++  for (int line : result.bridge_error_lines) {
++    error_lines.Append(line);
++  }
++  response.Set("ok", result.ok());
++  response.Set("errors", std::move(errors));
++  response.Set("bridgeErrorLines", std::move(error_lines));
++  if (result.ok()) {
++    PrefService* local_state = g_browser_process->local_state();
++    base::DictValue stored =
++        ConnectionToDict(davidium::ReadConnectionSettings(local_state));
++    base::DictValue normalized = ConnectionToDict(settings);
++    if (stored != normalized) {
++      davidium::WriteConnectionSettings(local_state, settings);
++      // Tor reads these from its torrc at start, so it is started again. This
++      // is the same restart that a change of the exit country makes. Settings
++      // that did not change do not interrupt Tor.
++      davidium::TorService::Get().SetConnectionSettings(settings);
++    }
++    response.Set("settings", std::move(normalized));
++  }
++  ResolveJavascriptCallback(args[0], response);
++}
++
+ }  // namespace settings
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -47,6 +47,14 @@ class SystemHandler : public SettingsPageUIHandler {
+   void HandleDavidiumSetExitMode(const base::ListValue& args);
+   // "davidiumNewCircuit": []. Makes Tor use new circuits.
+   void HandleDavidiumNewCircuit(const base::ListValue& args);
++  // "davidiumGetConnection": [callback_id]. Resolves with the bridge, proxy and
++  // firewall settings (see davidium::TorConnectionSettings) and whether the
++  // browser is in direct (no-Tor) mode, in which they have no effect.
++  void HandleDavidiumGetConnection(const base::ListValue& args);
++  // "davidiumSetConnection": [callback_id, settings]. Checks the settings the
++  // way Tor Browser does (tor_connection_config.h), stores them in Local State
++  // and restarts Tor. Resolves with {ok, errors, bridgeErrorLines, settings}.
++  void HandleDavidiumSetConnection(const base::ListValue& args);
+ 
+   base::WeakPtrFactory<SystemHandler> weak_factory_{this};
+ };

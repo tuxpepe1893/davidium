@@ -17,9 +17,15 @@ What is pinned where, and where the latest version comes from:
                         tor-X.Y.Z.W.tar.gz on dist.torproject.org
     libevent            the Flatpak manifest (tarball URL); the newest
                         release-X.Y.Z-stable tag of libevent/libevent
+    Tor pluggable       the Flatpak manifest (tor expert bundle URL, which must
+    transports          agree with TOR_EXPERT_BUNDLE_VERSION in the Dockerfile);
+                        the newest stable Tor Browser release directory on
+                        archive.torproject.org (lyrebird and conjure-client come
+                        from that release's tor expert bundle)
 
-The Docker runtime image installs Tor from Ubuntu's archive, which follows
-Ubuntu's security updates and is not pinned here, so it is not checked.
+The Docker image builds Tor from the tarball pinned in the Dockerfile (the same
+version and checksum as the Flatpak manifest); the transports are pinned there
+too, by the version and checksums that this script compares with the manifest.
 
 Exit status: 0 everything is up to date, 1 at least one pin is out of date,
 2 a latest version could not be determined (network or format problem) and
@@ -40,16 +46,21 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 FLATPAK_MANIFEST = REPO / 'flatpak' / 'io.github.tuxpepe1893.Davidium.yml'
+DOCKERFILE = REPO / 'Dockerfile'
 
 NOSCRIPT_API = 'https://addons.mozilla.org/api/v5/addons/addon/noscript/'
 UBOL_MANIFEST = ('https://raw.githubusercontent.com/uBlockOrigin/uBOL-home/main/'
                  'chromium/manifest.json')
 TOR_DIST = 'https://dist.torproject.org/'
+TOR_BROWSER_ARCHIVE = 'https://archive.torproject.org/tor-package-archive/torbrowser/'
 # Git's smart HTTP ref advertisement lists the tags without the GitHub API.
 LIBEVENT_REFS = 'https://github.com/libevent/libevent.git/info/refs?service=git-upload-pack'
 
 TOR_TARBALL = re.compile(r'https://dist\.torproject\.org/tor-(\d+(?:\.\d+){3})\.tar\.gz')
 LIBEVENT_TARBALL = re.compile(r'/libevent-(\d+(?:\.\d+){2})-stable\.tar\.gz')
+# One URL per architecture in the Flatpak manifest, so the pin is the set of versions found.
+TOR_BUNDLE_URL = re.compile(r'/torbrowser/(\d+(?:\.\d+){1,2})/tor-expert-bundle-linux-')
+TOR_BUNDLE_ARG = re.compile(r'^ARG TOR_EXPERT_BUNDLE_VERSION=(\d+(?:\.\d+){1,2})$', re.MULTILINE)
 
 USER_AGENT = 'davidium-check-component-updates'
 
@@ -129,6 +140,12 @@ def latest_tor():
     return newest(set(re.findall(r'"tor-(\d+(?:\.\d+){3})\.tar\.gz"', listing)), 'Tor')
 
 
+def latest_tor_browser():
+    """Newest stable Tor Browser release directory (no alpha, so no "a" in the name)."""
+    listing = fetch_text(TOR_BROWSER_ARCHIVE)
+    return newest(set(re.findall(r'href="(\d+(?:\.\d+){1,2})/"', listing)), 'Tor Browser')
+
+
 def latest_libevent():
     """Newest release-X.Y.Z-stable tag of libevent."""
     refs = fetch_text(LIBEVENT_REFS)
@@ -144,12 +161,23 @@ def pinned_in_manifest(pattern, manifest):
     return found.pop()
 
 
+def pinned_tor_bundle(manifest, dockerfile):
+    """The tor expert bundle version, which the Flatpak manifest and the Dockerfile must share."""
+    in_manifest = set(TOR_BUNDLE_URL.findall(Path(manifest).read_text(encoding='utf-8')))
+    in_dockerfile = set(TOR_BUNDLE_ARG.findall(Path(dockerfile).read_text(encoding='utf-8')))
+    if len(in_manifest) != 1 or in_manifest != in_dockerfile:
+        raise SystemExit(f'the tor expert bundle version differs between {manifest} '
+                         f'({sorted(in_manifest)}) and {dockerfile} ({sorted(in_dockerfile)})')
+    return in_manifest.pop()
+
+
 # key -> (display name, function returning the latest version)
 COMPONENTS = {
     'NOSCRIPT': ('NoScript', latest_noscript),
     'UBOL': ('uBlock Origin Lite', latest_ubol),
     'TOR': ('Tor (Flatpak)', latest_tor),
     'LIBEVENT': ('libevent (Flatpak)', latest_libevent),
+    'TOR_PT': ('Tor pluggable transports (tor expert bundle)', latest_tor_browser),
 }
 
 
@@ -159,6 +187,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--env', type=Path, default=HERE.parent / 'components.env')
     parser.add_argument('--flatpak-manifest', type=Path, default=FLATPAK_MANIFEST)
+    parser.add_argument('--dockerfile', type=Path, default=DOCKERFILE)
     args = parser.parse_args()
     env = read_env(args.env)
     pins = {
@@ -166,6 +195,7 @@ def main():
         'UBOL': env['UBOL_VERSION'],
         'TOR': pinned_in_manifest(TOR_TARBALL, args.flatpak_manifest),
         'LIBEVENT': pinned_in_manifest(LIBEVENT_TARBALL, args.flatpak_manifest),
+        'TOR_PT': pinned_tor_bundle(args.flatpak_manifest, args.dockerfile),
     }
 
     outdated = False
