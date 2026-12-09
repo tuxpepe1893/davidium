@@ -27,14 +27,15 @@ def plan(src, branding):
         (branding / 'windows' / 'davidium.ico', theme / 'win' / 'chromium.ico'),
     ]
 
-    # Linux and cross-platform window icons: product_logo_<size>.png. The "_mono"
-    # ones are single-colour tray icons and stay as they are.
+    # Linux and cross-platform window icons: product_logo_<size>.png, taken from the
+    # hicolor icon set. The "_mono" ones are single-colour tray icons and stay as they are.
     for folder in (theme, theme / 'linux'):
         for png in sorted(folder.glob('product_logo_*.png')):
             match = re.fullmatch(r'product_logo_(\d+)\.png', png.name)
             if not match:
                 continue
-            replacement = branding / 'universal' / f'davidium-{match.group(1)}.png'
+            size = match.group(1)
+            replacement = branding / 'linux' / 'hicolor' / f'{size}x{size}' / 'apps' / 'davidium.png'
             if replacement.is_file():
                 pairs.append((replacement, png))
     return pairs

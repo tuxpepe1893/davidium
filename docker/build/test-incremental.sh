@@ -23,8 +23,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 repo=$tmp/repo
 mkdir -p "$repo/docker/build" "$repo/docker/components" "$repo/docker/mcp" "$repo/patches/davidium" \
-  "$repo/resources/branding/macos" "$repo/resources/branding/windows" "$repo/resources/branding/universal" \
-  "$repo/resources/branding/linux/hicolor" "$tmp/bin"
+  "$repo/resources/branding/macos" "$repo/resources/branding/windows" \
+  "$repo/resources/branding/linux/hicolor/16x16/apps" "$tmp/bin"
 cp -r "$ROOT/utils" "$repo/utils"
 cp "$HERE/build.sh" "$HERE/source_state.py" "$HERE/apply_branding.py" "$repo/docker/build/"
 echo 1.2.3 >"$repo/chromium_version.txt"
@@ -40,7 +40,7 @@ echo mcp >"$repo/docker/mcp/davidium_mcp.py"
 echo icon >"$repo/resources/branding/linux/hicolor/icon"
 echo icns >"$repo/resources/branding/macos/davidium.icns"
 echo ico >"$repo/resources/branding/windows/davidium.ico"
-echo png16 >"$repo/resources/branding/universal/davidium-16.png"
+echo png16 >"$repo/resources/branding/linux/hicolor/16x16/apps/davidium.png"
 cat >"$repo/docker/components/build_components.py" <<'EOF'
 import sys
 from pathlib import Path
@@ -224,7 +224,7 @@ check "e.c is upstream again, in the tree and the binary" bash -c "grep -q 'retu
 
 # 6. a branding change needs no compile
 n=$(lines)
-echo png16-new >"$repo/resources/branding/universal/davidium-16.png"
+echo png16-new >"$repo/resources/branding/linux/hicolor/16x16/apps/davidium.png"
 run_build "$w" >"$log" 2>&1
 check "a branding change is applied in place" saw "$log" 'source tree: incremental'
 check "the new icon is in the tree" test "$(cat "$w/src/chrome/app/theme/chromium/product_logo_16.png")" = png16-new

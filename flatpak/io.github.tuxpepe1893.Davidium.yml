@@ -113,9 +113,9 @@ modules:
       - install -Dm755 /app/bin/tor /app/davidium/tor/tor
       - install -Dm644 src/config/geoip /app/davidium/tor/geoip
       - install -Dm644 src/config/geoip6 /app/davidium/tor/geoip6
-      - install -Dm644 LICENSE /app/share/licenses/io.github.tuxpepe1893.Davidium/tor-LICENSE.txt
     cleanup:
       - /bin
+      - /etc/tor
       - /share/tor
     sources:
       - type: archive
@@ -270,12 +270,14 @@ modules:
       strip: true
     build-commands:
       - install -d /app/davidium
+      # Tor comes from the tor module, never from the build output.
+      - rm -rf dist/tor
       - cp -a dist/. /app/davidium/
       # Chromium looks for chrome-sandbox next to the executable (the build calls it
       # chrome_sandbox). Zypak never runs it, and it is deliberately not setuid.
       - mv /app/davidium/chrome_sandbox /app/davidium/chrome-sandbox
-      # Tor comes from the tor module, never from the build output.
-      - rm -rf /app/davidium/tor /app/davidium/share
+      # The icons are installed below from dist/share; nothing else needs it in /app/davidium.
+      - rm -rf /app/davidium/share
       # The licenses of the browser and its bundled pieces, for the user.
       - install -Dm644 -t /app/share/licenses/io.github.tuxpepe1893.Davidium /app/davidium/LICENSE /app/davidium/NOTICE
       # Launchers.

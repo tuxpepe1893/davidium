@@ -11,10 +11,10 @@ The open beak and single blue eye stay distinct without heavy outlines. All expo
 
 | Platform | Asset |
 | --- | --- |
-| Universal | `source/davidium.svg`, `universal/davidium-{size}.png` (16–1024 px) |
-| macOS | `macos/davidium.icns`, `macos/davidium.iconset/`, `macos/davidium.png`, `macos/davidium.svg` |
+| Source | `source/davidium.svg` |
+| macOS | `macos/davidium.icns` |
 | Windows | `windows/davidium.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256 px) |
-| GNOME and KDE | `linux/hicolor/{size}x{size}/apps/davidium.png`, `linux/hicolor/scalable/apps/davidium.svg` |
+| Linux (GNOME, KDE, window icons) | `linux/hicolor/{size}x{size}/apps/davidium.png` (16–1024 px), `linux/hicolor/scalable/apps/davidium.svg` |
 
 macOS uses the same emblem inset into a navy rounded-square plate. Windows and
 Linux use the circular emblem directly. GNOME and KDE share the hicolor icon
@@ -32,8 +32,8 @@ python3 utils/generate_app_icons.py --verify
 ```
 
 The generator runs locally without an image-generation service or network calls.
-It rasterizes the SVG separately at each PNG/ICO size and produces the ICNS,
-macOS iconset and preview. It is a deterministic vector drawing, with no AI
+It rasterizes the SVG separately at each PNG/ICO size and produces the ICNS
+and the preview. It is a deterministic vector drawing, with no AI
 image-generation prompt. Design brief: “Chromium's blue three-part emblem with
 a white eagle in profile, pale-blue beak open in a fierce cry; centered, flat and unoutlined; clear at small sizes.”
 
@@ -45,10 +45,9 @@ assets; adding them does not itself change an existing browser binary.
 
 - **macOS:** include `davidium.icns` in the application bundle's
   `Contents/Resources` and use `davidium.icns` for `CFBundleIconFile` in
-  `Contents/Info.plist` before signing. Asset-catalog-based builds can import the
-  supplied iconset. Chromium versions with compiled `Assets.car` or Icon Composer
-  assets also need their build's catalog regenerated; replacing an ICNS alone
-  does not replace those catalogs.
+  `Contents/Info.plist` before signing. Chromium versions with compiled
+  `Assets.car` or Icon Composer assets also need their build's catalog
+  regenerated; replacing an ICNS alone does not replace those catalogs.
 - **Windows:** use `windows/davidium.ico` as the executable and installer icon
   resource. In an unpacked Chromium source tree, the executable's usual input is
   `chrome/app/theme/chromium/win/chromium.ico`.
@@ -56,7 +55,7 @@ assets; adding them does not itself change an existing browser binary.
   `$prefix/share/icons/hicolor/` (or `~/.local/share/icons/hicolor/` for a user
   installation). Set `Icon=davidium` in the browser's `.desktop` entry. Keep the
   packaging project's existing launcher command and application identifiers.
-- **Chromium UI resources:** use the matching universal PNG sizes for the
+- **Chromium UI resources:** use the matching `linux/hicolor` PNG sizes for the
   source tree's `chrome/app/theme/chromium/product_logo_*.png` and
   `default_{100,200,300}_percent/chromium/product_logo_*.png` inputs, accounting
   for the scale factor (e.g. the 200% `product_logo_16.png` takes the 32 px PNG).

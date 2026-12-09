@@ -8,8 +8,8 @@
 # certificate and the hardened runtime, and makes a zip.
 #
 #   WORK            Same working directory as build.sh and build-tor.sh
-#   SIGN_IDENTITY   Certificate to sign with
-#                   (default: "Developer ID Application: FINDEAT LTD (48R46AVQST)")
+#   SIGN_IDENTITY   Required. The signing certificate, for example
+#                   "Developer ID Application: Your Name (TEAMID)". There is no default.
 #   NOTARY_PROFILE  A notarytool keychain profile. If set, the app is notarized and
 #                   stapled. Create one with: xcrun notarytool store-credentials
 #
@@ -26,7 +26,7 @@ SRC=$WORK/src
 BUILT=$SRC/out/Default/Chromium.app
 DIST=$WORK/dist
 APP=$DIST/Davidium.app
-IDENTITY=${SIGN_IDENTITY:-Developer ID Application: FINDEAT LTD (48R46AVQST)}
+IDENTITY=${SIGN_IDENTITY:?set SIGN_IDENTITY to your Developer ID Application certificate}
 VERSION=$(cat "$REPO/chromium_version.txt")
 RES=$APP/Contents/Resources/davidium
 PYTHON=${PYTHON:-$(command -v python3.13 || command -v python3)}

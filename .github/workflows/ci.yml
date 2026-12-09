@@ -60,6 +60,33 @@ jobs:
       - name: Validate repository configuration
         run: ./devutils/validate_config.py
 
+  docker-tests:
+    # The tests of docker/ that need neither Docker nor a built image.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Set up CI environment
+        uses: ./.github/actions/ci-setup
+
+      - name: Test the MCP launcher
+        run: python -m pytest docker/mcp -q
+
+      - name: Test the source state decisions
+        run: python docker/build/test_source_state.py
+
+      - name: Test the build targets
+        run: bash docker/build/test-build-targets.sh
+
+      - name: Test the incremental build on a fake source tree
+        run: bash docker/build/test-incremental.sh
+
+      - name: Check the bundled component updater runs
+        run: python docker/components/check_updates.py --help
+
   validate-with-source:
     runs-on: ubuntu-latest
     steps:
@@ -79,28 +106,13 @@ jobs:
 
       - name: Retrieve Chromium source archive
         run: |
-          rm -rf chromium_src
           mkdir -p chromium_download_cache
-          if ! ./utils/downloads.py retrieve -i downloads.ini -c chromium_download_cache; then
-            TARBALL="chromium_download_cache/chromium-$(cat chromium_version.txt)-lite.tar.xz"
-            if [[ $(tar --test-label -f "$TARBALL" 2> /dev/null) == "clone" ]]; then
-              echo "INFO: Using cached clone tarball"
-            else
-              ./utils/clone.py -o chromium_src
-              echo "INFO: Pruning directories for clone tarball"
-              rm -rf chromium_src/uc_staging
-              find chromium_src -type d -name '.git' -exec rm -rf "{}" \; -prune
-              echo "INFO: Creating clone tarball"
-              tar --transform "s/chromium_src/chromium-$(cat chromium_version.txt)/" \
-                --label=clone -cf - chromium_src | zstd -T0 --fast - > "$TARBALL"
-            fi
-          fi
+          ./utils/downloads.py retrieve -i downloads.ini -c chromium_download_cache
 
       - name: Unpack Chromium source archive
         run: |
-          if [ ! -d chromium_src ]; then
-            ./utils/downloads.py unpack -i downloads.ini -c chromium_download_cache chromium_src
-          fi
+          rm -rf chromium_src
+          ./utils/downloads.py unpack -i downloads.ini -c chromium_download_cache chromium_src
 
       - name: Validate patches
         run: ./devutils/validate_patches.py -l chromium_src -v

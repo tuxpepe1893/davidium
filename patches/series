@@ -131,3 +131,6 @@ davidium/tor-control.patch
 davidium/startup-cleanup.patch
 davidium/session-reset.patch
 davidium/new-identity.patch
+davidium/popups-in-tabs.patch
+davidium/settings-new-circuit.patch
+davidium/tor-browser-network-defaults.patch
