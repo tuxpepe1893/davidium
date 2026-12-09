@@ -1671,14 +1671,3 @@ new file mode 100644
 +}  // namespace davidium
 +
 +#endif  // CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
-diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
---- a/chrome/test/BUILD.gn
-+++ b/chrome/test/BUILD.gn
-@@ -2472,6 +2472,7 @@ test("unit_tests") {
-     # flag-metadata.json is analyzed by AboutFlagsTest, so this dependency is
-     # needed to re-run unit_tests on changes to that file. Likewise for
-     # flag-never-expire-list.json.
-+    "../browser/davidium/exit_country_unittest.cc",
-     "../browser/flag-metadata.json",
-     "../browser/flag-never-expire-list.json",
-   ]

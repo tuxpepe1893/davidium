@@ -1,8 +1,8 @@
-# Adds the source files and call sites for davidium's fingerprinting defaults, per-site Tor circuits and Tor control; the features themselves live in later patches.
+# Adds the source files and call sites for davidium's fingerprinting defaults, per-site Tor circuits and Tor control, and the davidium_unittests test target; the features themselves live in later patches.
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1011,10 +1011,16 @@ source_set("core") {
+@@ -1011,10 +1011,14 @@ source_set("core") {
      "chrome_browser_interface_binders_webui.h",
      "chrome_browser_interface_binders_webui_parts_features.cc",
      "chrome_browser_main.cc",
@@ -10,8 +10,8 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 +    "davidium/circuit_isolation.h",
      "davidium/davidium.cc",
      "davidium/davidium.h",
-     "davidium/exit_country.cc",
-     "davidium/exit_country.h",
+-    "davidium/exit_country.cc",
+-    "davidium/exit_country.h",
 +    "davidium/fingerprinting.cc",
 +    "davidium/fingerprinting.h",
 +    "davidium/tor_control.cc",
@@ -19,6 +19,44 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_service.cc",
      "davidium/tor_service.h",
      "chrome_content_browser_client.cc",
+@@ -1054,6 +1058,7 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//chrome/browser/davidium:exit_country",
+     ":active_use_util",
+     ":after_startup_task_utils",
+     ":bad_message",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -0,0 +1,25 @@
++# Copyright 2026 The davidium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//testing/test.gni")
++
++# Exit-country selection. Plain C++ with no browser dependencies, so it can be
++# tested without building the browser.
++source_set("exit_country") {
++  sources = [
++    "exit_country.cc",
++    "exit_country.h",
++  ]
++}
++
++# Small, fast tests for davidium code that has no browser dependencies:
++#   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
++test("davidium_unittests") {
++  sources = [ "exit_country_unittest.cc" ]
++  deps = [
++    ":exit_country",
++    "//base/test:run_all_unittests",
++    "//testing/gtest",
++  ]
++}
 diff --git a/chrome/browser/davidium/circuit_isolation.cc b/chrome/browser/davidium/circuit_isolation.cc
 new file mode 100644
 --- /dev/null
