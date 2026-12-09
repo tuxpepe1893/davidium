@@ -19,7 +19,7 @@ davidium is maintained by one person in their own time. There is no guaranteed r
 
 * Anything that lets traffic leave this machine outside Tor in the default mode: direct connections, DNS lookups, WebRTC or UDP, QUIC, DoH, prefetch, update checks, or a request made before Tor is ready.
 * Anything that turns on direct (no-Tor) mode without `--davidium-no-tor` or `DAVIDIUM_TOR=0`, or makes it easier to turn on by accident.
-* Deanonymisation: leaking your IP address, linking your activity across sites or across a New Identity, or keeping state after the session reset on exit.
+* Deanonymisation: leaking your IP address, linking your activity across sites or across a New Identity, or keeping state after the session reset on exit (browsing data outside the in-memory profile, crash dumps, Tor's log file).
 * Fingerprinting regressions: a documented protection that does not work, for example letterboxing, the pinned screen, locale and time zone values, the canvas placeholder, or a web API that is meant to be hidden but is exposed. Differences from Tor Browser that are not documented are bugs, not vulnerabilities; open a normal issue for those.
 * Sandbox escapes of the Flatpak or Docker setup: ways to get out of Chromium's sandbox because of how davidium starts it, or out of the Flatpak or container because of how davidium configures it (finish-args, the seccomp profile, the launch scripts).
 * The MCP server (`docker/mcp/davidium_mcp.py`) and its bearer token: bypassing the token, reaching the server from a non-loopback origin, DNS rebinding, a DevTools port that is reachable, or reading the token file from outside.
