@@ -179,6 +179,9 @@ davidium/license-notices-credits.patch
 davidium/license-notices-home-strings-header.patch
 davidium/tor-bootstrap-events.patch
 davidium/tor-bootstrap-monitor.patch
+davidium/moat-protocol.patch
+davidium/moat-client.patch
+davidium/moat-ui.patch
 davidium/tor-browser-parity-9-sxg-dictionaries.patch
 davidium/tor-browser-parity-9-referrer.patch
 davidium/tor-browser-parity-9-manifest.patch

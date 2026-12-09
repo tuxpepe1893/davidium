@@ -1,0 +1,1987 @@
+# Moat (Tor Browser 16.0 Request bridges): pure JSON bodies and answers, PT handshake and meek credentials parsers with unit tests, and the 'requested' bridge source.
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -33,6 +33,28 @@ source_set("tor_pt_config") {
+   deps = [ "//base" ]
+ }
+ 
++# The JSON of Moat (asking the Tor Project for bridges): request bodies and the
++# parsing of the answers. Needs base for the JSON parser and base64 only.
++source_set("moat_json") {
++  sources = [
++    "moat_json.cc",
++    "moat_json.h",
++  ]
++  deps = [ "//base" ]
++}
++
++# What starting and using lyrebird's meek_lite for Moat needs that is not a
++# process or a network request: the handshake, the SOCKS credentials, the
++# choice of the program, the proxy address. Plain C++.
++source_set("moat_pt_parse") {
++  sources = [
++    "moat_pt_parse.cc",
++    "moat_pt_parse.h",
++  ]
++  public_deps = [ ":tor_connection_config" ]
++  deps = [ ":tor_pt_config" ]
++}
++
+ # Parsers and command builders for Tor's control protocol (circuits, streams,
+ # bridges, onion service client authorization). Plain C++ with no dependencies
+ # at all, so it can be tested without building the browser.
+@@ -97,6 +119,8 @@ test("davidium_unittests") {
+   sources = [
+     "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
++    "moat_json_unittest.cc",
++    "moat_pt_parse_unittest.cc",
+     "onion_auth_temporary_keys_unittest.cc",
+     "onion_location_unittest.cc",
+     "tor_circuit_table_unittest.cc",
+@@ -107,6 +131,8 @@ test("davidium_unittests") {
+   deps = [
+     ":crypto_address_matcher",
+     ":exit_country",
++    ":moat_json",
++    ":moat_pt_parse",
+     ":onion_auth_temporary_keys",
+     ":onion_location",
+     ":tor_circuit_table",
+diff --git a/chrome/browser/davidium/moat_json.cc b/chrome/browser/davidium/moat_json.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_json.cc
+@@ -0,0 +1,358 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_json.h"
++
++#include <algorithm>
++#include <cmath>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/json/json_reader.h"
++#include "base/values.h"
++
++namespace davidium {
++
++namespace {
++
++// Moat.sys.mjs, check(): the answer for a wrong captcha solution.
++constexpr int kIncorrectCaptchaCode = 419;
++constexpr char kIncorrectCaptchaDetail[] = "The CAPTCHA solution was incorrect.";
++// Moat.sys.mjs, circumvention_settings().
++constexpr int kCannotDetermineCountryCode = 406;
++
++constexpr char kHex[] = "0123456789abcdef";
++
++std::string QuoteList(const std::vector<std::string>& items) {
++  std::string out = "[";
++  for (size_t i = 0; i < items.size(); ++i) {
++    if (i > 0) {
++      out += ",";
++    }
++    out += QuoteJsonString(items[i]);
++  }
++  out += "]";
++  return out;
++}
++
++// The code of an error: an integer. A server that writes it as a number with a
++// fraction (JSON has one number type) is read the way JavaScript reads it.
++int ErrorCode(const base::Value* value) {
++  if (!value) {
++    return 0;
++  }
++  if (std::optional<int> code = value->GetIfInt()) {
++    return *code;
++  }
++  if (std::optional<double> code = value->GetIfDouble()) {
++    if (std::isfinite(*code) && *code > -1e9 && *code < 1e9) {
++      return static_cast<int>(*code);
++    }
++  }
++  return 0;
++}
++
++// If `root` has an "errors" key, fills `error` from errors[0] (as
++// Moat.sys.mjs does: `response.errors[0].code` and `.detail`) and returns
++// true. An empty or odd "errors" is still an error, with code 0.
++bool ReadError(const base::DictValue& root, MoatError* error) {
++  const base::Value* errors = root.Find("errors");
++  if (!errors) {
++    return false;
++  }
++  *error = MoatError();
++  if (errors->is_list() && !errors->GetList().empty() &&
++      errors->GetList()[0].is_dict()) {
++    const base::DictValue& first = errors->GetList()[0].GetDict();
++    error->code = ErrorCode(first.Find("code"));
++    if (const std::string* detail = first.FindString("detail")) {
++      error->detail = *detail;
++    }
++  }
++  return true;
++}
++
++std::optional<base::DictValue> ParseRoot(std::string_view json) {
++  return base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++}
++
++// data[0] as a dictionary, or null.
++const base::DictValue* FirstData(const base::DictValue& root) {
++  const base::ListValue* data = root.FindList("data");
++  if (!data || data->empty() || !(*data)[0].is_dict()) {
++    return nullptr;
++  }
++  return &(*data)[0].GetDict();
++}
++
++// The bridge entry of `settings` (Moat.sys.mjs, #extractBridges), or nullopt if
++// it is skipped.
++std::optional<MoatBridges> ExtractBridges(
++    const base::Value& settings,
++    const std::vector<std::string>& builtin_types) {
++  if (!settings.is_dict()) {
++    return std::nullopt;
++  }
++  const base::DictValue* bridges = settings.GetDict().FindDict("bridges");
++  if (!bridges) {
++    return std::nullopt;
++  }
++  const std::string* source = bridges->FindString("source");
++  const std::string* type = bridges->FindString("type");
++  if (!source) {
++    return std::nullopt;
++  }
++  MoatBridges result;
++  if (type) {
++    result.type = *type;
++  }
++  if (*source == "builtin") {
++    result.source = MoatBridges::Source::kBuiltin;
++    if (!type) {
++      return std::nullopt;
++    }
++    if (result.type == "meek-azure") {
++      result.type = "meek";
++    }
++    // The server's lines are ignored: the browser has its own for the type.
++    if (std::ranges::find(builtin_types, result.type) == builtin_types.end()) {
++      return std::nullopt;
++    }
++    return result;
++  }
++  if (*source == "bridgedb") {
++    result.source = MoatBridges::Source::kBridgeDb;
++    const base::ListValue* lines = bridges->FindList("bridge_strings");
++    if (!lines) {
++      return std::nullopt;
++    }
++    for (const base::Value& line : *lines) {
++      if (line.is_string()) {
++        result.bridge_strings.push_back(line.GetString());
++      }
++    }
++    if (result.bridge_strings.empty()) {
++      return std::nullopt;
++    }
++    return result;
++  }
++  return std::nullopt;
++}
++
++SettingsResult ParseSettings(std::string_view json,
++                             const std::vector<std::string>& builtin_types,
++                             bool country_406_is_special) {
++  SettingsResult result;
++  std::optional<base::DictValue> root = ParseRoot(json);
++  if (!root) {
++    return result;
++  }
++  if (ReadError(*root, &result.error)) {
++    result.status = MoatStatus::kError;
++    result.cannot_determine_country =
++        country_406_is_special &&
++        result.error.code == kCannotDetermineCountryCode;
++    return result;
++  }
++  if (const base::Value* settings = root->Find("settings")) {
++    if (!settings->is_list()) {
++      return result;
++    }
++    for (const base::Value& entry : settings->GetList()) {
++      if (std::optional<MoatBridges> bridges =
++              ExtractBridges(entry, builtin_types)) {
++        result.bridges.push_back(std::move(*bridges));
++      }
++    }
++  }
++  if (const std::string* country = root->FindString("country")) {
++    result.country = *country;
++  }
++  result.status = MoatStatus::kOk;
++  return result;
++}
++
++}  // namespace
++
++FetchResult::FetchResult() = default;
++FetchResult::FetchResult(const FetchResult&) = default;
++FetchResult& FetchResult::operator=(const FetchResult&) = default;
++FetchResult::~FetchResult() = default;
++
++CheckResult::CheckResult() = default;
++CheckResult::CheckResult(const CheckResult&) = default;
++CheckResult& CheckResult::operator=(const CheckResult&) = default;
++CheckResult::~CheckResult() = default;
++
++MoatBridges::MoatBridges() = default;
++MoatBridges::MoatBridges(const MoatBridges&) = default;
++MoatBridges& MoatBridges::operator=(const MoatBridges&) = default;
++MoatBridges::~MoatBridges() = default;
++
++SettingsResult::SettingsResult() = default;
++SettingsResult::SettingsResult(const SettingsResult&) = default;
++SettingsResult& SettingsResult::operator=(const SettingsResult&) = default;
++SettingsResult::~SettingsResult() = default;
++
++std::string QuoteJsonString(std::string_view text) {
++  // JSON.stringify: quote and backslash are escaped, and so are the control
++  // characters (as \b \t \n \f \r, or \u00xx). Everything else, non-ASCII
++  // included, is written as it is.
++  std::string out = "\"";
++  for (char c : text) {
++    const unsigned char u = static_cast<unsigned char>(c);
++    switch (c) {
++      case '"':
++        out += "\\\"";
++        break;
++      case '\\':
++        out += "\\\\";
++        break;
++      case '\b':
++        out += "\\b";
++        break;
++      case '\f':
++        out += "\\f";
++        break;
++      case '\n':
++        out += "\\n";
++        break;
++      case '\r':
++        out += "\\r";
++        break;
++      case '\t':
++        out += "\\t";
++        break;
++      default:
++        if (u < 0x20) {
++          out += "\\u00";
++          out.push_back(kHex[u >> 4]);
++          out.push_back(kHex[u & 0xf]);
++        } else {
++          out.push_back(c);
++        }
++    }
++  }
++  out += "\"";
++  return out;
++}
++
++std::string BuildFetchBody(const std::vector<std::string>& transports) {
++  if (transports.empty()) {
++    return std::string();
++  }
++  return "{\"data\":[{\"version\":\"0.1.0\",\"type\":\"client-transports\","
++         "\"supported\":" +
++         QuoteList(transports) + "}]}";
++}
++
++std::string BuildCheckBody(std::string_view transport,
++                           std::string_view challenge,
++                           std::string_view solution) {
++  return "{\"data\":[{\"id\":\"2\",\"version\":\"0.1.0\",\"type\":"
++         "\"moat-solution\",\"transport\":" +
++         QuoteJsonString(transport) +
++         ",\"challenge\":" + QuoteJsonString(challenge) +
++         ",\"solution\":" + QuoteJsonString(solution) +
++         ",\"qrcode\":\"false\"}]}";
++}
++
++std::string BuildSettingsBody(const std::vector<std::string>& transports,
++                              const std::optional<std::string>& country) {
++  return "{\"transports\":" + QuoteList(transports) + ",\"country\":" +
++         (country ? QuoteJsonString(*country) : std::string("null")) + "}";
++}
++
++std::string BuildDefaultsBody(const std::vector<std::string>& transports) {
++  return "{\"transports\":" + QuoteList(transports) + "}";
++}
++
++bool IsPlausibleJpeg(std::string_view bytes) {
++  return bytes.size() >= 3 && bytes.size() <= kMaxMoatImageBytes &&
++         static_cast<unsigned char>(bytes[0]) == 0xFF &&
++         static_cast<unsigned char>(bytes[1]) == 0xD8 &&
++         static_cast<unsigned char>(bytes[2]) == 0xFF;
++}
++
++FetchResult ParseFetchResponse(std::string_view json) {
++  FetchResult result;
++  std::optional<base::DictValue> root = ParseRoot(json);
++  if (!root) {
++    return result;
++  }
++  if (ReadError(*root, &result.error)) {
++    result.status = MoatStatus::kError;
++    return result;
++  }
++  const base::DictValue* data = FirstData(*root);
++  if (!data) {
++    return result;
++  }
++  // data[0].transport is a list on the real server and is not needed (see
++  // FetchResult), so it is not looked at.
++  const std::string* image = data->FindString("image");
++  const std::string* challenge = data->FindString("challenge");
++  if (!image || !challenge || challenge->empty()) {
++    return result;
++  }
++  std::string decoded;
++  if (!base::Base64Decode(*image, &decoded) || !IsPlausibleJpeg(decoded)) {
++    return result;
++  }
++  result.challenge = *challenge;
++  // Strict decoding means `image` has the base64 alphabet only.
++  result.image_base64 = *image;
++  result.status = MoatStatus::kOk;
++  return result;
++}
++
++CheckResult ParseCheckResponse(std::string_view json) {
++  CheckResult result;
++  std::optional<base::DictValue> root = ParseRoot(json);
++  if (!root) {
++    return result;
++  }
++  if (ReadError(*root, &result.error)) {
++    result.status = MoatStatus::kError;
++    result.incorrect = result.error.code == kIncorrectCaptchaCode &&
++                       result.error.detail == kIncorrectCaptchaDetail;
++    return result;
++  }
++  const base::DictValue* data = FirstData(*root);
++  if (!data) {
++    return result;
++  }
++  const base::ListValue* bridges = data->FindList("bridges");
++  if (!bridges) {
++    return result;
++  }
++  for (const base::Value& line : *bridges) {
++    if (line.is_string()) {
++      result.bridges.push_back(line.GetString());
++    }
++  }
++  if (result.bridges.empty()) {
++    return result;
++  }
++  result.status = MoatStatus::kOk;
++  return result;
++}
++
++SettingsResult ParseSettingsResponse(
++    std::string_view json,
++    const std::vector<std::string>& builtin_types) {
++  return ParseSettings(json, builtin_types, /*country_406_is_special=*/true);
++}
++
++SettingsResult ParseDefaultsResponse(
++    std::string_view json,
++    const std::vector<std::string>& builtin_types) {
++  return ParseSettings(json, builtin_types, /*country_406_is_special=*/false);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/moat_json.h b/chrome/browser/davidium/moat_json.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_json.h
+@@ -0,0 +1,222 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_MOAT_JSON_H_
++#define CHROME_BROWSER_DAVIDIUM_MOAT_JSON_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++// The JSON of Moat, the Tor Project's service that hands out bridges (to
++// "Request bridges..." with a captcha, and the "circumvention settings" that
++// Connection Assist uses). Request bodies and the parsing of the answers; no
++// network and no process, so it can be tested without building the browser.
++// It needs //base for the JSON parser and base64 only.
++//
++// Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1):
++//   toolkit/modules/Moat.sys.mjs    the procedures, their bodies and answers
++//   toolkit/modules/BridgeDB.sys.mjs  the captcha steps (transport "obfs4")
++// and the server's own description, rdsys doc/moat.md. Only the behaviour and
++// the constants are reused; this is a new implementation.
++
++namespace davidium {
++
++// The Moat service and the meek front it is reached through, in one place.
++// Tor Browser 16.0: browser/app/profile/000-tor-browser.js:145-146
++//   extensions.torlauncher.bridgedb_targets = <meek_targets>
++//   extensions.torlauncher.moat_service     = <service_url>
++// The front hosts and the service can change between Tor Browser releases:
++// when they do, change them here and nowhere else.
++struct MoatEndpoints {
++  // The URL of a call is <service_url> + "/" + <procedure>.
++  std::string_view service_url;
++  // The "targets" argument of lyrebird's meek_lite: "<url>|<front>[+<front>]".
++  // meek_lite connects to a front host (TLS server name and address) and puts
++  // the host of <url> in the HTTP Host header.
++  std::string_view meek_targets;
++};
++inline constexpr MoatEndpoints kMoatEndpoints = {
++    "https://bridges.torproject.org/moat",
++    "https://1723079976.rsc.cdn77.org|cdn.zk.mk+www.cdn77.com",
++};
++
++// The procedures (Moat.sys.mjs).
++inline constexpr char kMoatProcedureFetch[] = "fetch";
++inline constexpr char kMoatProcedureCheck[] = "check";
++inline constexpr char kMoatProcedureSettings[] = "circumvention/settings";
++inline constexpr char kMoatProcedureDefaults[] = "circumvention/defaults";
++
++// Every call is an HTTP POST with this Content-Type (Moat.sys.mjs,
++// #makeRequest).
++inline constexpr char kMoatContentType[] = "application/vnd.api+json";
++
++// The only transport the captcha asks for (BridgeDB.sys.mjs).
++inline constexpr char kMoatCaptchaTransport[] = "obfs4";
++
++// The regions that Connection Assist lists as "frequently selected". Tor
++// Browser 16.0 ships them as moat_countries.json, built by tor-browser-build
++// (projects/moat-settings) from rdsys-admin conf/circumvention.json at git hash
++// 691bae90012b4fea3b8992ba47152aee36871503, which has the keys by, cn, eg, hk,
++// ir, mm, ru and tm. Lower-case ISO 3166-1 alpha-2 codes, as Moat uses them.
++inline constexpr const char* kMoatCountries[] = {"by", "cn", "eg", "hk",
++                                                 "ir", "mm", "ru", "tm"};
++
++// Limits on what a server may send. The captcha image is a small JPEG.
++inline constexpr size_t kMaxMoatImageBytes = 200 * 1024;
++
++// ---------------------------------------------------------------------------
++// Request bodies. They are written the way JSON.stringify writes the objects
++// of Moat.sys.mjs: the same keys in the same order, no white space.
++// ---------------------------------------------------------------------------
++
++// fetch(): {"data":[{"version":"0.1.0","type":"client-transports",
++// "supported":[...]}]}. Moat.sys.mjs only sends a non-empty list: with none,
++// this returns an empty string.
++std::string BuildFetchBody(const std::vector<std::string>& transports);
++
++// check(): {"data":[{"id":"2","version":"0.1.0","type":"moat-solution",
++// "transport":...,"challenge":...,"solution":...,"qrcode":"false"}]}. Note that
++// "qrcode" is the string "false" (no QR code is asked for).
++std::string BuildCheckBody(std::string_view transport,
++                           std::string_view challenge,
++                           std::string_view solution);
++
++// circumvention/settings: {"transports":[...],"country":null} or
++// "country":"cn". `country` is a lower-case region code, or nullopt to let the
++// server work it out from the connection.
++std::string BuildSettingsBody(const std::vector<std::string>& transports,
++                              const std::optional<std::string>& country);
++
++// circumvention/defaults: {"transports":[...]}.
++std::string BuildDefaultsBody(const std::vector<std::string>& transports);
++
++// ---------------------------------------------------------------------------
++// Answers. The server answers 200 even for an error, with an "errors" array
++// (rdsys doc/moat.md); the HTTP status is for the caller to check.
++// ---------------------------------------------------------------------------
++
++// The first entry of the "errors" array.
++struct MoatError {
++  int code = 0;
++  std::string detail;
++};
++
++enum class MoatStatus {
++  kOk,
++  // The answer is an error of the service: see `error`.
++  kError,
++  // Not JSON, or not the shape the procedure answers with.
++  kMalformed,
++};
++
++struct FetchResult {
++  FetchResult();
++  FetchResult(const FetchResult&);
++  FetchResult& operator=(const FetchResult&);
++  ~FetchResult();
++
++  MoatStatus status = MoatStatus::kMalformed;
++  MoatError error;
++  // With kOk: the nonce, and the captcha as base64 of a JPEG that was checked
++  // (see IsPlausibleJpeg()). The base64 is written again from the decoded
++  // bytes, so it has nothing but base64 characters in it. data[0].transport is
++  // not read: the server sends it as a list (rdsys doc/moat.md, "list of valid
++  // transports"), and Tor Browser does not use it either: its check() call
++  // always names kMoatCaptchaTransport (BridgeDB.sys.mjs).
++  std::string challenge;
++  std::string image_base64;
++};
++
++// A captcha image is a JPEG when it starts with the bytes FF D8 FF, and it must
++// not be larger than kMaxMoatImageBytes. Moat.sys.mjs does not check the image
++// at all; davidium puts it into a data: URL, so it checks it first.
++bool IsPlausibleJpeg(std::string_view bytes);
++
++FetchResult ParseFetchResponse(std::string_view json);
++
++struct CheckResult {
++  CheckResult();
++  CheckResult(const CheckResult&);
++  CheckResult& operator=(const CheckResult&);
++  ~CheckResult();
++
++  MoatStatus status = MoatStatus::kMalformed;
++  MoatError error;
++  // True when the answer is the error Moat gives for a wrong solution: code 419
++  // and exactly the detail "The CAPTCHA solution was incorrect." (Moat.sys.mjs
++  // check(), which then returns null). status is kError too. Any other error
++  // (an expired challenge is also 419, with another detail) is just an error.
++  bool incorrect = false;
++  // With kOk: data[0].bridges, at least one line.
++  std::vector<std::string> bridges;
++};
++
++CheckResult ParseCheckResponse(std::string_view json);
++
++// One entry of the "settings" of circumvention/settings and
++// circumvention/defaults (Moat.sys.mjs, #extractBridges).
++struct MoatBridges {
++  MoatBridges();
++  MoatBridges(const MoatBridges&);
++  MoatBridges& operator=(const MoatBridges&);
++  ~MoatBridges();
++
++  enum class Source {
++    // A built-in bridge of `type`: the browser uses its own lines for it
++    // (pt_config.json) and not the ones of the server, so there are none here.
++    kBuiltin,
++    // Bridges from BridgeDB: `bridge_strings`, at least one.
++    kBridgeDb,
++  };
++  Source source = Source::kBuiltin;
++  std::string type;
++  std::vector<std::string> bridge_strings;
++};
++
++struct SettingsResult {
++  SettingsResult();
++  SettingsResult(const SettingsResult&);
++  SettingsResult& operator=(const SettingsResult&);
++  ~SettingsResult();
++
++  MoatStatus status = MoatStatus::kMalformed;
++  MoatError error;
++  // circumvention/settings answers code 406 when the server cannot tell the
++  // region (Moat.sys.mjs circumvention_settings(), which then returns null): it
++  // is not an error, the user is asked for a region. status is kError too.
++  bool cannot_determine_country = false;
++  // With kOk: the usable entries, in the order of the server (most useful
++  // first). An empty list means Tor works there without circumvention.
++  std::vector<MoatBridges> bridges;
++  // The region the server used, lower-case, if it said.
++  std::string country;
++};
++
++// `builtin_types` are the types of the built-in bridges of this browser (the
++// keys of "bridges" in pt_config.json). Entries are skipped the way Moat.sys.mjs
++// #extractBridgesList skips them: a "bridgedb" entry with no bridge lines, an
++// entry with another source, an entry without "bridges". A "builtin" entry
++// whose type is not in `builtin_types` is dropped as well: Tor Browser's
++// TorSettings fails the whole attempt on it (TorSettings.sys.mjs:1165-1170),
++// which davidium does not copy. The type "meek-azure" is read as "meek"
++// (TorSettings.sys.mjs, #loadFromPrefs, the rename of 16.0).
++SettingsResult ParseSettingsResponse(
++    std::string_view json,
++    const std::vector<std::string>& builtin_types);
++
++// The answer of circumvention/defaults: the same entries; a 406 is an error
++// here (Moat.sys.mjs circumvention_defaults() only knows errors).
++SettingsResult ParseDefaultsResponse(
++    std::string_view json,
++    const std::vector<std::string>& builtin_types);
++
++// `text` as a JSON string with its quotes, the way JSON.stringify writes it.
++// Exposed for the tests.
++std::string QuoteJsonString(std::string_view text);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_MOAT_JSON_H_
+diff --git a/chrome/browser/davidium/moat_json_unittest.cc b/chrome/browser/davidium/moat_json_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_json_unittest.cc
+@@ -0,0 +1,312 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_json.h"
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// "/9j/" is FF D8 FF in base64: the start of a JPEG.
++constexpr char kJpegBase64[] = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYI";
++
++const std::vector<std::string> kTypes = {"obfs4", "meek", "snowflake"};
++
++}  // namespace
++
++TEST(MoatJsonTest, EndpointsAreTorBrowser16Values) {
++  // 000-tor-browser.js:145-146.
++  EXPECT_EQ("https://bridges.torproject.org/moat", kMoatEndpoints.service_url);
++  EXPECT_EQ("https://1723079976.rsc.cdn77.org|cdn.zk.mk+www.cdn77.com",
++            kMoatEndpoints.meek_targets);
++  EXPECT_EQ("application/vnd.api+json", std::string(kMoatContentType));
++}
++
++TEST(MoatJsonTest, CountriesAre16Dot0Regions) {
++  const std::vector<std::string> countries(std::begin(kMoatCountries),
++                                           std::end(kMoatCountries));
++  EXPECT_EQ((std::vector<std::string>{"by", "cn", "eg", "hk", "ir", "mm", "ru",
++                                      "tm"}),
++            countries);
++  for (const std::string& country : countries) {
++    EXPECT_EQ(2u, country.size());
++  }
++}
++
++TEST(MoatJsonTest, QuoteJsonStringLikeJsonStringify) {
++  EXPECT_EQ("\"abc\"", QuoteJsonString("abc"));
++  EXPECT_EQ("\"a\\\"b\\\\c\"", QuoteJsonString("a\"b\\c"));
++  EXPECT_EQ("\"\\b\\f\\n\\r\\t\"", QuoteJsonString("\b\f\n\r\t"));
++  EXPECT_EQ("\"\\u0001\\u001f\"", QuoteJsonString("\x01\x1f"));
++  // Non-ASCII and "/" are written as they are.
++  EXPECT_EQ("\"\xc3\xa9/\"", QuoteJsonString("\xc3\xa9/"));
++  EXPECT_EQ("\"\"", QuoteJsonString(""));
++}
++
++TEST(MoatJsonTest, FetchBodyIsByteForByte) {
++  EXPECT_EQ(
++      R"({"data":[{"version":"0.1.0","type":"client-transports","supported":["obfs4"]}]})",
++      BuildFetchBody({"obfs4"}));
++  EXPECT_EQ(
++      R"({"data":[{"version":"0.1.0","type":"client-transports","supported":["obfs4","meek"]}]})",
++      BuildFetchBody({"obfs4", "meek"}));
++  // Moat.sys.mjs fetch() refuses an empty list.
++  EXPECT_EQ(std::string(), BuildFetchBody({}));
++}
++
++TEST(MoatJsonTest, CheckBodyIsByteForByte) {
++  EXPECT_EQ(
++      R"({"data":[{"id":"2","version":"0.1.0","type":"moat-solution","transport":"obfs4","challenge":"abc123","solution":"xY7k","qrcode":"false"}]})",
++      BuildCheckBody("obfs4", "abc123", "xY7k"));
++  // The values are escaped.
++  EXPECT_EQ(
++      R"({"data":[{"id":"2","version":"0.1.0","type":"moat-solution","transport":"obfs4","challenge":"a\"b","solution":"c\\d","qrcode":"false"}]})",
++      BuildCheckBody("obfs4", "a\"b", "c\\d"));
++}
++
++TEST(MoatJsonTest, SettingsBodyIsByteForByte) {
++  EXPECT_EQ(
++      R"({"transports":["obfs4","meek","snowflake","vanilla"],"country":null})",
++      BuildSettingsBody({"obfs4", "meek", "snowflake", "vanilla"},
++                        std::nullopt));
++  EXPECT_EQ(R"({"transports":["obfs4"],"country":"cn"})",
++            BuildSettingsBody({"obfs4"}, std::string("cn")));
++  // Moat.sys.mjs sends [] for no transports.
++  EXPECT_EQ(R"({"transports":[],"country":null})",
++            BuildSettingsBody({}, std::nullopt));
++}
++
++TEST(MoatJsonTest, DefaultsBodyIsByteForByte) {
++  EXPECT_EQ(R"({"transports":["obfs4","vanilla"]})",
++            BuildDefaultsBody({"obfs4", "vanilla"}));
++  EXPECT_EQ(R"({"transports":[]})", BuildDefaultsBody({}));
++}
++
++TEST(MoatJsonTest, JpegCheck) {
++  EXPECT_TRUE(IsPlausibleJpeg("\xff\xd8\xff\xe0"));
++  EXPECT_FALSE(IsPlausibleJpeg("\xff\xd8"));
++  EXPECT_FALSE(IsPlausibleJpeg("\x89PNG\r\n\x1a\n"));
++  EXPECT_FALSE(IsPlausibleJpeg(""));
++  std::string big("\xff\xd8\xff");
++  big.resize(kMaxMoatImageBytes);
++  EXPECT_TRUE(IsPlausibleJpeg(big));
++  big.push_back('x');
++  EXPECT_FALSE(IsPlausibleJpeg(big));
++}
++
++TEST(MoatJsonTest, FetchResponse) {
++  const FetchResult result = ParseFetchResponse(
++      std::string(R"({"data":[{"id":"1","type":"moat-challenge","version":"0.1.0","transport":"obfs4","image":")") +
++      kJpegBase64 + R"(","challenge":"nonce-1"}]})");
++  ASSERT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_EQ("nonce-1", result.challenge);
++  EXPECT_EQ(kJpegBase64, result.image_base64);
++}
++
++TEST(MoatJsonTest, FetchResponseTransportIsAListOnTheRealServer) {
++  // The live server answers "transport":["obfs4"] (rdsys doc/moat.md shows
++  // ["obfs4","vanilla"]); a string, a list or nothing at all must all work.
++  for (const char* transport :
++       {R"("transport":["obfs4"],)", R"("transport":["obfs4","vanilla"],)",
++        R"("transport":"obfs4",)", ""}) {
++    const FetchResult result = ParseFetchResponse(
++        std::string(R"({"data":[{"id":"1","type":"moat-challenge","version":"0.1.0",)") +
++        transport + R"("image":")" + kJpegBase64 +
++        R"(","challenge":"nonce-1"}]})");
++    ASSERT_EQ(MoatStatus::kOk, result.status) << transport;
++    EXPECT_EQ("nonce-1", result.challenge);
++  }
++}
++
++TEST(MoatJsonTest, CheckBodyAlwaysNamesObfs4) {
++  // The handler passes kMoatCaptchaTransport, never a value from the server.
++  EXPECT_NE(std::string::npos,
++            BuildCheckBody(kMoatCaptchaTransport, "n", "s")
++                .find(R"("transport":"obfs4")"));
++}
++
++TEST(MoatJsonTest, FetchResponseRejectsWhatIsNotAJpeg) {
++  // base64 of "not a jpeg at all".
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseFetchResponse(
++                R"({"data":[{"transport":"obfs4","image":"bm90IGEganBlZyBhdCBhbGw=","challenge":"n"}]})")
++                .status);
++  // Not base64.
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseFetchResponse(
++                R"({"data":[{"transport":"obfs4","image":"<script>","challenge":"n"}]})")
++                .status);
++  // Missing pieces.
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseFetchResponse(R"({"data":[{"transport":"obfs4"}]})").status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseFetchResponse(R"({"data":[]})").status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseFetchResponse("{}").status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseFetchResponse("not json").status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseFetchResponse("[1,2]").status);
++  // An empty nonce is not usable.
++  EXPECT_EQ(
++      MoatStatus::kMalformed,
++      ParseFetchResponse(std::string(R"({"data":[{"transport":"obfs4","image":")") +
++                         kJpegBase64 + R"(","challenge":""}]})")
++          .status);
++}
++
++TEST(MoatJsonTest, FetchResponseError) {
++  const FetchResult result = ParseFetchResponse(
++      R"({"errors":[{"code":500,"detail":"Internal error"}]})");
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_EQ(500, result.error.code);
++  EXPECT_EQ("Internal error", result.error.detail);
++  // An odd "errors" is still an error.
++  EXPECT_EQ(MoatStatus::kError, ParseFetchResponse(R"({"errors":[]})").status);
++  EXPECT_EQ(MoatStatus::kError, ParseFetchResponse(R"({"errors":5})").status);
++}
++
++TEST(MoatJsonTest, CheckResponseBridges) {
++  const CheckResult result = ParseCheckResponse(
++      R"({"data":[{"id":"3","type":"moat-bridges","version":"0.1.0","bridges":["obfs4 192.0.2.1:443 A cert=B iat-mode=0","obfs4 192.0.2.2:443 C cert=D iat-mode=0"],"qrcode":null}]})");
++  ASSERT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_FALSE(result.incorrect);
++  ASSERT_EQ(2u, result.bridges.size());
++  EXPECT_EQ("obfs4 192.0.2.1:443 A cert=B iat-mode=0", result.bridges[0]);
++  // Lines that are not strings are skipped.
++  EXPECT_EQ(1u,
++            ParseCheckResponse(R"({"data":[{"bridges":["x",5,null]}]})")
++                .bridges.size());
++}
++
++TEST(MoatJsonTest, CheckResponseIncorrect) {
++  const CheckResult result = ParseCheckResponse(
++      R"({"errors":[{"id":"4","type":"moat-bridges","version":"0.1.0","code":419,"status":"No You're A Teapot","detail":"The CAPTCHA solution was incorrect."}]})");
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_TRUE(result.incorrect);
++  EXPECT_EQ(419, result.error.code);
++}
++
++TEST(MoatJsonTest, CheckResponseOtherErrorsAreNotIncorrect) {
++  // An expired challenge is 419 as well, with another detail.
++  CheckResult result = ParseCheckResponse(
++      R"({"errors":[{"code":419,"detail":"The CAPTCHA challenge has expired."}]})");
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_FALSE(result.incorrect);
++  // The detail must be exactly the one text (a prefix is not enough).
++  result = ParseCheckResponse(
++      R"({"errors":[{"code":419,"detail":"The CAPTCHA solution was incorrect. "}]})");
++  EXPECT_FALSE(result.incorrect);
++  result = ParseCheckResponse(
++      R"({"errors":[{"code":418,"detail":"The CAPTCHA solution was incorrect."}]})");
++  EXPECT_FALSE(result.incorrect);
++  // 419.0 is 419 for JavaScript.
++  result = ParseCheckResponse(
++      R"({"errors":[{"code":419.0,"detail":"The CAPTCHA solution was incorrect."}]})");
++  EXPECT_TRUE(result.incorrect);
++}
++
++TEST(MoatJsonTest, CheckResponseMalformed) {
++  EXPECT_EQ(MoatStatus::kMalformed, ParseCheckResponse("{}").status);
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseCheckResponse(R"({"data":[{"bridges":[]}]})").status);
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseCheckResponse(R"({"data":[{"bridges":"x"}]})").status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseCheckResponse("").status);
++}
++
++TEST(MoatJsonTest, SettingsResponse) {
++  const SettingsResult result = ParseSettingsResponse(
++      R"({"settings":[
++            {"bridges":{"type":"obfs4","source":"builtin","bridge_strings":["ignored 192.0.2.9:1"]}},
++            {"bridges":{"type":"obfs4","source":"bridgedb","bridge_strings":["obfs4 192.0.2.1:443 A cert=B iat-mode=0"]}},
++            {"bridges":{"type":"snowflake","source":"builtin"}}
++          ],"country":"de"})",
++      kTypes);
++  ASSERT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_EQ("de", result.country);
++  ASSERT_EQ(3u, result.bridges.size());
++  EXPECT_EQ(MoatBridges::Source::kBuiltin, result.bridges[0].source);
++  EXPECT_EQ("obfs4", result.bridges[0].type);
++  // The server's lines of a built-in entry are not used.
++  EXPECT_TRUE(result.bridges[0].bridge_strings.empty());
++  EXPECT_EQ(MoatBridges::Source::kBridgeDb, result.bridges[1].source);
++  ASSERT_EQ(1u, result.bridges[1].bridge_strings.size());
++  EXPECT_EQ(MoatBridges::Source::kBuiltin, result.bridges[2].source);
++  EXPECT_EQ("snowflake", result.bridges[2].type);
++}
++
++TEST(MoatJsonTest, SettingsResponseSkipRules) {
++  const SettingsResult result = ParseSettingsResponse(
++      R"({"settings":[
++            {"bridges":{"type":"obfs4","source":"bridgedb"}},
++            {"bridges":{"type":"obfs4","source":"bridgedb","bridge_strings":[]}},
++            {"bridges":{"type":"obfs4","source":"somewhere","bridge_strings":["x"]}},
++            {"bridges":{"type":"webtunnel","source":"builtin"}},
++            {"bridges":{"source":"builtin"}},
++            {"nothing":true},
++            "text",
++            {"bridges":{"type":"meek-azure","source":"builtin"}},
++            {"bridges":{"type":"webtunnel","source":"bridgedb","bridge_strings":["webtunnel [2001:db8::1]:443 A url=https://x.invalid/y"]}}
++          ]})",
++      kTypes);
++  ASSERT_EQ(MoatStatus::kOk, result.status);
++  // Only the ones that are left: meek-azure read as meek, and the webtunnel
++  // entry that has lines. The built-in webtunnel is not a type of this
++  // browser.
++  ASSERT_EQ(2u, result.bridges.size());
++  EXPECT_EQ("meek", result.bridges[0].type);
++  EXPECT_EQ(MoatBridges::Source::kBuiltin, result.bridges[0].source);
++  EXPECT_EQ("webtunnel", result.bridges[1].type);
++  EXPECT_EQ(MoatBridges::Source::kBridgeDb, result.bridges[1].source);
++  EXPECT_TRUE(result.country.empty());
++}
++
++TEST(MoatJsonTest, SettingsResponseEmptyMeansNoCircumvention) {
++  SettingsResult result = ParseSettingsResponse(R"({"settings":[],"country":"de"})",
++                                                kTypes);
++  EXPECT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_TRUE(result.bridges.empty());
++  // No "settings" at all: nothing, but not an error (Moat.sys.mjs).
++  result = ParseSettingsResponse(R"({"country":"de"})", kTypes);
++  EXPECT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_TRUE(result.bridges.empty());
++  EXPECT_EQ(MoatStatus::kMalformed,
++            ParseSettingsResponse(R"({"settings":3})", kTypes).status);
++}
++
++TEST(MoatJsonTest, SettingsResponseErrors) {
++  SettingsResult result = ParseSettingsResponse(
++      R"({"errors":[{"code":406,"detail":"Could not find country code for circumvention settings"}]})",
++      kTypes);
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_TRUE(result.cannot_determine_country);
++  result = ParseSettingsResponse(
++      R"({"errors":[{"code":404,"detail":"No provided transport is available for this country"}]})",
++      kTypes);
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_FALSE(result.cannot_determine_country);
++  EXPECT_EQ(404, result.error.code);
++  result = ParseSettingsResponse(R"({"errors":[{"code":400,"detail":"bad"}]})",
++                                 kTypes);
++  EXPECT_EQ(400, result.error.code);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseSettingsResponse("x", kTypes).status);
++}
++
++TEST(MoatJsonTest, DefaultsResponse) {
++  SettingsResult result = ParseDefaultsResponse(
++      R"({"settings":[{"bridges":{"type":"obfs4","source":"builtin"}}]})",
++      kTypes);
++  ASSERT_EQ(MoatStatus::kOk, result.status);
++  EXPECT_EQ(1u, result.bridges.size());
++  // A 406 means nothing special here.
++  result = ParseDefaultsResponse(R"({"errors":[{"code":406,"detail":"x"}]})",
++                                 kTypes);
++  EXPECT_EQ(MoatStatus::kError, result.status);
++  EXPECT_FALSE(result.cannot_determine_country);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/moat_pt_parse.cc b/chrome/browser/davidium/moat_pt_parse.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_pt_parse.cc
+@@ -0,0 +1,362 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_pt_parse.h"
++
++#include <algorithm>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "chrome/browser/davidium/tor_pt_config.h"
++
++namespace davidium {
++
++namespace {
++
++// Arguments of one SOCKS5 field (RFC 1929).
++constexpr size_t kMaxSocksField = 255;
++
++std::vector<std::string_view> Split(std::string_view text, char separator) {
++  std::vector<std::string_view> parts;
++  size_t pos = 0;
++  while (true) {
++    const size_t end = text.find(separator, pos);
++    if (end == std::string_view::npos) {
++      parts.push_back(text.substr(pos));
++      return parts;
++    }
++    parts.push_back(text.substr(pos, end - pos));
++    pos = end + 1;
++  }
++}
++
++bool IsKnownMeekTransport(std::string_view name) {
++  return std::ranges::any_of(kMeekTransportNames, [&](const char* known) {
++    return name == known;
++  });
++}
++
++bool EndsWith(std::string_view text, std::string_view suffix) {
++  return text.size() >= suffix.size() &&
++         text.substr(text.size() - suffix.size()) == suffix;
++}
++
++// Digits only, 1 to 65535 (a stricter parseInt than the one of Tor Browser,
++// which accepts "80abc").
++std::optional<int> ParsePort(std::string_view text) {
++  if (text.empty() || text.size() > 5) {
++    return std::nullopt;
++  }
++  int value = 0;
++  for (char c : text) {
++    if (c < '0' || c > '9') {
++      return std::nullopt;
++    }
++    value = value * 10 + (c - '0');
++  }
++  if (value < 1 || value > 65535) {
++    return std::nullopt;
++  }
++  return value;
++}
++
++// An IPv4 address of 127.0.0.0/8, in dotted decimal form.
++bool IsLoopbackIpv4(std::string_view text) {
++  const std::vector<std::string_view> octets = Split(text, '.');
++  if (octets.size() != 4) {
++    return false;
++  }
++  for (size_t i = 0; i < 4; ++i) {
++    const std::string_view octet = octets[i];
++    if (octet.empty() || octet.size() > 3) {
++      return false;
++    }
++    int value = 0;
++    for (char c : octet) {
++      if (c < '0' || c > '9') {
++        return false;
++      }
++      value = value * 10 + (c - '0');
++    }
++    if (value > 255 || (i == 0 && value != 127)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++PtHandshake Fail(PtHandshakeError error, std::string_view keyword) {
++  PtHandshake result;
++  result.status = PtHandshakeStatus::kError;
++  result.error = error;
++  result.error_keyword = std::string(keyword);
++  return result;
++}
++
++bool IsPrintableAsciiNoSpace(std::string_view text) {
++  return std::ranges::all_of(text, [](char c) { return c >= 0x21 && c <= 0x7e; });
++}
++
++bool IsHostChar(char c) {
++  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++         (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' ||
++         c == ':' || c == '[' || c == ']';
++}
++
++bool IsValidMeekTarget(std::string_view target) {
++  const std::vector<std::string_view> halves = Split(target, '|');
++  if (halves.size() != 2) {
++    return false;
++  }
++  std::string_view url = halves[0];
++  constexpr std::string_view kHttps = "https://";
++  constexpr std::string_view kHttp = "http://";
++  if (url.starts_with(kHttps)) {
++    url.remove_prefix(kHttps.size());
++  } else if (url.starts_with(kHttp)) {
++    url.remove_prefix(kHttp.size());
++  } else {
++    return false;
++  }
++  // A host, then a path if there is one.
++  const std::string_view host = url.substr(0, url.find('/'));
++  if (host.empty() || host.find('@') != std::string_view::npos ||
++      !std::ranges::all_of(host, IsHostChar)) {
++    return false;
++  }
++  const std::vector<std::string_view> fronts = Split(halves[1], '+');
++  return std::ranges::all_of(fronts, [](std::string_view front) {
++    return !front.empty() && std::ranges::all_of(front, IsHostChar);
++  });
++}
++
++bool IsUnreserved(char c) {
++  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++         (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
++         c == '~';
++}
++
++std::string PercentEncode(std::string_view text) {
++  constexpr char kHex[] = "0123456789ABCDEF";
++  std::string out;
++  for (char c : text) {
++    if (IsUnreserved(c)) {
++      out.push_back(c);
++    } else {
++      const unsigned char u = static_cast<unsigned char>(c);
++      out.push_back('%');
++      out.push_back(kHex[u >> 4]);
++      out.push_back(kHex[u & 0xf]);
++    }
++  }
++  return out;
++}
++
++}  // namespace
++
++PtHandshake ParsePtHandshake(std::string_view output,
++                             std::string_view expected_transport) {
++  // Everything up to "CMETHODS DONE" (DomainFrontedRequests.sys.mjs getInitLines).
++  constexpr std::string_view kDone = "CMETHODS DONE";
++  std::string_view text = output;
++  bool complete = false;
++  if (const size_t done = text.find(kDone); done != std::string_view::npos) {
++    text = text.substr(0, done + kDone.size());
++    complete = true;
++  } else if (const size_t last_newline = text.rfind('\n');
++             last_newline != std::string_view::npos) {
++    // Only the lines that are finished.
++    text = text.substr(0, last_newline);
++  } else {
++    return PtHandshake();
++  }
++
++  bool have_method = false;
++  PtHandshake result;
++  for (std::string_view line : Split(text, '\n')) {
++    if (!line.empty() && line.back() == '\r') {
++      line.remove_suffix(1);
++    }
++    std::vector<std::string_view> tokens = Split(line, ' ');
++    const std::string_view keyword = tokens[0];
++    const std::vector<std::string_view> args(tokens.begin() + 1, tokens.end());
++    if (keyword == "VERSION") {
++      if (args.size() != 1 || args[0] != "1") {
++        return Fail(PtHandshakeError::kBadLine, keyword);
++      }
++    } else if (keyword == "PROXY") {
++      if (args.size() != 1 || args[0] != "DONE") {
++        return Fail(PtHandshakeError::kBadLine, keyword);
++      }
++    } else if (keyword == "CMETHOD") {
++      if (args.size() != 3) {
++        return Fail(PtHandshakeError::kBadLine, keyword);
++      }
++      if (args[0] != expected_transport) {
++        return Fail(PtHandshakeError::kWrongTransport, keyword);
++      }
++      if (args[1] == "socks5") {
++        result.proxy_type = PtProxyType::kSocks5;
++      } else if (args[1] == "socks4") {
++        result.proxy_type = PtProxyType::kSocks4;
++      } else if (args[1] == "socks4a") {
++        result.proxy_type = PtProxyType::kSocks4a;
++      } else {
++        return Fail(PtHandshakeError::kBadProxyType, keyword);
++      }
++      const std::vector<std::string_view> address_port = Split(args[2], ':');
++      if (address_port.size() != 2 || !IsLoopbackIpv4(address_port[0])) {
++        return Fail(PtHandshakeError::kBadAddress, keyword);
++      }
++      const std::optional<int> port = ParsePort(address_port[1]);
++      if (!port) {
++        return Fail(PtHandshakeError::kBadPort, keyword);
++      }
++      result.address = std::string(address_port[0]);
++      result.port = *port;
++      have_method = true;
++    } else if (keyword == "CMETHODS") {
++      if (args.size() != 1 || args[0] != "DONE") {
++        return Fail(PtHandshakeError::kBadLine, keyword);
++      }
++    } else if (EndsWith(keyword, "-ERROR")) {
++      // VERSION-ERROR, ENV-ERROR, PROXY-ERROR, CMETHOD-ERROR.
++      return Fail(PtHandshakeError::kReportedByTransport, keyword);
++    }
++  }
++  if (!complete) {
++    return PtHandshake();
++  }
++  if (!have_method) {
++    return Fail(PtHandshakeError::kNoMethod, "CMETHODS");
++  }
++  result.status = PtHandshakeStatus::kReady;
++  return result;
++}
++
++bool IsValidMeekTargets(std::string_view targets) {
++  if (targets.empty() || !IsPrintableAsciiNoSpace(targets)) {
++    return false;
++  }
++  for (std::string_view target : Split(targets, ',')) {
++    if (!IsValidMeekTarget(target)) {
++      return false;
++    }
++  }
++  // The arguments go into the user name and the password of the SOCKS5
++  // handshake: 255 bytes each at most.
++  return MakeMeekArguments(targets).size() <= 2 * kMaxSocksField;
++}
++
++std::string MakeMeekArguments(std::string_view targets) {
++  std::string arguments = "targets=";
++  for (char c : targets) {
++    if (c == '\\' || c == '=' || c == ';') {
++      arguments.push_back('\\');
++    }
++    arguments.push_back(c);
++  }
++  return arguments;
++}
++
++MeekSocksCredentials MakeMeekSocks5Credentials(std::string_view targets) {
++  const std::string arguments = MakeMeekArguments(targets);
++  MeekSocksCredentials credentials;
++  if (arguments.size() <= kMaxSocksField) {
++    credentials.username = arguments;
++    credentials.password = std::string(1, '\0');
++  } else {
++    credentials.username = arguments.substr(0, kMaxSocksField);
++    credentials.password = arguments.substr(kMaxSocksField);
++  }
++  return credentials;
++}
++
++std::optional<MeekPlugin> ChooseMeekPlugin(
++    const std::vector<std::string>& expanded_lines) {
++  constexpr std::string_view kExec = " exec ";
++  constexpr std::string_view kPrefix = kPtPathPrefix;
++  for (const std::string& line : expanded_lines) {
++    const size_t exec = line.find(kExec);
++    if (exec == std::string::npos) {
++      continue;
++    }
++    std::optional<std::string> transport;
++    for (std::string_view name : Split(std::string_view(line).substr(0, exec), ',')) {
++      if (IsKnownMeekTransport(name)) {
++        transport = std::string(name);
++        break;
++      }
++    }
++    if (!transport) {
++      continue;
++    }
++    const std::string program = TransportPluginProgram(line);
++    if (program.size() <= kPrefix.size() ||
++        !std::string_view(program).starts_with(kPrefix) ||
++        program.find("..") != std::string::npos ||
++        program.find('/', kPrefix.size()) != std::string::npos) {
++      continue;
++    }
++    MeekPlugin plugin;
++    plugin.transport = *transport;
++    plugin.program = program;
++    return plugin;
++  }
++  return std::nullopt;
++}
++
++std::optional<std::string> BuildTransportProxyUri(const ProxySettings& proxy) {
++  if (!proxy.enabled) {
++    return std::nullopt;
++  }
++  std::string scheme;
++  bool with_credentials = false;
++  if (proxy.type == kProxyTypeSocks4) {
++    scheme = "socks4a";
++  } else if (proxy.type == kProxyTypeSocks5) {
++    scheme = "socks5";
++    with_credentials = !proxy.username.empty();
++  } else if (proxy.type == kProxyTypeHttps) {
++    scheme = "http";
++    with_credentials = !proxy.username.empty() || !proxy.password.empty();
++  } else {
++    return std::nullopt;
++  }
++  std::string uri = scheme + "://";
++  if (with_credentials) {
++    uri += PercentEncode(proxy.username) + ":" + PercentEncode(proxy.password) +
++           "@";
++  }
++  uri += proxy.address + ":" + std::to_string(proxy.port);
++  return uri;
++}
++
++std::string RedactTransportLogLine(std::string_view line) {
++  constexpr size_t kMaxChars = 200;
++  std::string out;
++  for (std::string_view word : Split(line, ' ')) {
++    if (word.empty()) {
++      continue;
++    }
++    const bool plain = std::ranges::all_of(word, [](char c) {
++      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ',' ||
++             c == '!' || c == '?' || c == '(' || c == ')' || c == '\'' ||
++             c == '"' || c == '-' || c == '_';
++    });
++    if (!out.empty()) {
++      out.push_back(' ');
++    }
++    out += plain ? word : std::string_view("<redacted>");
++    if (out.size() >= kMaxChars) {
++      out.resize(kMaxChars);
++      break;
++    }
++  }
++  return out;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/moat_pt_parse.h b/chrome/browser/davidium/moat_pt_parse.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_pt_parse.h
+@@ -0,0 +1,173 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_MOAT_PT_PARSE_H_
++#define CHROME_BROWSER_DAVIDIUM_MOAT_PT_PARSE_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "chrome/browser/davidium/tor_connection_config.h"
++
++// The parts of starting and using lyrebird's meek_lite for Moat that need no
++// process and no network: the handshake that a pluggable transport prints, the
++// SOCKS credentials that carry meek's "targets" argument, the check of that
++// argument, the choice of the program from pt_config.json, and the proxy
++// address handed to the transport. Tested without building the browser.
++//
++// Tor Browser 16.0, toolkit/modules/DomainFrontedRequests.sys.mjs:
++//   makeMeekCredentials()   the SOCKS credentials (lines 30-55)
++//   MeekTransport.init()    the program, the environment and the handshake
++//                           (lines 70-243)
++// The pluggable transport specification (pt-spec.txt) describes the handshake
++// and the per-connection arguments (section 3.5, escaping). Only the behaviour
++// and the constants are reused; this is a new implementation.
++
++namespace davidium {
++
++// The transports that Moat can use, in the order of Tor Browser's
++// `supportedTransports` (DomainFrontedRequests.sys.mjs). In the lyrebird of
++// the tor expert bundle it is "meek_lite".
++inline constexpr const char* kMeekTransportNames[] = {"meek", "meek_lite"};
++
++// ---------------------------------------------------------------------------
++// The handshake (what the transport writes to its standard output).
++// ---------------------------------------------------------------------------
++
++enum class PtProxyType {
++  kSocks4,
++  kSocks4a,
++  kSocks5,
++};
++
++enum class PtHandshakeStatus {
++  // `CMETHODS DONE` was seen and every line was good.
++  kReady,
++  // Not complete yet: more output is needed.
++  kIncomplete,
++  // The transport said no, or wrote something that is not allowed.
++  kError,
++};
++
++enum class PtHandshakeError {
++  kNone,
++  // VERSION-ERROR, ENV-ERROR, PROXY-ERROR or CMETHOD-ERROR.
++  kReportedByTransport,
++  // A line with the wrong arguments (VERSION, PROXY, CMETHOD, CMETHODS).
++  kBadLine,
++  // CMETHOD for another transport than the one that was asked for.
++  kWrongTransport,
++  kBadProxyType,
++  kBadAddress,
++  kBadPort,
++  // CMETHODS DONE without any CMETHOD.
++  kNoMethod,
++};
++
++struct PtHandshake {
++  PtHandshakeStatus status = PtHandshakeStatus::kIncomplete;
++  PtHandshakeError error = PtHandshakeError::kNone;
++  // The keyword of the line that was wrong (for the log), never its arguments:
++  // they can have a bridge or a URL in them.
++  std::string error_keyword;
++  PtProxyType proxy_type = PtProxyType::kSocks5;
++  // With kReady: where the transport listens, an IPv4 loopback address and its
++  // port (1 to 65535).
++  std::string address;
++  int port = 0;
++};
++
++// Reads the output of the transport so far. As in DomainFrontedRequests.sys.mjs
++// the lines are the ones before "CMETHODS DONE", separated by "\n", and the
++// words are separated by one space: VERSION 1; PROXY DONE; CMETHOD <transport>
++// socks4|socks4a|socks5 <address>:<port> (the transport must be
++// `expected_transport`, the port 1 to 65535); CMETHODS DONE. Other keywords are
++// ignored, except those that end in -ERROR, which fail. davidium is stricter in
++// three places: the address must be a loopback IPv4 address, there must be a
++// CMETHOD, and an error line fails at once, without waiting for "CMETHODS DONE"
++// (a transport that reports an error exits).
++PtHandshake ParsePtHandshake(std::string_view output,
++                             std::string_view expected_transport);
++
++// ---------------------------------------------------------------------------
++// meek's per-connection argument: "targets".
++// ---------------------------------------------------------------------------
++
++// The "targets" argument as lyrebird's meek_lite reads it (transports/meeklite,
++// meek.go, parseTargets): one or more targets separated by ",", each
++// "<url>|<front>[+<front>...]". The URL is http(s) with a host, the fronts are
++// host names. Printable ASCII only, and short enough to go into the SOCKS
++// credentials (see MakeMeekSocks5Credentials()). Returns false if not.
++bool IsValidMeekTargets(std::string_view targets);
++
++// "targets=<value>" with backslash, "=" and ";" in the value escaped with a
++// backslash (pluggable transport specification, section 3.5;
++// DomainFrontedRequests.sys.mjs makeMeekCredentials).
++std::string MakeMeekArguments(std::string_view targets);
++
++struct MeekSocksCredentials {
++  std::string username;
++  std::string password;
++};
++
++// The SOCKS5 user name and password (RFC 1929) that carry the arguments: if the
++// arguments are at most 255 bytes, they are the user name and the password is
++// one NUL byte; otherwise the user name is the first 255 bytes and the
++// password the rest. The caller must have checked the targets with
++// IsValidMeekTargets(), which also rejects what would not fit in 255 + 255
++// bytes.
++MeekSocksCredentials MakeMeekSocks5Credentials(std::string_view targets);
++
++// ---------------------------------------------------------------------------
++// The transport to start.
++// ---------------------------------------------------------------------------
++
++struct MeekPlugin {
++  // Which of kMeekTransportNames the program serves: TOR_PT_CLIENT_TRANSPORTS.
++  std::string transport;
++  // The program, as written in the line, with kPtPathPrefix in it, for example
++  // "./pluggable_transports/lyrebird".
++  std::string program;
++};
++
++// The first ClientTransportPlugin line (the value of the torrc option, with
++// "${pt_path}" already replaced, see ExpandTransportPlugin()) that is "exec"
++// and lists meek or meek_lite, like DomainFrontedRequests.sys.mjs, which asks
++// tor for them. Tor Browser's lines come from its torrc-defaults whether
++// bridges are on or not; davidium only writes them to its torrc when bridges
++// are on, so the lines are read from pt_config.json. The program must be a
++// file of the transports directory (it starts with kPtPathPrefix and has no
++// ".." in it), as tor_service.cc checks for the lines it writes. Returns
++// nullopt if there is no such line.
++std::optional<MeekPlugin> ChooseMeekPlugin(
++    const std::vector<std::string>& expanded_lines);
++
++// ---------------------------------------------------------------------------
++// The upstream proxy, if the user has one.
++// ---------------------------------------------------------------------------
++
++// The value of TOR_PT_PROXY for the proxy of the connection settings, or
++// nullopt if there is no proxy (it is not enabled). Tor Browser's
++// TorSettings.proxyUri: socks4a://host:port, socks5://[user:pass@]host:port,
++// http://[user:pass@]host:port. A name and a password are percent-encoded
++// (Tor Browser writes them as they are, which breaks on a "@" or ":").
++// `proxy` must have passed NormalizeConnectionSettings().
++std::optional<std::string> BuildTransportProxyUri(const ProxySettings& proxy);
++
++// ---------------------------------------------------------------------------
++// The transport's standard error.
++// ---------------------------------------------------------------------------
++
++// A line of the transport's standard error that is safe to log: every word that
++// could be a bridge, a host name, a URL or an address (it has a '.', ':', '/',
++// '=', '@' or a digit in it) is replaced by "<redacted>", and the line is cut
++// to 200 characters. DomainFrontedRequests.sys.mjs logs the text as it is, at
++// error level; Moat's lines name the front hosts.
++std::string RedactTransportLogLine(std::string_view line);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_MOAT_PT_PARSE_H_
+diff --git a/chrome/browser/davidium/moat_pt_parse_unittest.cc b/chrome/browser/davidium/moat_pt_parse_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_pt_parse_unittest.cc
+@@ -0,0 +1,321 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_pt_parse.h"
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "chrome/browser/davidium/moat_json.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kGoodOutput[] =
++    "VERSION 1\n"
++    "PROXY DONE\n"
++    "CMETHOD meek_lite socks5 127.0.0.1:45671\n"
++    "CMETHODS DONE\n";
++
++}  // namespace
++
++TEST(MoatPtParseTest, GoodHandshake) {
++  const PtHandshake result = ParsePtHandshake(kGoodOutput, "meek_lite");
++  EXPECT_EQ(PtHandshakeStatus::kReady, result.status);
++  EXPECT_EQ(PtHandshakeError::kNone, result.error);
++  EXPECT_EQ(PtProxyType::kSocks5, result.proxy_type);
++  EXPECT_EQ("127.0.0.1", result.address);
++  EXPECT_EQ(45671, result.port);
++}
++
++TEST(MoatPtParseTest, HandshakeWithoutNewlineAtTheEnd) {
++  // "CMETHODS DONE" is the end, with or without a newline.
++  const PtHandshake result = ParsePtHandshake(
++      "VERSION 1\nCMETHOD meek_lite socks5 127.0.0.1:9\nCMETHODS DONE",
++      "meek_lite");
++  EXPECT_EQ(PtHandshakeStatus::kReady, result.status);
++  EXPECT_EQ(9, result.port);
++}
++
++TEST(MoatPtParseTest, HandshakeWithCarriageReturnsAndOtherKeywords) {
++  // Unknown keywords (STATUS, LOG) are ignored, text after "CMETHODS DONE" too.
++  const PtHandshake result = ParsePtHandshake(
++      "VERSION 1\r\nSTATUS TRANSPORT=meek_lite\r\n"
++      "CMETHOD meek_lite socks5 127.0.0.1:1234\r\nCMETHODS DONE\r\n"
++      "LOG SEVERITY=notice MESSAGE=hello\n",
++      "meek_lite");
++  EXPECT_EQ(PtHandshakeStatus::kReady, result.status);
++  EXPECT_EQ(1234, result.port);
++}
++
++TEST(MoatPtParseTest, IncompleteHandshake) {
++  EXPECT_EQ(PtHandshakeStatus::kIncomplete,
++            ParsePtHandshake("", "meek_lite").status);
++  EXPECT_EQ(PtHandshakeStatus::kIncomplete,
++            ParsePtHandshake("VERSION 1", "meek_lite").status);
++  EXPECT_EQ(PtHandshakeStatus::kIncomplete,
++            ParsePtHandshake("VERSION 1\nPROXY DONE\n", "meek_lite").status);
++  // A line that is not finished is not read yet (it could be "CMETHOD ... 12").
++  EXPECT_EQ(PtHandshakeStatus::kIncomplete,
++            ParsePtHandshake("VERSION 1\nCMETHOD meek_lite socks5 127.0.0.1:1",
++                             "meek_lite")
++                .status);
++  EXPECT_EQ(PtHandshakeStatus::kIncomplete,
++            ParsePtHandshake("VERSION 1\nPROXY DONE\nCMETHOD meek_lite socks5 "
++                             "127.0.0.1:55\nCMETHODS DON",
++                             "meek_lite")
++                .status);
++}
++
++TEST(MoatPtParseTest, EveryErrorLineFails) {
++  for (const char* line : {"VERSION-ERROR no-version", "ENV-ERROR no env",
++                           "PROXY-ERROR bad proxy", "CMETHOD-ERROR meek_lite x",
++                           "FUTURE-ERROR whatever"}) {
++    // Failing at once, without "CMETHODS DONE".
++    PtHandshake result =
++        ParsePtHandshake(std::string("VERSION 1\n") + line + "\n", "meek_lite");
++    EXPECT_EQ(PtHandshakeStatus::kError, result.status) << line;
++    EXPECT_EQ(PtHandshakeError::kReportedByTransport, result.error) << line;
++    // And with it.
++    result = ParsePtHandshake(
++        std::string("VERSION 1\n") + line + "\nCMETHODS DONE\n", "meek_lite");
++    EXPECT_EQ(PtHandshakeStatus::kError, result.status) << line;
++  }
++  // The log keeps the keyword, not what follows it.
++  const PtHandshake result =
++      ParsePtHandshake("ENV-ERROR secret-text\n", "meek_lite");
++  EXPECT_EQ("ENV-ERROR", result.error_keyword);
++}
++
++TEST(MoatPtParseTest, BadLines) {
++  const struct {
++    const char* output;
++    PtHandshakeError error;
++  } kCases[] = {
++      {"VERSION 2\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"VERSION\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"VERSION 1 1\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"PROXY NOPE\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"CMETHOD meek_lite socks5\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"CMETHOD meek_lite socks5 127.0.0.1:1 x\nCMETHODS DONE\n",
++       PtHandshakeError::kBadLine},
++      {"CMETHODS NOPE\nCMETHODS DONE\n", PtHandshakeError::kBadLine},
++      {"CMETHOD obfs4 socks5 127.0.0.1:1\nCMETHODS DONE\n",
++       PtHandshakeError::kWrongTransport},
++      {"CMETHOD meek_lite http 127.0.0.1:1\nCMETHODS DONE\n",
++       PtHandshakeError::kBadProxyType},
++      {"CMETHOD meek_lite socks5 127.0.0.1\nCMETHODS DONE\n",
++       PtHandshakeError::kBadAddress},
++      {"CMETHOD meek_lite socks5 127.0.0.1:1:2\nCMETHODS DONE\n",
++       PtHandshakeError::kBadAddress},
++      {"CMETHOD meek_lite socks5 192.0.2.1:80\nCMETHODS DONE\n",
++       PtHandshakeError::kBadAddress},
++      {"CMETHOD meek_lite socks5 localhost:80\nCMETHODS DONE\n",
++       PtHandshakeError::kBadAddress},
++      {"CMETHOD meek_lite socks5 127.0.0.1:0\nCMETHODS DONE\n",
++       PtHandshakeError::kBadPort},
++      {"CMETHOD meek_lite socks5 127.0.0.1:65536\nCMETHODS DONE\n",
++       PtHandshakeError::kBadPort},
++      {"CMETHOD meek_lite socks5 127.0.0.1:80x\nCMETHODS DONE\n",
++       PtHandshakeError::kBadPort},
++      {"CMETHOD meek_lite socks5 127.0.0.1:\nCMETHODS DONE\n",
++       PtHandshakeError::kBadPort},
++      {"VERSION 1\nPROXY DONE\nCMETHODS DONE\n", PtHandshakeError::kNoMethod},
++  };
++  for (const auto& test_case : kCases) {
++    const PtHandshake result = ParsePtHandshake(test_case.output, "meek_lite");
++    EXPECT_EQ(PtHandshakeStatus::kError, result.status) << test_case.output;
++    EXPECT_EQ(test_case.error, result.error) << test_case.output;
++  }
++}
++
++TEST(MoatPtParseTest, ProxyTypes) {
++  EXPECT_EQ(PtProxyType::kSocks4,
++            ParsePtHandshake("CMETHOD meek_lite socks4 127.0.0.1:8\n"
++                             "CMETHODS DONE\n",
++                             "meek_lite")
++                .proxy_type);
++  EXPECT_EQ(PtProxyType::kSocks4a,
++            ParsePtHandshake("CMETHOD meek_lite socks4a 127.0.0.1:8\n"
++                             "CMETHODS DONE\n",
++                             "meek_lite")
++                .proxy_type);
++  EXPECT_EQ(65535, ParsePtHandshake("CMETHOD meek_lite socks5 127.7.8.9:65535\n"
++                                    "CMETHODS DONE\n",
++                                    "meek_lite")
++                       .port);
++}
++
++TEST(MoatPtParseTest, DefaultCredentialsAre64BytesAndNul) {
++  // The default is 56 bytes; with "targets=" the user name has 64 (the audit
++  // of the specification corrects the 66 that it first said).
++  ASSERT_EQ(56u, kMoatEndpoints.meek_targets.size());
++  const MeekSocksCredentials credentials =
++      MakeMeekSocks5Credentials(kMoatEndpoints.meek_targets);
++  EXPECT_EQ("targets=https://1723079976.rsc.cdn77.org|cdn.zk.mk+www.cdn77.com",
++            credentials.username);
++  EXPECT_EQ(64u, credentials.username.size());
++  EXPECT_EQ(std::string(1, '\0'), credentials.password);
++  EXPECT_EQ(1u, credentials.password.size());
++}
++
++TEST(MoatPtParseTest, CredentialsAt255And256Bytes) {
++  // "targets=" is 8 bytes; build targets of 247 and 248 bytes.
++  auto targets_of = [](size_t size) {
++    std::string targets = "https://a.invalid|";
++    targets.append(size - targets.size(), 'f');
++    return targets;
++  };
++  MeekSocksCredentials credentials = MakeMeekSocks5Credentials(targets_of(247));
++  EXPECT_EQ(255u, credentials.username.size());
++  EXPECT_EQ(std::string(1, '\0'), credentials.password);
++
++  credentials = MakeMeekSocks5Credentials(targets_of(248));
++  EXPECT_EQ(255u, credentials.username.size());
++  EXPECT_EQ("f", credentials.password);
++  EXPECT_EQ(MakeMeekArguments(targets_of(248)),
++            credentials.username + credentials.password);
++
++  credentials = MakeMeekSocks5Credentials(targets_of(300));
++  EXPECT_EQ(255u, credentials.username.size());
++  EXPECT_EQ(300u + 8u - 255u, credentials.password.size());
++}
++
++TEST(MoatPtParseTest, ArgumentsAreEscaped) {
++  EXPECT_EQ("targets=https://a.invalid|b", MakeMeekArguments("https://a.invalid|b"));
++  EXPECT_EQ("targets=a\\\\b\\=c\\;d", MakeMeekArguments("a\\b=c;d"));
++  const MeekSocksCredentials credentials = MakeMeekSocks5Credentials("a=b");
++  EXPECT_EQ("targets=a\\=b", credentials.username);
++}
++
++TEST(MoatPtParseTest, TargetsSyntax) {
++  EXPECT_TRUE(IsValidMeekTargets(kMoatEndpoints.meek_targets));
++  EXPECT_TRUE(IsValidMeekTargets("https://a.invalid/path|f.invalid"));
++  EXPECT_TRUE(IsValidMeekTargets("http://a.invalid|f.invalid"));
++  EXPECT_TRUE(IsValidMeekTargets("https://a.invalid|f1.invalid+f2.invalid"));
++  EXPECT_TRUE(
++      IsValidMeekTargets("https://a.invalid|f1.invalid,https://b.invalid|f2.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets(""));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|f.invalid+"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|f.invalid,"));
++  EXPECT_FALSE(IsValidMeekTargets("ftp://a.invalid|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("a.invalid|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|f.invalid|g.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a b.invalid|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://u@a.invalid|f.invalid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|f.in\x01valid"));
++  EXPECT_FALSE(IsValidMeekTargets("https://a.invalid|f\xc3\xa9.invalid"));
++}
++
++TEST(MoatPtParseTest, TargetsTooLongForSocksAreRejected) {
++  // 8 bytes of "targets=" and the targets: 510 is the most that fits.
++  std::string targets = "https://a.invalid|";
++  targets.append(502 - targets.size(), 'f');
++  EXPECT_TRUE(IsValidMeekTargets(targets));
++  targets.push_back('f');
++  EXPECT_FALSE(IsValidMeekTargets(targets));
++  // Escaping makes it longer.
++  std::string escaped = "https://a.invalid/";
++  escaped.append(300 - escaped.size(), '=');
++  escaped += "|f.invalid";
++  EXPECT_FALSE(IsValidMeekTargets(escaped));
++}
++
++TEST(MoatPtParseTest, ChoosesTheMeekLine) {
++  const std::vector<std::string> lines = {
++      "snowflake exec ./pluggable_transports/lyrebird",
++      "meek_lite,obfs2,obfs3,obfs4,scramblesuit,webtunnel exec "
++      "./pluggable_transports/lyrebird",
++      "conjure exec ./pluggable_transports/conjure-client -registerURL "
++      "https://registration.refraction.network/api",
++  };
++  const std::optional<MeekPlugin> plugin = ChooseMeekPlugin(lines);
++  ASSERT_TRUE(plugin);
++  EXPECT_EQ("meek_lite", plugin->transport);
++  EXPECT_EQ("./pluggable_transports/lyrebird", plugin->program);
++}
++
++TEST(MoatPtParseTest, ChoosesTheFirstListedMeekName) {
++  const std::optional<MeekPlugin> plugin = ChooseMeekPlugin(
++      {"obfs4,meek,meek_lite exec ./pluggable_transports/meek-client"});
++  ASSERT_TRUE(plugin);
++  EXPECT_EQ("meek", plugin->transport);
++  EXPECT_EQ("./pluggable_transports/meek-client", plugin->program);
++}
++
++TEST(MoatPtParseTest, NoUsableMeekLine) {
++  EXPECT_FALSE(ChooseMeekPlugin({}));
++  EXPECT_FALSE(ChooseMeekPlugin({"obfs4 exec ./pluggable_transports/lyrebird"}));
++  // Not an "exec" line (a "proxy" line).
++  EXPECT_FALSE(ChooseMeekPlugin({"meek_lite proxy 127.0.0.1:1"}));
++  // The program must be a file of the transports directory.
++  EXPECT_FALSE(ChooseMeekPlugin({"meek_lite exec /usr/bin/lyrebird"}));
++  EXPECT_FALSE(ChooseMeekPlugin({"meek_lite exec lyrebird"}));
++  EXPECT_FALSE(ChooseMeekPlugin({"meek_lite exec ./pluggable_transports/"}));
++  EXPECT_FALSE(
++      ChooseMeekPlugin({"meek_lite exec ./pluggable_transports/../tor"}));
++  EXPECT_FALSE(
++      ChooseMeekPlugin({"meek_lite exec ./pluggable_transports/sub/lyrebird"}));
++  // A later line can still be good.
++  const std::optional<MeekPlugin> plugin = ChooseMeekPlugin(
++      {"meek_lite exec /usr/bin/lyrebird",
++       "meek_lite exec ./pluggable_transports/lyrebird"});
++  ASSERT_TRUE(plugin);
++  EXPECT_EQ("./pluggable_transports/lyrebird", plugin->program);
++}
++
++TEST(MoatPtParseTest, TransportProxyUri) {
++  ProxySettings proxy;
++  EXPECT_FALSE(BuildTransportProxyUri(proxy));  // Not enabled.
++
++  proxy.enabled = true;
++  proxy.address = "192.0.2.7";
++  proxy.port = 1080;
++  proxy.type = kProxyTypeSocks4;
++  EXPECT_EQ("socks4a://192.0.2.7:1080", BuildTransportProxyUri(proxy));
++
++  proxy.type = kProxyTypeSocks5;
++  EXPECT_EQ("socks5://192.0.2.7:1080", BuildTransportProxyUri(proxy));
++  proxy.username = "user";
++  proxy.password = "pass";
++  EXPECT_EQ("socks5://user:pass@192.0.2.7:1080", BuildTransportProxyUri(proxy));
++  // Characters that would end the user name or the password are encoded.
++  proxy.username = "u@ser";
++  proxy.password = "p:a/s s";
++  EXPECT_EQ("socks5://u%40ser:p%3Aa%2Fs%20s@192.0.2.7:1080",
++            BuildTransportProxyUri(proxy));
++
++  proxy.type = kProxyTypeHttps;
++  proxy.username = "";
++  proxy.password = "";
++  proxy.address = "[2001:db8::1]";
++  EXPECT_EQ("http://[2001:db8::1]:1080", BuildTransportProxyUri(proxy));
++  proxy.username = "user";
++  proxy.password = "pw";
++  EXPECT_EQ("http://user:pw@[2001:db8::1]:1080", BuildTransportProxyUri(proxy));
++
++  proxy.type = "nonsense";
++  EXPECT_FALSE(BuildTransportProxyUri(proxy));
++}
++
++TEST(MoatPtParseTest, RedactsLogLines) {
++  EXPECT_EQ("meek_lite failed", RedactTransportLogLine("meek_lite failed"));
++  EXPECT_EQ("<redacted> dial <redacted> failed",
++            RedactTransportLogLine("2026/01/02 dial 192.0.2.1:443 failed"));
++  EXPECT_EQ("could not connect to <redacted>",
++            RedactTransportLogLine("could not connect to cdn.zk.mk"));
++  EXPECT_EQ("<redacted>",
++            RedactTransportLogLine("https://1723079976.rsc.cdn77.org/x"));
++  EXPECT_EQ("", RedactTransportLogLine(""));
++  EXPECT_EQ(200u, RedactTransportLogLine(std::string(500, 'a')).size());
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_connection_config.cc b/chrome/browser/davidium/tor_connection_config.cc
+--- a/chrome/browser/davidium/tor_connection_config.cc
++++ b/chrome/browser/davidium/tor_connection_config.cc
+@@ -308,13 +308,22 @@ bool IsBuiltinBridgeType(std::string_view type) {
+   });
+ }
+ 
++bool IsKnownBridgeSource(std::string_view source) {
++  return source == kBridgeSourceBuiltin || source == kBridgeSourceCustom ||
++         source == kBridgeSourceRequested;
++}
++
++// The sources whose lines are in BridgeSettings::custom_lines.
++bool IsLineBridgeSource(std::string_view source) {
++  return source == kBridgeSourceCustom || source == kBridgeSourceRequested;
++}
++
+ // Bridges of a group that is not enabled: the choices stay if they are usable
+ // (like TorSettings.sys.mjs, which keeps the source and type), and are reset if
+ // they are not. Never an error.
+ void NormalizeDisabledBridges(BridgeSettings* bridges) {
+   BridgeSettings cleaned;
+-  if (bridges->source == kBridgeSourceBuiltin ||
+-      bridges->source == kBridgeSourceCustom) {
++  if (IsKnownBridgeSource(bridges->source)) {
+     cleaned.source = bridges->source;
+   }
+   if (IsBuiltinBridgeType(bridges->builtin_type)) {
+@@ -339,7 +348,7 @@ void NormalizeBridges(BridgeSettings* bridges, ValidationResult* result) {
+     bridges->custom_lines.clear();
+     return;
+   }
+-  if (bridges->source == kBridgeSourceCustom) {
++  if (IsLineBridgeSource(bridges->source)) {
+     const BridgeLineValidation lines =
+         ValidateBridgeLines(bridges->custom_lines);
+     if (lines.empty || !lines.error_lines.empty()) {
+diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
+--- a/chrome/browser/davidium/tor_connection_config.h
++++ b/chrome/browser/davidium/tor_connection_config.h
+@@ -18,8 +18,10 @@
+ // Tor Browser: toolkit/modules/TorSettings.sys.mjs (the settings and how they
+ // are validated) and toolkit/components/tor-launcher/TorProvider.sys.mjs
+ // (writeBridgeSettings, writeProxySettings and writeFirewallSettings, which
+-// say which tor options they become). Moat, Lox and Connection Assist (asking
+-// the Tor Project for bridges) are not part of this.
++// say which tor options they become). Bridges the user asked the Tor Project
++// for (Moat, moat_client.h) are stored as the "requested" source, like Tor
++// Browser's BridgeDB source. Lox and Connection Assist (trying bridges from the
++// Tor Project automatically) are not part of this.
+ //
+ // The settings live in Local State. Local State is not part of the profile that
+ // is deleted when the browser exits, so they stay across runs, as Tor
+@@ -28,10 +30,20 @@
+ 
+ namespace davidium {
+ 
+-// The kinds of bridge, as in TorSettings.sys.mjs TorBridgeSource (the sources
+-// that need no server: built-in, and user provided).
++// The kinds of bridge, as in TorSettings.sys.mjs TorBridgeSource: built-in,
++// user provided (Tor Browser's UserProvided) and requested from the Tor Project
++// (Tor Browser's BridgeDB, labelled "Requested from Tor"). Lox is not
++// implemented (it is switched off in Tor Browser 16.0).
++//
++// "custom" and "requested" both keep their lines in BridgeSettings::
++// custom_lines and are written to the torrc the same way. They stay two
++// sources only so that the label is right ("Requested from Tor" or the user's
++// own). The lines share one field, so saving requested bridges replaces the
++// custom lines that were stored, as in Tor Browser, where both sources share
++// the bridge_strings pref (TorSettings.sys.mjs).
+ inline constexpr char kBridgeSourceBuiltin[] = "builtin";
+ inline constexpr char kBridgeSourceCustom[] = "custom";
++inline constexpr char kBridgeSourceRequested[] = "requested";
+ 
+ // Names of the built-in bridge types, as in pt_config.json of the tor expert
+ // bundle ("bridges"). Tor Browser 16.0 renamed meek-azure to meek
+@@ -61,12 +73,12 @@ inline constexpr size_t kMaxFirewallPorts = 64;
+ 
+ struct BridgeSettings {
+   bool enabled = false;
+-  // kBridgeSourceBuiltin or kBridgeSourceCustom.
++  // kBridgeSourceBuiltin, kBridgeSourceCustom or kBridgeSourceRequested.
+   std::string source = kBridgeSourceBuiltin;
+   // One of kBuiltinBridgeTypes. Only used with the built-in source.
+   std::string builtin_type = kBridgeTypeObfs4;
+   // Bridge lines, one per line, separated by "\n". Only used with the custom
+-  // source. Stored the way ValidateBridgeLines() returns them.
++  // and requested sources. Stored the way ValidateBridgeLines() returns them.
+   std::string custom_lines;
+ };
+ 
+diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/browser/davidium/tor_connection_config_unittest.cc
+--- a/chrome/browser/davidium/tor_connection_config_unittest.cc
++++ b/chrome/browser/davidium/tor_connection_config_unittest.cc
+@@ -227,6 +227,32 @@ TEST(DavidiumConnectionNormalizeTest, DisabledBridgesKeepWhatWorks) {
+   EXPECT_EQ("obfs4 192.0.2.1:443 cert=A", settings.bridges.custom_lines);
+ }
+ 
++TEST(DavidiumConnectionNormalizeTest, RequestedBridgesKeepTheirSourceLabel) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceRequested;
++  settings.bridges.custom_lines = " bridge  obfs4 192.0.2.1:443 cert=A\n";
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  // Not turned into "custom": the label of the source stays right.
++  EXPECT_EQ(kBridgeSourceRequested, settings.bridges.source);
++  EXPECT_EQ("obfs4 192.0.2.1:443 cert=A", settings.bridges.custom_lines);
++
++  // The choice survives when bridges are off, like the other sources.
++  settings.bridges.enabled = false;
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  EXPECT_EQ(kBridgeSourceRequested, settings.bridges.source);
++
++  // Lines are checked like the custom ones: none, or a bad one, is an error.
++  settings.bridges.enabled = true;
++  settings.bridges.custom_lines = "";
++  EXPECT_TRUE(Contains(NormalizeConnectionSettings(&settings),
++                       ConnectionError::kBridgeLines));
++  settings.bridges.custom_lines = std::string(kObfs4Line) + "\nbroken\n";
++  ValidationResult result = NormalizeConnectionSettings(&settings);
++  EXPECT_TRUE(Contains(result, ConnectionError::kBridgeLines));
++  EXPECT_EQ((std::vector<int>{2}), result.bridge_error_lines);
++}
++
+ TEST(DavidiumConnectionNormalizeTest, BridgeErrors) {
+   TorConnectionSettings settings;
+   settings.bridges.enabled = true;
+@@ -373,6 +399,30 @@ TEST(DavidiumConnectionTorrcTest, CustomBridges) {
+       torrc);
+ }
+ 
++TEST(DavidiumConnectionTorrcTest, RequestedBridgesAreWrittenLikeCustomOnes) {
++  TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = kBridgeSourceRequested;
++  settings.bridges.custom_lines = std::string(kObfs4Line) + "\n192.0.2.5:9001";
++  std::string requested;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings, {"ignored 192.0.2.99:1"}, Plugins(),
++                                 &requested));
++  settings.bridges.source = kBridgeSourceCustom;
++  std::string custom;
++  ASSERT_EQ(TorrcResult::kOk,
++            BuildConnectionTorrc(settings, {}, Plugins(), &custom));
++  EXPECT_EQ(custom, requested);
++  EXPECT_NE(std::string::npos, requested.find("UseBridges 1\n"));
++  EXPECT_EQ(std::string::npos, requested.find("ignored"));
++
++  // Requested bridges with no line do not start Tor without bridges.
++  settings.bridges.source = kBridgeSourceRequested;
++  settings.bridges.custom_lines = "";
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(settings, {}, Plugins(), &requested));
++}
++
+ TEST(DavidiumConnectionTorrcTest, BuiltinBridgesComeFromTheFile) {
+   TorConnectionSettings settings;
+   settings.bridges.enabled = true;

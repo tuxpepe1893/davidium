@@ -1,0 +1,1027 @@
+# Settings: Request bridges captcha dialog, bridge link rows and the 'Requested from Tor' source, with Tor Browser's English strings.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -3979,6 +3979,87 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC" desc="Explains how to enter bridge addresses.">
+         One bridge per line, like: obfs4 192.0.2.1:443 FINGERPRINT cert=KEY iat-mode=0
+       </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_REQUESTED" desc="Option: bridges that were requested from the Tor Project with Request bridges. Wording from Tor Browser's tor-bridges-source-requested (MPL-2.0).">
++        Requested from Tor
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE" desc="Heading of the group with ways to get more bridges. Wording from Tor Browser's tor-bridges-find-more-group label (MPL-2.0).">
++        Find more bridges
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE_DESC" desc="Explains why one would request bridges. Wording from Tor Browser's tor-bridges-find-more-group description (MPL-2.0).">
++        Since many bridge addresses aren’t public, you may need to request some from the Tor Project.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_FROM_BROWSER" desc="Text next to the Request bridges button. Wording from Tor Browser's tor-bridges-request-from-browser2 (MPL-2.0).">
++        Get bridges from the bridge bot without leaving davidium.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_BUTTON" desc="Button that opens the dialog to request bridges. Wording from Tor Browser's tor-bridges-request-button2 (MPL-2.0).">
++        Request bridges…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LABEL" desc="Label of the row that links to the Telegram bridge bot. Wording from Tor Browser's tor-bridges-source-telegram-link (MPL-2.0).">
++        Telegram
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LINK" desc="Text of the link to the Telegram bridge bot @GetBridgesBot. Wording from Tor Browser's tor-bridges-source-telegram-link (MPL-2.0).">
++        Message @GetBridgesBot
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LABEL" desc="Label of the row that links to the bridges web page. Wording from Tor Browser's tor-bridges-source-web-link (MPL-2.0).">
++        Web
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LINK" desc="Text of the link to the Tor Project bridges web page. Wording from Tor Browser's tor-bridges-source-web-link (MPL-2.0).">
++        Visit https://bridges.torproject.org
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_EMAIL_LABEL" desc="Label of the row that gives the bridges e-mail address. Wording from Tor Browser's tor-bridges-source-email-link (MPL-2.0).">
++        Gmail or Riseup
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_EMAIL_TEXT" desc="Text of the row that gives the e-mail address of the bridge bot, to write to. Wording from Tor Browser's tor-bridges-source-email-link (MPL-2.0).">
++        Email bridges@torproject.org
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_TITLE" desc="Title of the dialog to request bridges. Wording from Tor Browser's request-bridge-dialog-title (MPL-2.0).">
++        Request Bridge
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_WAIT" desc="Shown while the dialog waits for the bridge service. Wording from Tor Browser's request-bridge-dialog-top-wait (MPL-2.0).">
++        Contacting BridgeDB. Please Wait.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_SOLVE" desc="Asks the user to type the characters of the CAPTCHA image. Wording from Tor Browser's request-bridge-dialog-top-solve (MPL-2.0).">
++        Solve the CAPTCHA to request a bridge.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_CAPTCHA_INPUT" desc="Placeholder of the box where the CAPTCHA characters are typed. Wording from Tor Browser's request-bridge-dialog-captcha-input (MPL-2.0).">
++        Enter the characters from the image
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_CAPTCHA_FAILED" desc="Shown when the CAPTCHA solution was not correct. Wording from Tor Browser's request-bridge-dialog-captcha-failed (MPL-2.0).">
++        The solution is not correct. Please try again.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_CONNECT" desc="Button that sends the CAPTCHA solution while Tor is not connected; with the bridges, Tor then connects. Wording from Tor Browser's bridge-dialog-button-connect2 (MPL-2.0).">
++        Connect
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_SUBMIT" desc="Button that sends the CAPTCHA solution while Tor is connected. Wording from Tor Browser's bridge-dialog-button-submit2 (MPL-2.0).">
++        Submit
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_ACCEPT" desc="Button that agrees to the notice. Wording from Tor Browser's bridge-dialog-button-accept2 (MPL-2.0).">
++        OK
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_NOTICE" desc="Notice shown before a request that leaves Tor. One sentence. The user must agree before the request is made.">
++        This request goes outside Tor, through a content delivery network to the Tor Project, so both can see your IP address.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_REFRESH" desc="Label of the button that asks for a new CAPTCHA image.">
++        Get a new CAPTCHA
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_IMAGE_ALT" desc="Description of the CAPTCHA image for screen readers.">
++        CAPTCHA image
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_FAILED" desc="Shown when the bridge service could not be reached or gave an answer that cannot be used.">
++        Could not get a usable answer from the bridge service. Check your network connection and try again.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_UNAVAILABLE" desc="Shown when Tor is not connected and the meek transport cannot be started, because it is missing or the stored connection settings are not valid.">
++        Tor is not connected, and the meek transport that could reach the bridge service cannot be started: it is missing from this davidium, or your connection settings are not valid. Get bridges another way, using the links below.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN" desc="Button that asks for a new CAPTCHA after an error.">
++        Try again
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_BUSY" desc="Shown when a request is already running.">
++        A request is already running. Wait for it to finish.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED" desc="Shown when the bridges that were requested could not be saved.">
++        The requested bridges could not be saved.
++      </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_PROXY_LABEL" desc="Label of the switch that makes Tor connect to the Tor network through a proxy server.">
+         Connect to Tor through a proxy
+       </message>
+diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
+--- a/chrome/browser/resources/settings/system_page/system_page.css
++++ b/chrome/browser/resources/settings/system_page/system_page.css
+@@ -37,3 +37,20 @@
+ .davidium-onion-secret {
+   overflow-wrap: anywhere;
+ }
++
++/* Request bridges: the CAPTCHA image sits next to its refresh button. */
++.davidium-captcha-row {
++  align-items: center;
++  display: flex;
++  gap: 8px;
++  margin: 16px 0;
++}
++
++.davidium-captcha {
++  background: white;
++  max-width: 100%;
++}
++
++.davidium-selectable {
++  user-select: text;
++}
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -111,16 +111,32 @@ export function getHtml(this: SettingsSystemPageElement) {
+           ?disabled="${this.davidiumConnectionDisabled_()}"
+           @change="${this.onDavidiumBridgeSourceChange_}">
+         <option value="builtin"
+-            ?selected="${this.davidiumConnection_.bridges.source !== 'custom'}">
++            ?selected="${this.davidiumConnection_.bridges.source !== 'custom' &&
++                this.davidiumConnection_.bridges.source !== 'requested'}">
+           $i18n{davidiumBridgeSourceBuiltin}
+         </option>
+         <option value="custom"
+             ?selected="${this.davidiumConnection_.bridges.source === 'custom'}">
+           $i18n{davidiumBridgeSourceCustom}
+         </option>
++        <!-- Only there when the bridges are the ones that Request bridges
++             stored: it cannot be picked, the dialog sets it. -->
++        ${this.davidiumConnection_.bridges.source === 'requested' ? html`
++          <option value="requested" selected>
++            $i18n{davidiumBridgeSourceRequested}
++          </option>
++        ` : ''}
+       </select>
+     </div>
+-    ${this.davidiumConnection_.bridges.source !== 'custom' ? html`
++    ${this.davidiumConnection_.bridges.source === 'requested' ? html`
++      <div class="cr-row davidium-sub-row">
++        <cr-textarea id="davidiumRequestedBridgeLines" class="flex"
++            label="$i18n{davidiumBridgeSourceRequested}"
++            rows="4" spellcheck="false" autocomplete="off" readonly
++            .value="${this.davidiumConnection_.bridges.customLines}">
++        </cr-textarea>
++      </div>
++    ` : html`${this.davidiumConnection_.bridges.source !== 'custom' ? html`
+       <div class="cr-row davidium-sub-row">
+         <div class="flex cr-row-text">
+           <div>$i18n{davidiumBridgeTypeLabel}</div>
+@@ -150,8 +166,53 @@ export function getHtml(this: SettingsSystemPageElement) {
+             @value-changed="${this.onDavidiumBridgeLinesValueChanged_}">
+         </cr-textarea>
+       </div>
+-    `}
++    `}`}
+   ` : ''}
++  <div class="cr-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumBridgesFindMore}</div>
++      <div class="secondary">$i18n{davidiumBridgesFindMoreDesc}</div>
++    </div>
++  </div>
++  <div class="cr-row davidium-sub-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumBridgesRequestFromBrowser}</div>
++    </div>
++    <cr-button id="davidiumRequestBridges"
++        ?disabled="${this.davidiumRequestBridgesDisabled_()}"
++        @click="${this.onDavidiumRequestBridgesClick_}">
++      $i18n{davidiumBridgesRequestButton}
++    </cr-button>
++  </div>
++  <!-- Other ways to get bridges, as in Tor Browser (connection.mjs). The
++       address of the e-mail bot is text, not a mailto: link, so that
++       nothing starts a mail program. -->
++  <div class="cr-row davidium-sub-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumBridgesTelegramLabel}</div>
++    </div>
++    <a id="davidiumBridgesTelegram" href="https://t.me/GetBridgesBot"
++        target="_blank" rel="noopener noreferrer">
++      $i18n{davidiumBridgesTelegramLink}
++    </a>
++  </div>
++  <div class="cr-row davidium-sub-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumBridgesWebLabel}</div>
++    </div>
++    <a id="davidiumBridgesWeb" href="https://bridges.torproject.org"
++        target="_blank" rel="noopener noreferrer">
++      $i18n{davidiumBridgesWebLink}
++    </a>
++  </div>
++  <div class="cr-row davidium-sub-row">
++    <div class="flex cr-row-text">
++      <div>$i18n{davidiumBridgesEmailLabel}</div>
++    </div>
++    <span id="davidiumBridgesEmail" class="davidium-selectable">
++      $i18n{davidiumBridgesEmailText}
++    </span>
++  </div>
+   <div class="cr-row">
+     <div class="flex cr-row-text">
+       <div id="davidiumProxyLabel">$i18n{davidiumProxyLabel}</div>
+@@ -358,6 +419,82 @@ export function getHtml(this: SettingsSystemPageElement) {
+         @close="${this.onRelaunchDialogClose}">
+     </relaunch-confirmation-dialog>
+   ` : ''}
++  <!-- Request bridges (Tor Browser's requestBridgeDialog.xhtml). -->
++  <cr-dialog id="davidiumMoatDialog" close-text="$i18n{close}"
++      @close="${this.onDavidiumMoatDialogClose_}">
++    <div slot="title">$i18n{davidiumMoatTitle}</div>
++    <div slot="body">
++      ${this.davidiumMoatPhase_ === 'notice' ? html`
++        <div id="davidiumMoatNotice">$i18n{davidiumMoatNotice}</div>
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'wait' ? html`
++        <div id="davidiumMoatWait" role="status">$i18n{davidiumMoatWait}</div>
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'solve' ? html`
++        <div id="davidiumMoatSolve">$i18n{davidiumMoatSolve}</div>
++        <div class="davidium-captcha-row">
++          <img id="davidiumMoatImage" class="davidium-captcha"
++              src="${this.davidiumMoatImage_}"
++              alt="$i18n{davidiumMoatImageAlt}">
++          <cr-icon-button id="davidiumMoatRefresh" iron-icon="cr:refresh"
++              title="$i18n{davidiumMoatRefresh}"
++              aria-label="$i18n{davidiumMoatRefresh}"
++              ?disabled="${this.davidiumMoatBusy_}"
++              @click="${this.onDavidiumMoatRefreshClick_}">
++          </cr-icon-button>
++        </div>
++        <cr-input id="davidiumMoatSolution"
++            placeholder="$i18n{davidiumMoatCaptchaInput}"
++            aria-label="$i18n{davidiumMoatCaptchaInput}"
++            spellcheck="false" autocomplete="off" autocapitalize="off"
++            .value="${this.davidiumMoatSolution_}"
++            ?disabled="${this.davidiumMoatBusy_}"
++            @value-changed="${this.onDavidiumMoatSolutionValueChanged_}"
++            @keydown="${this.onDavidiumMoatSolutionKeydown_}">
++        </cr-input>
++        ${this.davidiumMoatIncorrect_ ? html`
++          <div id="davidiumMoatIncorrect" class="davidium-error" role="alert">
++            $i18n{davidiumMoatCaptchaFailed}
++          </div>
++        ` : ''}
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'failed' ? html`
++        <div id="davidiumMoatFailed" class="davidium-error" role="alert">
++          ${this.davidiumMoatError_}
++        </div>
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'unavailable' ? html`
++        <div id="davidiumMoatUnavailable" class="davidium-error" role="alert">
++          $i18n{davidiumMoatUnavailable}
++        </div>
++      ` : ''}
++    </div>
++    <div slot="button-container">
++      <cr-button id="davidiumMoatCancel" class="cancel-button"
++          @click="${this.onDavidiumMoatCancelClick_}">
++        $i18n{cancel}
++      </cr-button>
++      ${this.davidiumMoatPhase_ === 'notice' ? html`
++        <cr-button id="davidiumMoatAccept" class="action-button"
++            @click="${this.onDavidiumMoatNoticeAcceptClick_}">
++          $i18n{davidiumMoatButtonAccept}
++        </cr-button>
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'solve' ? html`
++        <cr-button id="davidiumMoatSubmit" class="action-button"
++            ?disabled="${this.davidiumMoatSubmitDisabled_()}"
++            @click="${this.onDavidiumMoatSubmitClick_}">
++          ${this.davidiumMoatSubmitLabel_()}
++        </cr-button>
++      ` : ''}
++      ${this.davidiumMoatPhase_ === 'failed' ? html`
++        <cr-button id="davidiumMoatTryAgain" class="action-button"
++            @click="${this.onDavidiumMoatRefreshClick_}">
++          $i18n{davidiumMoatTryAgain}
++        </cr-button>
++      ` : ''}
++    </div>
++  </cr-dialog>
+ </settings-section>
+ <!--_html_template_end_-->`;
+   // clang-format on
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -13,6 +13,9 @@
+  */
+ 
+ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
++import 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
++import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
++import 'chrome://resources/cr_elements/icons.html.js';
+ import 'chrome://resources/cr_elements/cr_input/cr_input.js';
+ import 'chrome://resources/cr_elements/cr_textarea/cr_textarea.js';
+ import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
+@@ -24,6 +27,7 @@ import '../settings_page/settings_section.js';
+ import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+ // </if>
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
++import type {CrDialogElement} from 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+@@ -38,9 +42,12 @@ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+ 
+ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
+-import type {DavidiumConnection, DavidiumConnectionResult, DavidiumOnionKeys, DavidiumState} from './system_page_browser_proxy.js';
++import type {DavidiumConnection, DavidiumConnectionResult, DavidiumMoatError, DavidiumOnionKeys, DavidiumState} from './system_page_browser_proxy.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
++type DavidiumMoatPhase =
++    'closed'|'notice'|'wait'|'solve'|'failed'|'unavailable';
++
+ export interface SettingsSystemPageElement {
+   $: {
+     hardwareAcceleration: SettingsToggleButtonElement,
+@@ -80,6 +87,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       davidiumConnectionBusy_: {type: Boolean},
+       davidiumOnionKeys_: {type: Object},
+       davidiumOnionKeysBusy_: {type: Boolean},
++      davidiumMoatPhase_: {type: String},
++      davidiumMoatImage_: {type: String},
++      davidiumMoatSolution_: {type: String},
++      davidiumMoatIncorrect_: {type: Boolean},
++      davidiumMoatBusy_: {type: Boolean},
++      davidiumMoatError_: {type: String},
+ 
+       hardwareAccelerationModeEnabledPref_: {type: Object},
+       // <if expr="is_win">
+@@ -113,6 +126,23 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   private davidiumOnionKeysLoading_: boolean = false;
+   private davidiumRefreshTimer_: number|null = null;
+ 
++  // The "Request bridges" dialog (Tor Browser's requestBridgeDialog). Phases:
++  // 'notice' (Tor is not connected: the request would leave Tor, so the user
++  // is told first), 'wait' (a request is running), 'solve' (the CAPTCHA is
++  // shown), 'failed' and 'unavailable'. A request is only ever made after a
++  // click: the button, the OK of the notice, Submit, or the refresh button.
++  protected accessor davidiumMoatPhase_: DavidiumMoatPhase = 'closed';
++  protected accessor davidiumMoatImage_: string = '';
++  protected accessor davidiumMoatSolution_: string = '';
++  protected accessor davidiumMoatIncorrect_: boolean = false;
++  protected accessor davidiumMoatBusy_: boolean = false;
++  protected accessor davidiumMoatError_: string = '';
++  // True once the user has agreed to the notice, for this dialog only.
++  private davidiumMoatAllowMeek_: boolean = false;
++  // Changes when the dialog is closed or reopened, so that the answer to a
++  // request of an earlier dialog is ignored.
++  private davidiumMoatSession_: number = 0;
++
+   protected accessor hardwareAccelerationModeEnabledPref_:
+       chrome.settingsPrivate.PrefObject<boolean>|undefined;
+   // <if expr="is_win">
+@@ -281,7 +311,9 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   protected onDavidiumBridgeSourceChange_(e: Event) {
+     const source = (e.target as HTMLSelectElement).value;
+     this.updateDavidiumConnection_(c => {
+-      c.bridges.source = source === 'custom' ? 'custom' : 'builtin';
++      c.bridges.source = source === 'custom' || source === 'requested' ?
++          source :
++          'builtin';
+     });
+   }
+ 
+@@ -503,6 +535,198 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     }
+   }
+ 
++  // "Request bridges": Tor Browser's requestBridgeDialog.js, over the messages
++  // of system_handler.cc. The challenge stays in the browser process.
++  private davidiumMoatDialog_(): CrDialogElement {
++    return this.shadowRoot.querySelector<CrDialogElement>(
++        '#davidiumMoatDialog')!;
++  }
++
++  protected davidiumRequestBridgesDisabled_(): boolean {
++    return this.davidiumConnectionDisabled_() ||
++        this.davidiumMoatPhase_ !== 'closed';
++  }
++
++  protected onDavidiumRequestBridgesClick_() {
++    if (this.davidiumRequestBridgesDisabled_()) {
++      return;
++    }
++    this.davidiumMoatSession_++;
++    this.davidiumMoatAllowMeek_ = false;
++    this.davidiumMoatSolution_ = '';
++    this.davidiumMoatIncorrect_ = false;
++    this.davidiumMoatBusy_ = false;
++    this.davidiumMoatImage_ = '';
++    this.davidiumMoatPhase_ = 'wait';
++    this.davidiumMoatDialog_().showModal();
++    this.fetchDavidiumCaptcha_();
++  }
++
++  // The dialog was closed (Cancel, Escape, or after the bridges were saved).
++  protected onDavidiumMoatDialogClose_() {
++    this.davidiumMoatSession_++;
++    this.davidiumMoatPhase_ = 'closed';
++    this.davidiumMoatImage_ = '';
++    this.davidiumMoatSolution_ = '';
++    SystemPageBrowserProxyImpl.getInstance().davidiumMoatCancel();
++  }
++
++  protected onDavidiumMoatCancelClick_() {
++    this.davidiumMoatDialog_().close();
++  }
++
++  // The result for a request: moves to the phase for what went wrong. Returns
++  // true if it was not an error the page handles.
++  private davidiumMoatFailed_(error: DavidiumMoatError|undefined) {
++    this.davidiumMoatBusy_ = false;
++    switch (error) {
++      case 'needsNotice':
++        this.davidiumMoatPhase_ = 'notice';
++        break;
++      case 'unavailable':
++        this.davidiumMoatPhase_ = 'unavailable';
++        break;
++      case 'directMode':
++        this.davidiumMoatError_ =
++            loadTimeData.getString('davidiumConnectionDirect');
++        this.davidiumMoatPhase_ = 'failed';
++        break;
++      case 'busy':
++        this.davidiumMoatError_ = loadTimeData.getString('davidiumMoatBusy');
++        this.davidiumMoatPhase_ = 'failed';
++        break;
++      default:
++        this.davidiumMoatError_ = loadTimeData.getString('davidiumMoatFailed');
++        this.davidiumMoatPhase_ = 'failed';
++        break;
++    }
++  }
++
++  private async fetchDavidiumCaptcha_() {
++    const session = this.davidiumMoatSession_;
++    this.davidiumMoatPhase_ = 'wait';
++    this.davidiumMoatImage_ = '';
++    this.davidiumMoatSolution_ = '';
++    this.davidiumMoatIncorrect_ = false;
++    const result =
++        await SystemPageBrowserProxyImpl.getInstance().davidiumMoatFetch(
++            this.davidiumMoatAllowMeek_);
++    if (session !== this.davidiumMoatSession_) {
++      return;
++    }
++    if (result.ok && result.image) {
++      this.davidiumMoatImage_ = result.image;
++      this.davidiumMoatPhase_ = 'solve';
++      await this.updateComplete;
++      this.shadowRoot.querySelector<HTMLElement>(
++                          '#davidiumMoatSolution')
++          ?.focus();
++      return;
++    }
++    this.davidiumMoatFailed_(result.error);
++  }
++
++  // OK on the notice: the one click that allows the request outside Tor.
++  protected onDavidiumMoatNoticeAcceptClick_() {
++    this.davidiumMoatAllowMeek_ = true;
++    this.fetchDavidiumCaptcha_();
++  }
++
++  // The refresh button and "Try again": a new CAPTCHA, on the user's click.
++  protected onDavidiumMoatRefreshClick_() {
++    this.fetchDavidiumCaptcha_();
++  }
++
++  protected onDavidiumMoatSolutionValueChanged_(e: CustomEvent<{value: string}>) {
++    this.davidiumMoatSolution_ = e.detail.value;
++  }
++
++  protected onDavidiumMoatSolutionKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Enter') {
++      e.preventDefault();
++      this.onDavidiumMoatSubmitClick_();
++    }
++  }
++
++  protected davidiumMoatSubmitDisabled_(): boolean {
++    return this.davidiumMoatBusy_ || !this.davidiumMoatSolution_.trim();
++  }
++
++  // Tor Browser: "Connect" while Tor is not connected, "Submit" when it is.
++  protected davidiumMoatSubmitLabel_(): string {
++    const connected = this.davidiumState_?.torState === 'running' &&
++        this.davidiumState_.bootstrapPercent >= 100;
++    return loadTimeData.getString(
++        connected ? 'davidiumMoatButtonSubmit' : 'davidiumMoatButtonConnect');
++  }
++
++  protected async onDavidiumMoatSubmitClick_() {
++    if (this.davidiumMoatPhase_ !== 'solve' ||
++        this.davidiumMoatSubmitDisabled_()) {
++      return;
++    }
++    const session = this.davidiumMoatSession_;
++    this.davidiumMoatBusy_ = true;
++    this.davidiumMoatIncorrect_ = false;
++    const result =
++        await SystemPageBrowserProxyImpl.getInstance().davidiumMoatCheck(
++            this.davidiumMoatSolution_, this.davidiumMoatAllowMeek_);
++    if (session !== this.davidiumMoatSession_) {
++      return;
++    }
++    if (result.ok && result.bridges && result.bridges.length) {
++      await this.saveDavidiumRequestedBridges_(result.bridges, session);
++      return;
++    }
++    if (result.error === 'incorrect') {
++      // The same CAPTCHA stays, so the user can type again or refresh.
++      this.davidiumMoatBusy_ = false;
++      this.davidiumMoatIncorrect_ = true;
++      return;
++    }
++    this.davidiumMoatFailed_(result.error);
++  }
++
++  // Stores the bridges as the requested ones, turns bridges on and lets
++  // Tor restart with them, as Tor Browser does when the dialog is accepted
++  // (connection.mjs). Only the bridge settings change: the proxy and firewall
++  // settings that are stored are used as they are.
++  private async saveDavidiumRequestedBridges_(
++      bridges: string[], session: number) {
++    const proxy = SystemPageBrowserProxyImpl.getInstance();
++    const stored = await proxy.getDavidiumConnection();
++    if (session !== this.davidiumMoatSession_) {
++      return;
++    }
++    const result = await proxy.setDavidiumConnection({
++      bridges: {
++        enabled: true,
++        source: 'requested',
++        builtinType: stored.bridges.builtinType,
++        customLines: bridges.join('\n'),
++      },
++      proxy: stored.proxy,
++      firewall: stored.firewall,
++    });
++    if (session !== this.davidiumMoatSession_) {
++      return;
++    }
++    if (!result.ok || !result.settings) {
++      this.davidiumMoatBusy_ = false;
++      this.davidiumMoatError_ =
++          loadTimeData.getString('davidiumMoatSaveFailed');
++      this.davidiumMoatPhase_ = 'failed';
++      return;
++    }
++    const savedBridges = result.settings.bridges;
++    this.updateDavidiumConnection_(c => {
++      c.bridges = savedBridges;
++    });
++    this.davidiumConnectionSaved_ = true;
++    this.refreshDavidiumState_();
++    this.davidiumMoatDialog_().close();
++  }
++
+   protected onRestartClick_(e: Event) {
+     // Prevent event from bubbling up to the toggle button.
+     e.stopPropagation();
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -29,10 +29,13 @@ export interface DavidiumState {
+  */
+ export interface DavidiumBridgeSettings {
+   enabled: boolean;
+-  source: 'builtin'|'custom';
++  source: 'builtin'|'custom'|'requested';
+   /** 'obfs4', 'meek' or 'snowflake'. Used with the built-in source. */
+   builtinType: string;
+-  /** One bridge per line. Used with the custom source. */
++  /**
++   * One bridge per line. Used with the custom source and with the requested
++   * one (bridges from Request bridges), which is not typed by the user.
++   */
+   customLines: string;
+ }
+ 
+@@ -92,6 +95,33 @@ export interface DavidiumOnionKeys {
+   keys: DavidiumOnionKey[];
+ }
+ 
++/**
++ * Why a request for bridges (Moat) gave no answer. 'needsNotice': Tor is not
++ * connected, so the request would go outside Tor, and the page did not say
++ * that the user was told. 'incorrect' and 'emptySolution' are only for a
++ * solution.
++ */
++export type DavidiumMoatError =
++    'directMode'|'needsNotice'|'busy'|'unavailable'|'failed'|'incorrect'|
++    'noChallenge'|'emptySolution';
++
++export interface DavidiumMoatFetchResult {
++  ok: boolean;
++  error?: DavidiumMoatError;
++  /** 'tor' (inside Tor) or 'meek' (outside Tor). With ok. */
++  route?: 'tor'|'meek';
++  /** A data: URL of the CAPTCHA, a JPEG. With ok. */
++  image?: string;
++}
++
++export interface DavidiumMoatCheckResult {
++  ok: boolean;
++  error?: DavidiumMoatError;
++  route?: 'tor'|'meek';
++  /** The bridge lines, with ok. */
++  bridges?: string[];
++}
++
+ export interface SystemPageBrowserProxy {
+   /**
+    * @return Whether hardware acceleration was enabled when the user
+@@ -123,6 +153,20 @@ export interface SystemPageBrowserProxy {
+ 
+   /** Removes the saved key of an onion site. Resolves with whether it did. */
+   removeDavidiumOnionKey(address: string): Promise<boolean>;
++
++  /**
++   * Fetches a CAPTCHA from the Tor Project's bridge service (Request bridges).
++   * `allowMeek` is true only after the user was shown the notice that, when Tor
++   * is not connected, the request goes outside Tor.
++   */
++  davidiumMoatFetch(allowMeek: boolean): Promise<DavidiumMoatFetchResult>;
++
++  /** Sends the solution of the CAPTCHA that was fetched last. */
++  davidiumMoatCheck(solution: string, allowMeek: boolean):
++      Promise<DavidiumMoatCheckResult>;
++
++  /** The dialog was closed: stops the request and forgets the CAPTCHA. */
++  davidiumMoatCancel(): void;
+ }
+ 
+ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+@@ -163,6 +207,20 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+     return sendWithPromise<boolean>('davidiumRemoveOnionKey', address);
+   }
+ 
++  davidiumMoatFetch(allowMeek: boolean) {
++    return sendWithPromise<DavidiumMoatFetchResult>(
++        'davidiumMoatFetch', allowMeek);
++  }
++
++  davidiumMoatCheck(solution: string, allowMeek: boolean) {
++    return sendWithPromise<DavidiumMoatCheckResult>(
++        'davidiumMoatCheck', solution, allowMeek);
++  }
++
++  davidiumMoatCancel() {
++    chrome.send('davidiumMoatCancel');
++  }
++
+   static getInstance(): SystemPageBrowserProxy {
+     return instance || (instance = new SystemPageBrowserProxyImpl());
+   }
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4398,6 +4398,33 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+       {"davidiumBridgeTypeLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_TYPE_LABEL},
+       {"davidiumBridgeCustomLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_LABEL},
+       {"davidiumBridgeCustomDesc", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC},
++      {"davidiumBridgeSourceRequested", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_REQUESTED},
++      {"davidiumBridgesFindMore", IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE},
++      {"davidiumBridgesFindMoreDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE_DESC},
++      {"davidiumBridgesRequestFromBrowser", IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_FROM_BROWSER},
++      {"davidiumBridgesRequestButton", IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_BUTTON},
++      {"davidiumBridgesTelegramLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LABEL},
++      {"davidiumBridgesTelegramLink", IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LINK},
++      {"davidiumBridgesWebLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LABEL},
++      {"davidiumBridgesWebLink", IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LINK},
++      {"davidiumBridgesEmailLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_EMAIL_LABEL},
++      {"davidiumBridgesEmailText", IDS_SETTINGS_DAVIDIUM_BRIDGES_EMAIL_TEXT},
++      {"davidiumMoatTitle", IDS_SETTINGS_DAVIDIUM_MOAT_TITLE},
++      {"davidiumMoatWait", IDS_SETTINGS_DAVIDIUM_MOAT_WAIT},
++      {"davidiumMoatSolve", IDS_SETTINGS_DAVIDIUM_MOAT_SOLVE},
++      {"davidiumMoatCaptchaInput", IDS_SETTINGS_DAVIDIUM_MOAT_CAPTCHA_INPUT},
++      {"davidiumMoatCaptchaFailed", IDS_SETTINGS_DAVIDIUM_MOAT_CAPTCHA_FAILED},
++      {"davidiumMoatButtonConnect", IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_CONNECT},
++      {"davidiumMoatButtonSubmit", IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_SUBMIT},
++      {"davidiumMoatButtonAccept", IDS_SETTINGS_DAVIDIUM_MOAT_BUTTON_ACCEPT},
++      {"davidiumMoatNotice", IDS_SETTINGS_DAVIDIUM_MOAT_NOTICE},
++      {"davidiumMoatRefresh", IDS_SETTINGS_DAVIDIUM_MOAT_REFRESH},
++      {"davidiumMoatImageAlt", IDS_SETTINGS_DAVIDIUM_MOAT_IMAGE_ALT},
++      {"davidiumMoatFailed", IDS_SETTINGS_DAVIDIUM_MOAT_FAILED},
++      {"davidiumMoatUnavailable", IDS_SETTINGS_DAVIDIUM_MOAT_UNAVAILABLE},
++      {"davidiumMoatTryAgain", IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN},
++      {"davidiumMoatBusy", IDS_SETTINGS_DAVIDIUM_MOAT_BUSY},
++      {"davidiumMoatSaveFailed", IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED},
+       {"davidiumProxyLabel", IDS_SETTINGS_DAVIDIUM_PROXY_LABEL},
+       {"davidiumProxyDesc", IDS_SETTINGS_DAVIDIUM_PROXY_DESC},
+       {"davidiumProxyTypeLabel", IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL},
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -11,11 +11,14 @@
+ #include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/strings/string_util.h"
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
+ // davidium.h is in //chrome/browser:core, which depends on this target.
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
+ #include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/moat_client.h"  // nogncheck
++#include "chrome/browser/davidium/moat_json.h"    // nogncheck
+ #include "chrome/browser/davidium/onion_auth.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
+@@ -95,6 +98,45 @@ davidium::TorConnectionSettings ConnectionFromDict(const base::DictValue& dict)
+ 
+ }  // namespace
+ 
++namespace {
++
++// What the page is told about a request that did not give an answer. The
++// names are the ones of system_page_browser_proxy.ts (DavidiumMoatError).
++const char* MoatErrorName(davidium::MoatClientError error) {
++  switch (error) {
++    case davidium::MoatClientError::kDirectMode:
++      return "directMode";
++    case davidium::MoatClientError::kNeedsNotice:
++      return "needsNotice";
++    case davidium::MoatClientError::kBusy:
++      return "busy";
++    case davidium::MoatClientError::kTransportUnavailable:
++      return "unavailable";
++    case davidium::MoatClientError::kNone:
++    case davidium::MoatClientError::kTransportFailed:
++    case davidium::MoatClientError::kNetwork:
++    case davidium::MoatClientError::kCancelled:
++      return "failed";
++  }
++  return "failed";
++}
++
++const char* MoatRouteName(davidium::MoatRoute route) {
++  return route == davidium::MoatRoute::kMeek ? "meek" : "tor";
++}
++
++base::DictValue MoatFailure(const char* error) {
++  base::DictValue response;
++  response.Set("ok", false);
++  response.Set("error", error);
++  return response;
++}
++
++// The longest solution that is sent. The captcha has a few characters.
++constexpr size_t kMaxCaptchaSolutionLength = 64;
++
++}  // namespace
++
+ SystemHandler::SystemHandler() = default;
+ 
+ SystemHandler::~SystemHandler() = default;
+@@ -131,6 +173,18 @@ void SystemHandler::RegisterMessages() {
+       "davidiumSetConnection",
+       base::BindRepeating(&SystemHandler::HandleDavidiumSetConnection,
+                           base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumMoatFetch",
++      base::BindRepeating(&SystemHandler::HandleDavidiumMoatFetch,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumMoatCheck",
++      base::BindRepeating(&SystemHandler::HandleDavidiumMoatCheck,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumMoatCancel",
++      base::BindRepeating(&SystemHandler::HandleDavidiumMoatCancel,
++                          base::Unretained(this)));
+   web_ui()->RegisterMessageCallback(
+       "davidiumGetOnionKeys",
+       base::BindRepeating(&SystemHandler::HandleDavidiumGetOnionKeys,
+@@ -355,4 +409,162 @@ void SystemHandler::OnDavidiumOnionKeyRemoved(
+       callback_id, base::Value(result == davidium::OnionAuthResult::kOk));
+ }
+ 
++void SystemHandler::OnJavascriptDisallowed() {
++  // The page went away (closed or reloaded) with the dialog open.
++  CancelMoat();
++}
++
++davidium::MoatClient& SystemHandler::moat_client() {
++  if (!moat_client_) {
++    moat_client_ = std::make_unique<davidium::MoatClient>();
++  }
++  return *moat_client_;
++}
++
++void SystemHandler::CancelMoat() {
++  if (moat_client_) {
++    moat_client_->Cancel();
++  }
++  moat_client_.reset();
++  moat_challenge_.clear();
++}
++
++void SystemHandler::HandleDavidiumMoatFetch(const base::ListValue& args) {
++  CHECK_EQ(2U, args.size());
++  AllowJavascript();
++  // Direct (no-Tor) mode: nothing is started and nothing is sent, and the
++  // client is not even made.
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    ResolveJavascriptCallback(args[0], MoatFailure("directMode"));
++    return;
++  }
++  // The page sends true only after it showed the notice that the request
++  // leaves Tor and the user clicked OK.
++  const bool allow_meek = args[1].GetIfBool().value_or(false);
++  moat_challenge_.clear();
++  // Tor Browser asks for obfs4 (BridgeDB.sys.mjs, requestNewCaptchaImage).
++  moat_client().Post(
++      davidium::kMoatProcedureFetch,
++      davidium::BuildFetchBody({davidium::kMoatCaptchaTransport}), allow_meek,
++      base::BindOnce(&SystemHandler::OnDavidiumMoatFetched,
++                     weak_factory_.GetWeakPtr(), args[0].Clone()));
++}
++
++void SystemHandler::OnDavidiumMoatFetched(base::Value callback_id,
++                                          davidium::MoatClientResult result) {
++  if (!IsJavascriptAllowed()) {
++    return;
++  }
++  if (result.error != davidium::MoatClientError::kNone) {
++    ResolveJavascriptCallback(callback_id,
++                              MoatFailure(MoatErrorName(result.error)));
++    return;
++  }
++  // image_base64 passed the base64 and JPEG checks of the parser, so it is
++  // safe to put in a data: URL.
++  const davidium::FetchResult fetched =
++      davidium::ParseFetchResponse(result.body);
++  if (fetched.status != davidium::MoatStatus::kOk) {
++    ResolveJavascriptCallback(callback_id, MoatFailure("failed"));
++    return;
++  }
++  moat_challenge_ = fetched.challenge;
++  base::DictValue response;
++  response.Set("ok", true);
++  response.Set("route", MoatRouteName(result.route));
++  response.Set("image", "data:image/jpeg;base64," + fetched.image_base64);
++  ResolveJavascriptCallback(callback_id, response);
++}
++
++void SystemHandler::HandleDavidiumMoatCheck(const base::ListValue& args) {
++  CHECK_EQ(3U, args.size());
++  AllowJavascript();
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    ResolveJavascriptCallback(args[0], MoatFailure("directMode"));
++    return;
++  }
++  if (moat_challenge_.empty()) {
++    ResolveJavascriptCallback(args[0], MoatFailure("noChallenge"));
++    return;
++  }
++  if (!args[1].is_string()) {
++    ResolveJavascriptCallback(args[0], MoatFailure("emptySolution"));
++    return;
++  }
++  // Tor Browser trims the text and ignores an empty one
++  // (requestBridgeDialog.js, #submit).
++  std::string solution;
++  base::TrimWhitespaceASCII(args[1].GetString(), base::TRIM_ALL, &solution);
++  if (solution.empty()) {
++    ResolveJavascriptCallback(args[0], MoatFailure("emptySolution"));
++    return;
++  }
++  if (solution.size() > kMaxCaptchaSolutionLength) {
++    // No captcha has so many characters, so this cannot be right and is not
++    // sent.
++    ResolveJavascriptCallback(args[0], MoatFailure("incorrect"));
++    return;
++  }
++  const bool allow_meek = args[2].GetIfBool().value_or(false);
++  moat_client().Post(
++      davidium::kMoatProcedureCheck,
++      davidium::BuildCheckBody(davidium::kMoatCaptchaTransport, moat_challenge_,
++                              solution),
++      allow_meek,
++      base::BindOnce(&SystemHandler::OnDavidiumMoatChecked,
++                     weak_factory_.GetWeakPtr(), args[0].Clone()));
++}
++
++void SystemHandler::OnDavidiumMoatChecked(base::Value callback_id,
++                                          davidium::MoatClientResult result) {
++  if (!IsJavascriptAllowed()) {
++    return;
++  }
++  if (result.error != davidium::MoatClientError::kNone) {
++    ResolveJavascriptCallback(callback_id,
++                              MoatFailure(MoatErrorName(result.error)));
++    return;
++  }
++  const davidium::CheckResult checked =
++      davidium::ParseCheckResponse(result.body);
++  if (checked.status == davidium::MoatStatus::kError && checked.incorrect) {
++    // The same challenge stays, as in Tor Browser: the user types again or
++    // asks for a new captcha.
++    ResolveJavascriptCallback(callback_id, MoatFailure("incorrect"));
++    return;
++  }
++  if (checked.status != davidium::MoatStatus::kOk || checked.bridges.empty()) {
++    ResolveJavascriptCallback(callback_id, MoatFailure("failed"));
++    return;
++  }
++  // The lines must be bridge lines Tor can use (the same check as a bridge
++  // the user typed). The page stores them with davidiumSetConnection, which
++  // checks them again.
++  davidium::TorConnectionSettings settings;
++  settings.bridges.enabled = true;
++  settings.bridges.source = davidium::kBridgeSourceRequested;
++  for (const std::string& line : checked.bridges) {
++    settings.bridges.custom_lines += line + "\n";
++  }
++  if (!davidium::NormalizeConnectionSettings(&settings).ok()) {
++    ResolveJavascriptCallback(callback_id, MoatFailure("failed"));
++    return;
++  }
++  base::ListValue lines;
++  for (const std::string& line : checked.bridges) {
++    lines.Append(line);
++  }
++  base::DictValue response;
++  response.Set("ok", true);
++  response.Set("route", MoatRouteName(result.route));
++  response.Set("bridges", std::move(lines));
++  ResolveJavascriptCallback(callback_id, response);
++  // Done: the challenge is used up.
++  CancelMoat();
++}
++
++void SystemHandler::HandleDavidiumMoatCancel(const base::ListValue& args) {
++  CancelMoat();
++}
++
+ }  // namespace settings
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
+ #define CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
+ 
++#include <memory>
++#include <string>
+ #include <vector>
+ 
+ #include "base/memory/weak_ptr.h"
+@@ -17,6 +19,11 @@ namespace content {
+ class WebUIDataSource;
+ }
+ 
++namespace davidium {
++struct MoatClientResult;
++class MoatClient;
++}  // namespace davidium
++
+ namespace settings {
+ 
+ class SystemHandler : public SettingsPageUIHandler {
+@@ -34,7 +41,7 @@ class SystemHandler : public SettingsPageUIHandler {
+   // SettingsPageUIHandler:
+   void RegisterMessages() override;
+   void OnJavascriptAllowed() override {}
+-  void OnJavascriptDisallowed() override {}
++  void OnJavascriptDisallowed() override;
+ 
+  private:
+   // davidium: security level and Tor controls. There is deliberately no
+@@ -72,6 +79,41 @@ class SystemHandler : public SettingsPageUIHandler {
+   void OnDavidiumOnionKeyRemoved(base::Value callback_id,
+                                  davidium::OnionAuthResult result);
+ 
++  // "Request bridges" (Tor Browser's request bridge dialog, BridgeDB.sys.mjs
++  // and Moat.sys.mjs). The page never sees the challenge: it is kept here
++  // between the two calls. See chrome/browser/davidium/moat_client.h for where
++  // the requests go. They only ever start from these two messages, which the
++  // page sends on clicks.
++  //
++  // "davidiumMoatFetch": [callback_id, allow_meek]. Fetches a captcha.
++  // Resolves with {ok, error, route, image}: `image` is a data: URL of the JPEG
++  // when ok; `error` is "directMode", "needsNotice" (Tor is not at 100% and
++  // allow_meek is false: the request would leave Tor, so the page shows the
++  // notice and asks again with true), "busy", "unavailable" (no meek_lite in
++  // this build, or the stored connection settings are not valid) or "failed". `route` is "tor" or "meek".
++  void HandleDavidiumMoatFetch(const base::ListValue& args);
++  void OnDavidiumMoatFetched(base::Value callback_id,
++                             davidium::MoatClientResult result);
++  // "davidiumMoatCheck": [callback_id, solution, allow_meek]. Sends the
++  // solution for the challenge that was fetched. Resolves with {ok, error,
++  // bridges} (the bridge lines when ok); `error` is one of the above, "incorrect"
++  // (the challenge stays, so the user can type again), "noChallenge" or
++  // "emptySolution".
++  void HandleDavidiumMoatCheck(const base::ListValue& args);
++  void OnDavidiumMoatChecked(base::Value callback_id,
++                             davidium::MoatClientResult result);
++  // "davidiumMoatCancel": []. The dialog was closed: stops the request, the
++  // transport and the network context, and forgets the challenge.
++  void HandleDavidiumMoatCancel(const base::ListValue& args);
++
++  davidium::MoatClient& moat_client();
++  void CancelMoat();
++
++  std::unique_ptr<davidium::MoatClient> moat_client_;
++  // The challenge that came with the captcha on show. The check always names
++  // obfs4 (BridgeDB.sys.mjs), not what the server sent.
++  std::string moat_challenge_;
++
+   base::WeakPtrFactory<SystemHandler> weak_factory_{this};
+ };
+ 
