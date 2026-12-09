@@ -1,0 +1,415 @@
+# Map tor's SOCKS5 onion service replies 0xF0-0xF7 (ExtendedErrors) to ERR_ONION_SERVICE_* net errors with Tor Browser's error pages, never treated as proxy failures.
+diff --git a/components/error_page/common/localized_error.cc b/components/error_page/common/localized_error.cc
+--- a/components/error_page/common/localized_error.cc
++++ b/components/error_page/common/localized_error.cc
+@@ -89,6 +89,60 @@ struct LocalizedErrorMap {
+ 
+ // clang-format off
+ const LocalizedErrorMap net_error_options[] = {
++  // davidium: onion service errors (SOCKS5 replies 0xF0-0xF7 with tor's
++  // ExtendedErrors). Headings and summaries are Tor Browser's: onion-neterror-*
++  // in toolkit/locales/en-US/toolkit/global/tor-browser.ftl, mapped to error
++  // codes in toolkit/content/aboutNetError.mjs (initOnionError). Tor Browser
++  // offers only "Try again" (no suggestions); the client-authorization key
++  // prompt is separate work.
++  {net::ERR_ONION_SERVICE_NOT_FOUND,
++   IDS_ERRORPAGES_HEADING_ONION_NOT_FOUND,
++   IDS_ERRORPAGES_SUMMARY_ONION_NOT_FOUND,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_IS_INVALID,
++   IDS_ERRORPAGES_HEADING_ONION_UNREACHABLE,
++   IDS_ERRORPAGES_SUMMARY_ONION_UNREACHABLE,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_INTRO_FAILED,
++   IDS_ERRORPAGES_HEADING_ONION_DISCONNECTED,
++   IDS_ERRORPAGES_SUMMARY_ONION_DISCONNECTED,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_REND_FAILED,
++   IDS_ERRORPAGES_HEADING_ONION_CONNECTION_FAILED,
++   IDS_ERRORPAGES_SUMMARY_ONION_CONNECTION_FAILED,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_MISSING_CLIENT_AUTH,
++   IDS_ERRORPAGES_HEADING_ONION_MISSING_AUTHENTICATION,
++   IDS_ERRORPAGES_SUMMARY_ONION_MISSING_AUTHENTICATION,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_BAD_CLIENT_AUTH,
++   IDS_ERRORPAGES_HEADING_ONION_INCORRECT_AUTHENTICATION,
++   IDS_ERRORPAGES_SUMMARY_ONION_INCORRECT_AUTHENTICATION,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_BAD_ADDRESS,
++   IDS_ERRORPAGES_HEADING_ONION_INVALID_ADDRESS,
++   IDS_ERRORPAGES_SUMMARY_ONION_INVALID_ADDRESS,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
++  {net::ERR_ONION_SERVICE_INTRO_TIMEDOUT,
++   IDS_ERRORPAGES_HEADING_ONION_TIMED_OUT,
++   IDS_ERRORPAGES_SUMMARY_ONION_TIMED_OUT,
++   SUGGEST_NONE,
++   SHOW_BUTTON_RELOAD,
++  },
+   {net::ERR_TIMED_OUT,
+    IDS_ERRORPAGES_HEADING_NOT_AVAILABLE,
+    IDS_ERRORPAGES_SUMMARY_TIMED_OUT,
+@@ -537,6 +591,23 @@ std::u16string GetStringWithPlaceholder(int resource_id,
+   }
+ }
+ 
++// davidium: true for the Tor onion service errors (SOCKS5 replies 0xF0-0xF7).
++bool IsOnionServiceError(int error_code) {
++  switch (error_code) {
++    case net::ERR_ONION_SERVICE_NOT_FOUND:
++    case net::ERR_ONION_SERVICE_IS_INVALID:
++    case net::ERR_ONION_SERVICE_INTRO_FAILED:
++    case net::ERR_ONION_SERVICE_REND_FAILED:
++    case net::ERR_ONION_SERVICE_MISSING_CLIENT_AUTH:
++    case net::ERR_ONION_SERVICE_BAD_CLIENT_AUTH:
++    case net::ERR_ONION_SERVICE_BAD_ADDRESS:
++    case net::ERR_ONION_SERVICE_INTRO_TIMEDOUT:
++      return true;
++    default:
++      return false;
++  }
++}
++
+ const LocalizedErrorMap* FindErrorMapInArray(
+     base::span<const LocalizedErrorMap> maps,
+     int error_code) {
+@@ -1056,7 +1127,12 @@ LocalizedError::PageState LocalizedError::GetPageState(
+     base::i18n::WrapStringWithLTRFormatting(&failed_url_string);
+ 
+   std::u16string host_name(url_formatter::IDNToUnicode(failed_url.GetHost()));
+-  if (failed_url.SchemeIsHTTPOrHTTPS()) {
++  if (error_domain == Error::kNetErrorDomain &&
++      IsOnionServiceError(error_code)) {
++    // Tor Browser: onion-neterror-page-title (tor-browser.ftl).
++    result.strings.Set("title",
++                       l10n_util::GetStringUTF16(IDS_ERRORPAGES_TITLE_ONION));
++  } else if (failed_url.SchemeIsHTTPOrHTTPS()) {
+     result.strings.Set("title", host_name);
+   } else {
+     result.strings.Set("title", failed_url_string);
+diff --git a/components/error_page_strings.grdp b/components/error_page_strings.grdp
+--- a/components/error_page_strings.grdp
++++ b/components/error_page_strings.grdp
+@@ -440,4 +440,59 @@
+   <message name="IDS_ERRORPAGES_SUMMARY_BLOCKED_IN_INCOGNITO_BY_ADMINISTRATOR" desc="Summary in the error page when an administrator policy blocks a URL in Incognito mode.">
+     Your organization has blocked this page in Incognito mode.
+   </message>
++  <!-- davidium: onion service error pages. Texts are Tor Browser 16.0's
++       English strings (toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
++       onion-neterror-*), shown by components/error_page/common/localized_error.cc
++       for ERR_ONION_SERVICE_*. -->
++  <message name="IDS_ERRORPAGES_HEADING_ONION_NOT_FOUND" desc="Heading of the error page when Tor cannot connect to an onion site (not found). Tor Browser string onion-neterror-*.">
++    Onion site not found
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_NOT_FOUND" desc="Summary in the error page when Tor cannot connect to an onion site (not found). Tor Browser string onion-neterror-*.">
++    The most likely cause is that the onion site is offline. Contact the onion site administrator.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_UNREACHABLE" desc="Heading of the error page when Tor cannot connect to an onion site (unreachable). Tor Browser string onion-neterror-*.">
++    Onion site cannot be reached
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_UNREACHABLE" desc="Summary in the error page when Tor cannot connect to an onion site (unreachable). Tor Browser string onion-neterror-*.">
++    The onion site is unreachable due an internal error.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_DISCONNECTED" desc="Heading of the error page when Tor cannot connect to an onion site (disconnected). Tor Browser string onion-neterror-*.">
++    Onion site has disconnected
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_DISCONNECTED" desc="Summary in the error page when Tor cannot connect to an onion site (disconnected). Tor Browser string onion-neterror-*.">
++    The most likely cause is that the onion site is offline. Contact the onion site administrator.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_CONNECTION_FAILED" desc="Heading of the error page when Tor cannot connect to an onion site (connection failed). Tor Browser string onion-neterror-*.">
++    Unable to connect to onion site
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_CONNECTION_FAILED" desc="Summary in the error page when Tor cannot connect to an onion site (connection failed). Tor Browser string onion-neterror-*.">
++    The onion site is busy or the Tor network is overloaded. Try again later.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_MISSING_AUTHENTICATION" desc="Heading of the error page when Tor cannot connect to an onion site (missing authentication). Tor Browser string onion-neterror-*.">
++    Onion site requires authentication
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_MISSING_AUTHENTICATION" desc="Summary in the error page when Tor cannot connect to an onion site (missing authentication). Tor Browser string onion-neterror-*.">
++    Access to the onion site requires a key but none was provided.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_INCORRECT_AUTHENTICATION" desc="Heading of the error page when Tor cannot connect to an onion site (incorrect authentication). Tor Browser string onion-neterror-*.">
++    Onion site authentication failed
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_INCORRECT_AUTHENTICATION" desc="Summary in the error page when Tor cannot connect to an onion site (incorrect authentication). Tor Browser string onion-neterror-*.">
++    The provided key is incorrect or has been revoked. Contact the onion site administrator.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_INVALID_ADDRESS" desc="Heading of the error page when Tor cannot connect to an onion site (invalid address). Tor Browser string onion-neterror-*.">
++    Invalid onion site address
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_INVALID_ADDRESS" desc="Summary in the error page when Tor cannot connect to an onion site (invalid address). Tor Browser string onion-neterror-*.">
++    The provided onion site address is invalid. Please check that you entered it correctly.
++  </message>
++  <message name="IDS_ERRORPAGES_HEADING_ONION_TIMED_OUT" desc="Heading of the error page when Tor cannot connect to an onion site (timed out). Tor Browser string onion-neterror-*.">
++    Onion site circuit creation timed out
++  </message>
++  <message name="IDS_ERRORPAGES_SUMMARY_ONION_TIMED_OUT" desc="Summary in the error page when Tor cannot connect to an onion site (timed out). Tor Browser string onion-neterror-*.">
++    Failed to connect to the onion site, possibly due to a poor network connection.
++  </message>
++  <message name="IDS_ERRORPAGES_TITLE_ONION" desc="Tab title of the error page when Tor cannot connect to an onion site. Tor Browser string onion-neterror-page-title.">
++    Problem loading onion site
++  </message>
+ </grit-part>
+diff --git a/net/base/net_error_list.h b/net/base/net_error_list.h
+--- a/net/base/net_error_list.h
++++ b/net/base/net_error_list.h
+@@ -22,6 +22,7 @@
+ //   700-799 Certificate manager errors
+ //   800-899 DNS resolver errors
+ //   900-999 Blob errors
++//  1000-1099 Tor onion service errors (davidium)
+ 
+ // LINT.IfChange
+ 
+@@ -1158,6 +1159,41 @@ NET_ERROR(BLOB_REFERENCED_BLOB_BROKEN, -905)
+ // renderer trying to create the blob.
+ NET_ERROR(BLOB_REFERENCED_FILE_UNAVAILABLE, -906)
+ 
++// davidium: Tor onion service errors, range 1000-1099. Tor reports them in the
++// reply byte of a SOCKS5 CONNECT answer when the SocksPort has ExtendedErrors
++// set (tor-spec, socks-extensions.txt; Tor Browser: netwerk/socket/
++// nsSOCKSIOLayer.cpp, NS_ERROR_TOR_ONION_SVC_*). They describe the onion
++// service, not the proxy: they are NOT grounds for trying another proxy or for
++// marking the Tor proxy as bad (see net/http/proxy_fallback.cc).
++
++// SOCKS5 reply 0xF0: the onion service descriptor cannot be found.
++NET_ERROR(ONION_SERVICE_NOT_FOUND, -1000)
++
++// SOCKS5 reply 0xF1: the onion service descriptor is invalid.
++NET_ERROR(ONION_SERVICE_IS_INVALID, -1001)
++
++// SOCKS5 reply 0xF2: connecting to the onion service's introduction points
++// failed.
++NET_ERROR(ONION_SERVICE_INTRO_FAILED, -1002)
++
++// SOCKS5 reply 0xF3: the rendezvous with the onion service failed.
++NET_ERROR(ONION_SERVICE_REND_FAILED, -1003)
++
++// SOCKS5 reply 0xF4: the onion service needs client authorization and no key
++// is configured.
++NET_ERROR(ONION_SERVICE_MISSING_CLIENT_AUTH, -1004)
++
++// SOCKS5 reply 0xF5: the client authorization key for the onion service is
++// wrong or has been revoked.
++NET_ERROR(ONION_SERVICE_BAD_CLIENT_AUTH, -1005)
++
++// SOCKS5 reply 0xF6: the onion service address is invalid.
++NET_ERROR(ONION_SERVICE_BAD_ADDRESS, -1006)
++
++// SOCKS5 reply 0xF7: connecting to the onion service's introduction points
++// timed out.
++NET_ERROR(ONION_SERVICE_INTRO_TIMEDOUT, -1007)
++
+ // CAUTION: Before adding errors here, please check the ranges of errors written
+ // in the top of this file.
+ 
+diff --git a/net/http/proxy_fallback.cc b/net/http/proxy_fallback.cc
+--- a/net/http/proxy_fallback.cc
++++ b/net/http/proxy_fallback.cc
+@@ -109,6 +109,21 @@ NET_EXPORT bool CanFalloverToNextProxy(const ProxyChain& proxy_chain,
+       // for details.
+       return proxy_chain.is_for_ip_protection();
+ 
++    // davidium: Tor onion service errors (SOCKS5 replies 0xF0-0xF7, see
++    // net/socket/socks5_client_socket.cc). They describe the onion service, not
++    // the proxy, so they must never make the proxy count as bad or cause a
++    // fallback to another proxy. Listed explicitly so a future change of the
++    // default cannot turn them into proxy failures.
++    case ERR_ONION_SERVICE_NOT_FOUND:
++    case ERR_ONION_SERVICE_IS_INVALID:
++    case ERR_ONION_SERVICE_INTRO_FAILED:
++    case ERR_ONION_SERVICE_REND_FAILED:
++    case ERR_ONION_SERVICE_MISSING_CLIENT_AUTH:
++    case ERR_ONION_SERVICE_BAD_CLIENT_AUTH:
++    case ERR_ONION_SERVICE_BAD_ADDRESS:
++    case ERR_ONION_SERVICE_INTRO_TIMEDOUT:
++      return false;
++
+     case ERR_SOCKS_CONNECTION_HOST_UNREACHABLE:
+       // Remap the SOCKS-specific "host unreachable" error to a more
+       // generic error code (this way consumers like the link doctor
+diff --git a/net/http/proxy_fallback_unittest.cc b/net/http/proxy_fallback_unittest.cc
+--- a/net/http/proxy_fallback_unittest.cc
++++ b/net/http/proxy_fallback_unittest.cc
+@@ -7,7 +7,10 @@
+ #include <optional>
+ 
+ #include "net/base/mock_proxy_delegate.h"
++#include "net/base/net_errors.h"
++#include "net/base/proxy_chain.h"
+ #include "net/base/proxy_delegate.h"
++#include "net/base/proxy_server.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+@@ -81,6 +84,36 @@ TEST(ProxyFallbackTest,
+                                       &always_fallback_delegate));
+ }
+ 
++// davidium: the Tor onion service errors (SOCKS5 replies 0xF0-0xF7) describe
++// the onion service, not the proxy: no fallback, no change of the error.
++TEST(ProxyFallbackTest, OnionServiceErrorsAreNotProxyFailures) {
++  const ProxyChain socks_chain = ProxyChain::FromSchemeHostAndPort(
++      ProxyServer::SCHEME_SOCKS5, "127.0.0.1", 9050);
++  constexpr int kErrors[] = {
++      ERR_ONION_SERVICE_NOT_FOUND,
++      ERR_ONION_SERVICE_IS_INVALID,
++      ERR_ONION_SERVICE_INTRO_FAILED,
++      ERR_ONION_SERVICE_REND_FAILED,
++      ERR_ONION_SERVICE_MISSING_CLIENT_AUTH,
++      ERR_ONION_SERVICE_BAD_CLIENT_AUTH,
++      ERR_ONION_SERVICE_BAD_ADDRESS,
++      ERR_ONION_SERVICE_INTRO_TIMEDOUT,
++  };
++  for (int error : kErrors) {
++    SCOPED_TRACE(error);
++    int final_error = OK;
++    EXPECT_FALSE(CanFalloverToNextProxy(socks_chain, error, &final_error,
++                                        /*proxy_delegate=*/nullptr));
++    EXPECT_EQ(error, final_error);
++  }
++
++  // A real proxy failure still falls back.
++  int final_error = OK;
++  EXPECT_TRUE(CanFalloverToNextProxy(socks_chain, ERR_SOCKS_CONNECTION_FAILED,
++                                     &final_error,
++                                     /*proxy_delegate=*/nullptr));
++}
++
+ }  // namespace
+ 
+ }  // namespace net
+diff --git a/net/socket/socks5_client_socket.cc b/net/socket/socks5_client_socket.cc
+--- a/net/socket/socks5_client_socket.cc
++++ b/net/socket/socks5_client_socket.cc
+@@ -27,6 +27,40 @@
+ 
+ namespace net {
+ 
++namespace {
++
++// davidium: maps the Tor-specific SOCKS5 reply bytes 0xF0-0xF7 (sent by tor
++// when the SocksPort has ExtendedErrors set) to their own net errors, as Tor
++// Browser does in netwerk/socket/nsSOCKSIOLayer.cpp (SOCKS5_READ_CONNECT_
++// RESPONSE_TOP, NS_ERROR_TOR_ONION_SVC_*). Returns ERR_SOCKS_CONNECTION_FAILED
++// for every other non-zero reply. The onion service errors are deliberately
++// not listed in net/http/proxy_fallback.cc: they describe the onion service,
++// not the proxy, so they never mark the Tor proxy as bad.
++int ReplyCodeToNetError(uint8_t reply) {
++  switch (reply) {
++    case 0xF0:  // Tor SOCKS5_HS_NOT_FOUND
++      return ERR_ONION_SERVICE_NOT_FOUND;
++    case 0xF1:  // Tor SOCKS5_HS_IS_INVALID
++      return ERR_ONION_SERVICE_IS_INVALID;
++    case 0xF2:  // Tor SOCKS5_HS_INTRO_FAILED
++      return ERR_ONION_SERVICE_INTRO_FAILED;
++    case 0xF3:  // Tor SOCKS5_HS_REND_FAILED
++      return ERR_ONION_SERVICE_REND_FAILED;
++    case 0xF4:  // Tor SOCKS5_HS_MISSING_CLIENT_AUTH
++      return ERR_ONION_SERVICE_MISSING_CLIENT_AUTH;
++    case 0xF5:  // Tor SOCKS5_HS_BAD_CLIENT_AUTH
++      return ERR_ONION_SERVICE_BAD_CLIENT_AUTH;
++    case 0xF6:  // Tor SOCKS5_HS_BAD_ADDRESS
++      return ERR_ONION_SERVICE_BAD_ADDRESS;
++    case 0xF7:  // Tor SOCKS5_HS_INTRO_TIMEDOUT
++      return ERR_ONION_SERVICE_INTRO_TIMEDOUT;
++    default:
++      return ERR_SOCKS_CONNECTION_FAILED;
++  }
++}
++
++}  // namespace
++
+ const unsigned int SOCKS5ClientSocket::kGreetReadHeaderSize = 2;
+ const unsigned int SOCKS5ClientSocket::kWriteHeaderSize = 10;
+ const unsigned int SOCKS5ClientSocket::kReadHeaderSize = 5;
+@@ -579,7 +613,7 @@ int SOCKS5ClientSocket::DoHandshakeReadComplete(int result) {
+     if (read_data[1] != 0x00) {
+       net_log_.AddEventWithIntParams(NetLogEventType::SOCKS_SERVER_ERROR,
+                                      "error_code", read_data[1]);
+-      return ERR_SOCKS_CONNECTION_FAILED;
++      return ReplyCodeToNetError(read_data[1]);
+     }
+ 
+     // We check the type of IP/Domain the server returns and accordingly
+diff --git a/net/socket/socks5_client_socket_unittest.cc b/net/socket/socks5_client_socket_unittest.cc
+--- a/net/socket/socks5_client_socket_unittest.cc
++++ b/net/socket/socks5_client_socket_unittest.cc
+@@ -231,6 +231,63 @@ TEST_F(SOCKS5ClientSocketTest, LargeHostNameFails) {
+   EXPECT_THAT(rv, IsError(ERR_SOCKS_CONNECTION_FAILED));
+ }
+ 
++// davidium: Tor answers a CONNECT to an onion service that it cannot reach with
++// the reply bytes 0xF0-0xF7 when the SocksPort has ExtendedErrors set. Each
++// maps to its own net error (Tor Browser: nsSOCKSIOLayer.cpp); any other
++// non-zero reply stays ERR_SOCKS_CONNECTION_FAILED.
++TEST_F(SOCKS5ClientSocketTest, TorOnionServiceReplyCodes) {
++  struct {
++    uint8_t reply;
++    Error expected;
++  } kCases[] = {
++      {0xF0, ERR_ONION_SERVICE_NOT_FOUND},
++      {0xF1, ERR_ONION_SERVICE_IS_INVALID},
++      {0xF2, ERR_ONION_SERVICE_INTRO_FAILED},
++      {0xF3, ERR_ONION_SERVICE_REND_FAILED},
++      {0xF4, ERR_ONION_SERVICE_MISSING_CLIENT_AUTH},
++      {0xF5, ERR_ONION_SERVICE_BAD_CLIENT_AUTH},
++      {0xF6, ERR_ONION_SERVICE_BAD_ADDRESS},
++      {0xF7, ERR_ONION_SERVICE_INTRO_TIMEDOUT},
++      {0x01, ERR_SOCKS_CONNECTION_FAILED},
++      {0x04, ERR_SOCKS_CONNECTION_FAILED},
++      {0xF8, ERR_SOCKS_CONNECTION_FAILED},
++  };
++
++  for (const auto& test_case : kCases) {
++    SCOPED_TRACE(static_cast<int>(test_case.reply));
++    const char kRequest[] = {
++        0x05,  // Version
++        0x01,  // Command (CONNECT)
++        0x00,  // Reserved.
++        0x03,  // Address type (DOMAINNAME).
++        0x0b,  // Length of domain (11)
++        'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'o', 'n', 'i',
++        0x00, 0x50,  // 16-bit port (80)
++    };
++    const char kFailureResponse[] = {
++        0x05,  // Version
++        static_cast<char>(test_case.reply),
++        0x00,                    // Reserved.
++        0x01,                    // Address type (IPv4).
++        0x00, 0x00, 0x00, 0x00,  // 0.0.0.0
++        0x00, 0x00,              // Port 0.
++    };
++
++    MockWrite data_writes[] = {MockWrite(ASYNC, kSOCKS5GreetRequest),
++                               MockWrite(ASYNC, base::as_byte_span(kRequest))};
++    MockRead data_reads[] = {
++        MockRead(ASYNC, kSOCKS5GreetResponse),
++        MockRead(ASYNC, base::as_byte_span(kFailureResponse))};
++
++    user_sock_ =
++        BuildMockSocket(data_reads, data_writes, "example.oni", 80, nullptr);
++    int rv = user_sock_->Connect(callback_.callback());
++    EXPECT_THAT(rv, IsError(ERR_IO_PENDING));
++    EXPECT_THAT(callback_.WaitForResult(), IsError(test_case.expected));
++    EXPECT_FALSE(user_sock_->IsConnected());
++  }
++}
++
+ TEST_F(SOCKS5ClientSocketTest, PartialReadWrites) {
+   const std::string_view kHostname = "www.google.com";
+ 

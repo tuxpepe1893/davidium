@@ -1,0 +1,193 @@
+# Treat an http .onion page as a mixed-content parent like https (Tor mode only), while http .onion subresources stay allowed and are never auto-upgraded.
+diff --git a/content/browser/renderer_host/mixed_content_checker.cc b/content/browser/renderer_host/mixed_content_checker.cc
+--- a/content/browser/renderer_host/mixed_content_checker.cc
++++ b/content/browser/renderer_host/mixed_content_checker.cc
+@@ -15,6 +15,7 @@
+ #include "content/browser/renderer_host/navigation_request.h"
+ #include "content/browser/renderer_host/render_frame_host_delegate.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
++#include "net/base/is_potentially_trustworthy.h"
+ #include "services/network/public/cpp/features.h"
+ #include "services/network/public/cpp/ip_address_space_util.h"
+ #include "services/network/public/cpp/is_potentially_trustworthy.h"
+@@ -57,9 +58,14 @@ bool IsUrlPotentiallySecure(const GURL& url) {
+ 
+ // This method should return the same results as
+ // `blink::SchemeRegistry::ShouldTreatURLSchemeAsRestrictingMixedContent()`.
++// davidium: also true for an http origin on a trusted .onion host, as in
++// `blink::SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent()` (Tor
++// Browser: nsMixedContentBlocker.cpp, parent scheme check).
+ bool DoesOriginSchemeRestrictMixedContent(const url::Origin& origin) {
+-  return origin.GetTupleOrPrecursorTupleIfOpaque().scheme() ==
+-         url::kHttpsScheme;
++  const url::SchemeHostPort& tuple = origin.GetTupleOrPrecursorTupleIfOpaque();
++  return tuple.scheme() == url::kHttpsScheme ||
++         (tuple.scheme() == url::kHttpScheme &&
++          net::IsTrustedOnionHost(tuple.host()));
+ }
+ 
+ 
+diff --git a/third_party/blink/renderer/core/loader/mixed_content_checker.cc b/third_party/blink/renderer/core/loader/mixed_content_checker.cc
+--- a/third_party/blink/renderer/core/loader/mixed_content_checker.cc
++++ b/third_party/blink/renderer/core/loader/mixed_content_checker.cc
+@@ -322,8 +322,16 @@ bool RequestIsSubframeSubresource(Frame* frame) {
+ // static
+ bool MixedContentChecker::IsMixedContent(const SecurityOrigin* security_origin,
+                                          const KURL& url) {
+-  return IsMixedContent(
+-      security_origin->GetOriginOrPrecursorOriginIfOpaque()->Protocol(), url);
++  // davidium: an http page on a trusted .onion host restricts mixed content
++  // like an https page (Tor Browser: nsMixedContentBlocker.cpp, parent scheme
++  // check), so the host takes part in the decision, not only the scheme.
++  const SecurityOrigin* origin =
++      security_origin->GetOriginOrPrecursorOriginIfOpaque();
++  if (!SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent(
++          origin->Protocol(), origin->Host())) {
++    return false;
++  }
++  return IsInsecureUrl(url);
+ }
+ 
+ // static
+@@ -355,20 +363,22 @@ bool MixedContentChecker::IsMixedContentRestrictedInFrameContext(
+   if (!frame) {
+     return false;
+   }
+-  // Check the top frame first.
++  // Check the top frame first. davidium: also true for an http page on a
++  // trusted .onion host, see IsMixedContent().
+   Frame& top = frame->Tree().Top();
+-  if (SchemeRegistry::ShouldTreatURLSchemeAsRestrictingMixedContent(
+-          top.GetSecurityContext()
+-              ->GetSecurityOrigin()
+-              ->GetOriginOrPrecursorOriginIfOpaque()
+-              ->Protocol())) {
++  const SecurityOrigin* top_origin = top.GetSecurityContext()
++                                         ->GetSecurityOrigin()
++                                         ->GetOriginOrPrecursorOriginIfOpaque();
++  if (SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent(
++          top_origin->Protocol(), top_origin->Host())) {
+     return true;
+   }
+-  if (SchemeRegistry::ShouldTreatURLSchemeAsRestrictingMixedContent(
+-          frame->GetSecurityContext()
+-              ->GetSecurityOrigin()
+-              ->GetOriginOrPrecursorOriginIfOpaque()
+-              ->Protocol())) {
++  const SecurityOrigin* frame_origin =
++      frame->GetSecurityContext()
++          ->GetSecurityOrigin()
++          ->GetOriginOrPrecursorOriginIfOpaque();
++  if (SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent(
++          frame_origin->Protocol(), frame_origin->Host())) {
+     return true;
+   }
+   return false;
+@@ -929,6 +939,16 @@ bool MixedContentChecker::ShouldAutoupgrade(
+     return false;
+   }
+ 
++  // davidium: never autoupgrade an http .onion URL. Onion services are
++  // authenticated by their address and have no certificate, so https://x.onion
++  // cannot work, and the URL is potentially trustworthy anyway. Tor Browser
++  // accepts such subresources before it considers upgrading
++  // (nsMixedContentBlocker.cpp, "Don't treat them as mixed content").
++  if (request_url.ProtocolIs("http") &&
++      SchemeRegistry::IsTrustedOnionHost(request_url.Host().ToString())) {
++    return false;
++  }
++
+   // If the content we are trying to load is an IP address, we do not
+   // autoupgrade because it might not make sense to request a certificate for
+   // an IP address.
+diff --git a/third_party/blink/renderer/platform/loader/fetch/https_state.cc b/third_party/blink/renderer/platform/loader/fetch/https_state.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/https_state.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/https_state.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/platform/loader/fetch/https_state.h"
+ 
++#include "third_party/blink/renderer/platform/weborigin/scheme_registry.h"
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ 
+ namespace blink {
+@@ -13,6 +14,16 @@ HttpsState CalculateHttpsState(const SecurityOrigin* security_origin,
+   if (security_origin && security_origin->Protocol() == "https")
+     return HttpsState::kModern;
+ 
++  // davidium: an http page on a trusted .onion host counts as modern too, so
++  // its subresources are held to the mixed-content rules (Tor Browser:
++  // nsMixedContentBlocker.cpp, parent scheme check). http .onion subresources
++  // stay allowed: they are potentially trustworthy.
++  if (security_origin &&
++      SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent(
++          security_origin->Protocol(), security_origin->Host())) {
++    return HttpsState::kModern;
++  }
++
+   if (parent_https_state && *parent_https_state != HttpsState::kNone)
+     return *parent_https_state;
+ 
+diff --git a/third_party/blink/renderer/platform/weborigin/scheme_registry.cc b/third_party/blink/renderer/platform/weborigin/scheme_registry.cc
+--- a/third_party/blink/renderer/platform/weborigin/scheme_registry.cc
++++ b/third_party/blink/renderer/platform/weborigin/scheme_registry.cc
+@@ -27,7 +27,9 @@
+ #include "third_party/blink/renderer/platform/weborigin/scheme_registry.h"
+ 
+ #include <algorithm>
++#include <string>
+ 
++#include "net/base/is_potentially_trustworthy.h"
+ #include "third_party/blink/public/platform/web_string.h"
+ #include "third_party/blink/public/web/blink.h"
+ #include "third_party/blink/renderer/platform/weborigin/kurl.h"
+@@ -162,6 +164,24 @@ bool SchemeRegistry::ShouldTreatURLSchemeAsRestrictingMixedContent(
+   return scheme == "https";
+ }
+ 
++bool SchemeRegistry::IsTrustedOnionHost(const String& host) {
++  // Cheap suffix test first: this runs for every http/ws origin check.
++  if (!host.ends_with(".onion")) {
++    return false;
++  }
++  const std::string ascii = host.Utf8();
++  return net::IsTrustedOnionHost(ascii);
++}
++
++bool SchemeRegistry::ShouldTreatOriginAsRestrictingMixedContent(
++    const String& scheme,
++    const String& host) {
++  if (ShouldTreatURLSchemeAsRestrictingMixedContent(scheme)) {
++    return true;
++  }
++  return scheme == "http" && IsTrustedOnionHost(host);
++}
++
+ bool SchemeRegistry::ShouldLoadURLSchemeAsEmptyDocument(const String& scheme) {
+   DCHECK_EQ(scheme, scheme.ToAsciiLower());
+   if (scheme.empty())
+diff --git a/third_party/blink/renderer/platform/weborigin/scheme_registry.h b/third_party/blink/renderer/platform/weborigin/scheme_registry.h
+--- a/third_party/blink/renderer/platform/weborigin/scheme_registry.h
++++ b/third_party/blink/renderer/platform/weborigin/scheme_registry.h
+@@ -63,6 +63,21 @@ class PLATFORM_EXPORT SchemeRegistry {
+  public:
+   static bool ShouldTreatURLSchemeAsRestrictingMixedContent(const String&);
+ 
++  // davidium: true for a .onion |host| when http/ws .onion is treated as
++  // potentially trustworthy (net::IsTrustedOnionHost(), i.e. Tor mode). Tor
++  // Browser: dom.securecontext.allowlist_onions, see
++  // nsMixedContentBlocker::IsPotentiallyTrustworthyOnion.
++  static bool IsTrustedOnionHost(const String& host);
++
++  // davidium: like ShouldTreatURLSchemeAsRestrictingMixedContent(), but also
++  // true for an http origin on a trusted .onion host, whose subresources and
++  // subframes are restricted like those of an https page. Tor Browser:
++  // nsMixedContentBlocker.cpp ("If it is not an HTTPS or .onion page then mixed
++  // content restrictions do not apply"). |scheme| and |host| are those of the
++  // (precursor) origin of the document.
++  static bool ShouldTreatOriginAsRestrictingMixedContent(const String& scheme,
++                                                         const String& host);
++
+   // Display-isolated schemes can only be displayed (in the sense of
+   // SecurityOrigin::canDisplay) by documents from the same scheme.
+   static void RegisterURLSchemeAsDisplayIsolated(const String&);

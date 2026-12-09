@@ -148,3 +148,7 @@ davidium/onion-and-navigation.patch
 davidium/fingerprinting-renderer-3.patch
 davidium/fingerprinting-web-apis-4.patch
 davidium/ephemeral-runtime.patch
+davidium/onion-network-errors.patch
+davidium/onion-network-mixed-content.patch
+davidium/onion-network-origin-referrer.patch
+davidium/onion-network-https-upgrades.patch

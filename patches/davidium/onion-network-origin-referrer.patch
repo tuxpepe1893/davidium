@@ -1,0 +1,237 @@
+# Send Origin: null for cross-origin requests from .onion pages at the net layer, and strip (not cancel) an onion referrer for another host in URLRequest::StartJob.
+diff --git a/net/url_request/url_request.cc b/net/url_request/url_request.cc
+--- a/net/url_request/url_request.cc
++++ b/net/url_request/url_request.cc
+@@ -760,6 +760,20 @@ void URLRequest::StartJob(std::unique_ptr<URLRequestJob> job) {
+   GURL referrer_url(referrer_);
+   bool same_origin_for_metrics;
+ 
++  // davidium: a referrer on a .onion host for a request to another host is
++  // stripped here, not treated as a policy violation. Callers are supposed to
++  // sanitize referrers already (content::Referrer, Blink's SecurityPolicy,
++  // RedirectInfo), but a path that builds a referrer without them would
++  // otherwise make the check below cancel the request with
++  // ERR_BLOCKED_BY_CLIENT when the network delegate validates the initial
++  // referrer. Dropping the Referer is always safe and is exactly what Tor
++  // Browser does (network.http.referer.hideOnionSource sends no referrer);
++  // failing the load is not needed to protect the onion address.
++  if (URLRequestJob::ShouldHideOnionReferrer(referrer_url, url())) {
++    referrer_.clear();
++    referrer_url = GURL();
++  }
++
+   if (referrer_url !=
+       URLRequestJob::ComputeReferrerForPolicy(
+           referrer_policy_, referrer_url, url(), &same_origin_for_metrics)) {
+diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_request_http_job.cc
+--- a/net/url_request/url_request_http_job.cc
++++ b/net/url_request/url_request_http_job.cc
+@@ -106,6 +106,7 @@
+ #include "url/gurl.h"
+ #include "url/origin.h"
+ #include "url/url_constants.h"
++#include "url/url_util.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ #include "net/android/network_library.h"
+@@ -485,6 +486,8 @@ void URLRequestHttpJob::Start() {
+       http_user_agent_settings_ ? http_user_agent_settings_->GetUserAgent()
+                                 : std::string());
+ 
++  HideOnionOriginHeader();
++
+   AddExtraHeaders();
+ 
+   if (ShouldAddCookieHeader()) {
+@@ -740,6 +743,32 @@ void URLRequestHttpJob::StartTransactionInternal() {
+                                 weak_factory_.GetWeakPtr(), rv));
+ }
+ 
++// davidium: send "Origin: null" when a request made by a .onion page goes to a
++// different origin. Tor Browser: HasNullRequestOrigin() in
++// netwerk/protocol/http/nsHttpChannel.cpp under
++// network.http.referer.hideOnionSource (001-base-profile.js): the origin's host
++// ends in ".onion" and ReferrerInfo::IsCrossOriginRequest() (not the same
++// origin as the channel URL) holds. It runs here because every request with an
++// Origin header (fetch/XHR/CORS, CORS preflights, no-cors POSTs, WebSocket
++// handshakes, redirects, each hop checked against its own URL) is started by
++// this job, so no caller can forget it. A request to the same origin (same
++// scheme, host and port) keeps its real Origin, so same-onion CORS and CSRF
++// checks are unaffected; the CORS check of a response is done by the caller
++// against the initiator, not against this header.
++void URLRequestHttpJob::HideOnionOriginHeader() {
++  std::optional<std::string> origin =
++      request_info_.extra_headers.GetHeader(HttpRequestHeaders::kOrigin);
++  if (!origin || *origin == "null") {
++    return;
++  }
++  const GURL origin_url(*origin);
++  if (origin_url.is_valid() &&
++      IsOnionHost(origin_url.HostNoBracketsPiece()) &&
++      !url::IsSameOriginWith(origin_url, request_->url())) {
++    request_info_.extra_headers.SetHeader(HttpRequestHeaders::kOrigin, "null");
++  }
++}
++
+ void URLRequestHttpJob::AddExtraHeaders() {
+   request_info_.extra_headers.SetAcceptEncodingIfMissing(
+       request()->url(), request()->accepted_stream_types(),
+diff --git a/net/url_request/url_request_http_job.h b/net/url_request/url_request_http_job.h
+--- a/net/url_request/url_request_http_job.h
++++ b/net/url_request/url_request_http_job.h
+@@ -133,6 +133,9 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
+   PrivacyMode DeterminePrivacyMode() const;
+ 
+   void AddExtraHeaders();
++
++  // davidium: Origin: null for cross-origin requests from .onion pages.
++  void HideOnionOriginHeader();
+   void AddCookieHeaderAndStart();
+   void AnnotateAndMoveUserBlockedCookies(
+       CookieAccessResultList& maybe_included_cookies,
+diff --git a/net/url_request/url_request_job.cc b/net/url_request/url_request_job.cc
+--- a/net/url_request/url_request_job.cc
++++ b/net/url_request/url_request_job.cc
+@@ -312,6 +312,13 @@ GURL MaybeStripToOrigin(GURL url, bool should_strip_to_origin) {
+ 
+ }  // namespace
+ 
++// static
++bool URLRequestJob::ShouldHideOnionReferrer(const GURL& referrer,
++                                            const GURL& destination) {
++  return IsOnionHost(referrer.HostNoBracketsPiece()) &&
++         referrer.HostNoBracketsPiece() != destination.HostNoBracketsPiece();
++}
++
+ // static
+ GURL URLRequestJob::ComputeReferrerForPolicy(
+     ReferrerPolicy policy,
+@@ -330,9 +337,7 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
+   // the Origin of an onion page's POST navigation to another host becomes
+   // "null". Tor Browser does the same under the same pref: nsHttpChannel.cpp,
+   // HasNullRequestOrigin.
+-  if (IsOnionHost(original_referrer.HostNoBracketsPiece()) &&
+-      original_referrer.HostNoBracketsPiece() !=
+-          destination.HostNoBracketsPiece()) {
++  if (ShouldHideOnionReferrer(original_referrer, destination)) {
+     if (same_origin_out_for_metrics) {
+       *same_origin_out_for_metrics =
+           url::IsSameOriginWith(original_referrer, destination);
+diff --git a/net/url_request/url_request_job.h b/net/url_request/url_request_job.h
+--- a/net/url_request/url_request_job.h
++++ b/net/url_request/url_request_job.h
+@@ -300,6 +300,14 @@ class NET_EXPORT URLRequestJob {
+       const GURL& destination,
+       bool* same_origin_out_for_metrics = nullptr);
+ 
++  // davidium: returns true if a request to |destination| must carry no referrer
++  // because |referrer| is on a .onion host and |destination| is on a different
++  // host (Tor Browser: network.http.referer.hideOnionSource). Used by
++  // ComputeReferrerForPolicy() and by URLRequest::StartJob(), which strips such
++  // a referrer instead of failing the request.
++  static bool ShouldHideOnionReferrer(const GURL& referrer,
++                                      const GURL& destination);
++
+  protected:
+   // Notifies the job that we are connected.
+   int NotifyConnected(const TransportInfo& info,
+diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_request_unittest.cc
+--- a/net/url_request/url_request_unittest.cc
++++ b/net/url_request/url_request_unittest.cc
+@@ -832,7 +832,11 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostIsCleared) {
+   EXPECT_TRUE(req->referrer().empty());
+ }
+ 
+-TEST_F(URLRequestTest, OnionReferrerToOtherHostCancelledByDelegate) {
++// davidium: even when the network delegate would cancel a request with a
++// policy-violating referrer, an onion referrer for another host is stripped, so
++// a path that did not sanitize it does not fail the load (Tor Browser sends no
++// referrer here, it does not fail).
++TEST_F(URLRequestTest, OnionReferrerToOtherHostIsClearedNotCancelled) {
+   default_network_delegate().set_cancel_request_with_policy_violating_referrer(
+       true);
+   TestDelegate d;
+@@ -842,6 +846,24 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostCancelledByDelegate) {
+   req->set_referrer_policy(ReferrerPolicy::NEVER_CLEAR);
+   req->SetReferrer("http://abcdefgh.onion/page");
+ 
++  req->Start();
++  d.RunUntilComplete();
++  EXPECT_TRUE(req->referrer().empty());
++  EXPECT_NE(ERR_BLOCKED_BY_CLIENT, d.request_status());
++}
++
++// davidium: any other policy-violating referrer is still cancelled by the
++// delegate.
++TEST_F(URLRequestTest, NonOnionPolicyViolatingReferrerStillCancelled) {
++  default_network_delegate().set_cancel_request_with_policy_violating_referrer(
++      true);
++  TestDelegate d;
++  std::unique_ptr<URLRequest> req = default_context().CreateRequest(
++      GURL("http://localhost/"), DEFAULT_PRIORITY, &d,
++      TRAFFIC_ANNOTATION_FOR_TESTS, net::handles::kInvalidNetworkHandle);
++  req->set_referrer_policy(ReferrerPolicy::NO_REFERRER);
++  req->SetReferrer("http://example.com/page");
++
+   req->Start();
+   d.RunUntilComplete();
+   EXPECT_TRUE(d.request_failed());
+@@ -5687,6 +5709,58 @@ class RedirectWithAdditionalHeadersDelegate : public TestDelegate {
+ 
+ }  // namespace
+ 
++// davidium: Tor Browser sends "Origin: null" when a .onion page makes a
++// cross-origin request (nsHttpChannel.cpp, HasNullRequestOrigin, under
++// network.http.referer.hideOnionSource). Same-origin requests keep it.
++TEST_F(URLRequestTestHTTP, OnionOriginHeaderHiddenWhenCrossOrigin) {
++  ASSERT_TRUE(http_test_server()->Start());
++  const GURL url = http_test_server()->GetURL("/echoheader?Origin");
++
++  struct {
++    std::string origin_header;
++    std::string expected_echo;
++  } kCases[] = {
++      // Cross-origin from an onion page: hidden.
++      {"http://abcdefgh.onion", "null"},
++      {"http://abcdefgh.onion:8080", "null"},
++      {"https://abcdefgh.onion", "null"},
++      // Already null, or not an onion origin: unchanged.
++      {"null", "null"},
++      {"http://example.com", "http://example.com"},
++      {"http://notonion.com", "http://notonion.com"},
++  };
++  for (const auto& test_case : kCases) {
++    SCOPED_TRACE(test_case.origin_header);
++    TestDelegate d;
++    std::unique_ptr<URLRequest> req(default_context().CreateRequest(
++        url, DEFAULT_PRIORITY, &d, TRAFFIC_ANNOTATION_FOR_TESTS,
++        net::handles::kInvalidNetworkHandle));
++    req->SetExtraRequestHeaderByName(HttpRequestHeaders::kOrigin,
++                                     test_case.origin_header, true);
++    req->Start();
++    d.RunUntilComplete();
++    EXPECT_EQ(test_case.expected_echo, d.data_received());
++  }
++}
++
++TEST_F(URLRequestTestHTTP, OnionOriginHeaderKeptWhenSameOrigin) {
++  ASSERT_TRUE(http_test_server()->Start());
++  // The mock host resolver maps every name to the test server.
++  const GURL url =
++      http_test_server()->GetURL("abcdefgh.onion", "/echoheader?Origin");
++  const std::string own_origin = url::Origin::Create(url).Serialize();
++
++  TestDelegate d;
++  std::unique_ptr<URLRequest> req(default_context().CreateRequest(
++      url, DEFAULT_PRIORITY, &d, TRAFFIC_ANNOTATION_FOR_TESTS,
++      net::handles::kInvalidNetworkHandle));
++  req->SetExtraRequestHeaderByName(HttpRequestHeaders::kOrigin, own_origin,
++                                   true);
++  req->Start();
++  d.RunUntilComplete();
++  EXPECT_EQ(own_origin, d.data_received());
++}
++
+ TEST_F(URLRequestTestHTTP, RedirectWithAdditionalHeadersTest) {
+   ASSERT_TRUE(http_test_server()->Start());
+ 
