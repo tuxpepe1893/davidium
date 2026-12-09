@@ -1,0 +1,906 @@
+# Tor Browser fingerprinting-related web API restrictions: canvas extraction placeholder, WebGL strings and caps, WebGL2/WebGPU/WebMIDI/NetInfo/Battery/Keyboard/Idle/Gamepad/Sensors/speech voices off, browser-wide --disable-blink-features list. Apply after security-levels.patch.
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+--- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
++++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+@@ -16,6 +16,7 @@
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/fileapi/blob.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/platform/graphics/image_data_buffer.h"
+ #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
+@@ -175,7 +176,16 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
+   // We use pixmap to access the image pixels. Make the image unaccelerated if
+   // necessary. May return nullptr if GPU context lost or readback buffer
+   // allocation failed.
+-  image_ = image->MakeUnaccelerated();
++  // davidium: HTMLCanvasElement.toBlob() and OffscreenCanvas.convertToBlob()
++  // encode random placeholder pixels of the same size for web content, as Tor
++  // Browser does (CanvasUtils.cpp ImageExtractionResult() with
++  // GeneratePlaceholderCanvasData.h). If the placeholder cannot be allocated,
++  // encoding fails (null image_) instead of leaking the real pixels.
++  if (davidium::IsCanvasExtractionBlocked(context)) {
++    image = davidium::CreateCanvasPlaceholderImage(
++        gfx::Size(image->width(), image->height()));
++  }
++  image_ = image ? image->MakeUnaccelerated() : nullptr;
+ 
+   if (image_) {
+     skia_image_ = image_->PaintImageForCurrentFrame().GetSwSkImage();
+diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+--- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
++++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+@@ -110,6 +110,7 @@
+ #include "third_party/blink/renderer/core/paint/paint_layer.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+ #include "third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+ #include "third_party/blink/renderer/platform/fonts/plain_text_painter.h"
+ #include "third_party/blink/renderer/platform/graphics/canvas_resource.h"
+@@ -1437,6 +1438,15 @@ String HTMLCanvasElement::ToDataURLInternal(
+       ImageEncoderUtils::ToEncodingMimeType(mime_type);
+ 
+   scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
++  // davidium: toDataURL() encodes random placeholder pixels of the same size
++  // for web content, as Tor Browser does (CanvasUtils.cpp
++  // ImageExtractionResult() with GeneratePlaceholderCanvasData.h). If the
++  // placeholder cannot be allocated the result is an empty data URL.
++  if (image_bitmap &&
++      davidium::IsCanvasExtractionBlocked(GetExecutionContext())) {
++    image_bitmap = davidium::CreateCanvasPlaceholderImage(
++        gfx::Size(image_bitmap->width(), image_bitmap->height()));
++  }
+   if (image_bitmap) {
+     std::unique_ptr<ImageDataBuffer> data_buffer =
+         ImageDataBuffer::Create(image_bitmap);
+diff --git a/third_party/blink/renderer/modules/battery/battery_manager.idl b/third_party/blink/renderer/modules/battery/battery_manager.idl
+--- a/third_party/blink/renderer/modules/battery/battery_manager.idl
++++ b/third_party/blink/renderer/modules/battery/battery_manager.idl
+@@ -4,6 +4,7 @@
+ 
+ // https://w3c.github.io/battery/#the-batterymanager-interface
+ [
++    RuntimeEnabled=DavidiumExposeBattery,
+     ActiveScriptWrappable,
+     SecureContext,
+     Exposed=Window
+diff --git a/third_party/blink/renderer/modules/battery/navigator_battery.idl b/third_party/blink/renderer/modules/battery/navigator_battery.idl
+--- a/third_party/blink/renderer/modules/battery/navigator_battery.idl
++++ b/third_party/blink/renderer/modules/battery/navigator_battery.idl
+@@ -3,7 +3,7 @@
+ // found in the LICENSE file.
+ 
+ // https://w3c.github.io/battery/#the-navigator-interface
+-[SecureContext, ImplementedAs=BatteryManager]
++[RuntimeEnabled=DavidiumExposeBattery, SecureContext, ImplementedAs=BatteryManager]
+ partial interface Navigator {
+     [CallWith=ScriptState, MeasureAs=BatteryStatusGetBattery] Promise<BatteryManager> getBattery();
+ };
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -18,6 +18,8 @@
+ #include "base/byte_size.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
++#include "base/compiler_specific.h"
++#include "base/containers/span.h"
+ #include "base/location.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -62,6 +64,7 @@
+ #include "third_party/blink/renderer/core/dom/element.h"
+ #include "third_party/blink/renderer/core/dom/events/event.h"
+ #include "third_party/blink/renderer/core/dom/node.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_font_cache.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_performance_monitor.h"
+@@ -137,6 +140,7 @@
+ 
+ #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ 
+ namespace blink {
+ 
+@@ -778,6 +782,19 @@ ImageData* BaseRenderingContext2D::getImageData(
+ }
+ perfetto::EventContext GetEventContext();
+ 
++// davidium: getImageData() returns random placeholder bytes to web content, as
++// Tor Browser does (CanvasUtils.cpp ImageExtractionResult() with
++// GeneratePlaceholderCanvasData.h; RFPTarget::CanvasImageExtractionPrompt).
++static void ApplyDavidiumPlaceholder(const ExecutionContext* context,
++                                     ImageData* image_data) {
++  if (!davidium::IsCanvasExtractionBlocked(context)) {
++    return;
++  }
++  SkPixmap pixmap = image_data->GetSkPixmap();
++  davidium::FillCanvasPlaceholder(UNSAFE_TODO(base::span(
++      static_cast<uint8_t*>(pixmap.writable_addr()), pixmap.computeByteSize())));
++}
++
+ ImageData* BaseRenderingContext2D::getImageDataInternal(
+     int sx,
+     int sy,
+@@ -925,6 +942,7 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+       // If the readback area is completely out of bounds just return a zero
+       // initialized buffer. No point in trying to perform out of bounds read.
+       CHECK(validate_and_create_params.zero_initialize);
++      ApplyDavidiumPlaceholder(GetTopExecutionContext(), image_data);
+       return image_data;
+     }
+ 
+@@ -943,6 +961,7 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+     }
+   }
+ 
++  ApplyDavidiumPlaceholder(GetTopExecutionContext(), image_data);
+   return image_data;
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/device_orientation/device_motion_controller.cc b/third_party/blink/renderer/modules/device_orientation/device_motion_controller.cc
+--- a/third_party/blink/renderer/modules/device_orientation/device_motion_controller.cc
++++ b/third_party/blink/renderer/modules/device_orientation/device_motion_controller.cc
+@@ -19,6 +19,7 @@
+ #include "third_party/blink/renderer/modules/event_modules.h"
+ #include "third_party/blink/renderer/modules/permissions/permission_utils.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ 
+ namespace blink {
+@@ -48,6 +49,12 @@ void DeviceMotionController::DidAddEventListener(
+   if (event_type != EventTypeName())
+     return;
+ 
++  // davidium: Tor Browser reports no device sensors (RFPTargets.inc,
++  // DeviceSensors), so the listener never receives events.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSensorsEnabled()) {
++    return;
++  }
++
+   // The window could be detached, e.g. if it is the `contentWindow` of an
+   // <iframe> that has been removed from the DOM of its parent frame.
+   if (GetWindow().IsContextDestroyed())
+diff --git a/third_party/blink/renderer/modules/device_orientation/device_orientation_absolute_controller.cc b/third_party/blink/renderer/modules/device_orientation/device_orientation_absolute_controller.cc
+--- a/third_party/blink/renderer/modules/device_orientation/device_orientation_absolute_controller.cc
++++ b/third_party/blink/renderer/modules/device_orientation/device_orientation_absolute_controller.cc
+@@ -8,6 +8,7 @@
+ #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/modules/device_orientation/device_orientation_event_pump.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+ 
+@@ -40,6 +41,12 @@ void DeviceOrientationAbsoluteController::DidAddEventListener(
+   if (event_type != EventTypeName())
+     return;
+ 
++  // davidium: Tor Browser reports no device sensors (RFPTargets.inc,
++  // DeviceSensors), so the listener never receives events.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSensorsEnabled()) {
++    return;
++  }
++
+   // The window could be detached, e.g. if it is the `contentWindow` of an
+   // <iframe> that has been removed from the DOM of its parent frame.
+   if (GetWindow().IsContextDestroyed())
+diff --git a/third_party/blink/renderer/modules/device_orientation/device_orientation_controller.cc b/third_party/blink/renderer/modules/device_orientation/device_orientation_controller.cc
+--- a/third_party/blink/renderer/modules/device_orientation/device_orientation_controller.cc
++++ b/third_party/blink/renderer/modules/device_orientation/device_orientation_controller.cc
+@@ -22,6 +22,7 @@
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/renderer/platform/wtf/assertions.h"
+ 
+@@ -60,6 +61,12 @@ void DeviceOrientationController::DidAddEventListener(
+   if (event_type != EventTypeName())
+     return;
+ 
++  // davidium: Tor Browser reports no device sensors (RFPTargets.inc,
++  // DeviceSensors), so the listener never receives events.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSensorsEnabled()) {
++    return;
++  }
++
+   // The window could be detached, e.g. if it is the `contentWindow` of an
+   // <iframe> that has been removed from the DOM of its parent frame.
+   if (GetWindow().IsContextDestroyed())
+diff --git a/third_party/blink/renderer/modules/gamepad/navigator_gamepad.cc b/third_party/blink/renderer/modules/gamepad/navigator_gamepad.cc
+--- a/third_party/blink/renderer/modules/gamepad/navigator_gamepad.cc
++++ b/third_party/blink/renderer/modules/gamepad/navigator_gamepad.cc
+@@ -89,6 +89,12 @@ NavigatorGamepad& NavigatorGamepad::From(Navigator& navigator) {
+ HeapVector<Member<Gamepad>> NavigatorGamepad::getGamepads(
+     Navigator& navigator,
+     ExceptionState& exception_state) {
++  // davidium: Tor Browser reports no gamepads (RFPTargets.inc, Gamepad), so
++  // getGamepads() is empty and no gamepad events or polling ever start; see
++  // StartUpdatingIfAttached().
++  if (!RuntimeEnabledFeatures::DavidiumExposeGamepadEnabled()) {
++    return HeapVector<Member<Gamepad>>();
++  }
+   if (!navigator.DomWindow()) {
+     // Using an existing NavigatorGamepad if one exists, but don't create one
+     // for a detached window, as its subclasses depend on a non-null window.
+@@ -234,6 +240,10 @@ void NavigatorGamepad::Trace(Visitor* visitor) const {
+ }
+ 
+ bool NavigatorGamepad::StartUpdatingIfAttached() {
++  // davidium: never poll the gamepad service, see getGamepads().
++  if (!RuntimeEnabledFeatures::DavidiumExposeGamepadEnabled()) {
++    return false;
++  }
+   // The frame must be attached to start updating.
+   if (DomWindow()) {
+     StartUpdating();
+diff --git a/third_party/blink/renderer/modules/idle/idle_detector.idl b/third_party/blink/renderer/modules/idle/idle_detector.idl
+--- a/third_party/blink/renderer/modules/idle/idle_detector.idl
++++ b/third_party/blink/renderer/modules/idle/idle_detector.idl
+@@ -15,6 +15,7 @@ enum ScreenIdleState {
+ };
+ 
+ [
++  RuntimeEnabled=DavidiumExposeIdleDetection,
+   SecureContext,
+   Exposed=(Window,DedicatedWorker),
+   ActiveScriptWrappable
+diff --git a/third_party/blink/renderer/modules/keyboard/keyboard.idl b/third_party/blink/renderer/modules/keyboard/keyboard.idl
+--- a/third_party/blink/renderer/modules/keyboard/keyboard.idl
++++ b/third_party/blink/renderer/modules/keyboard/keyboard.idl
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ [
++    RuntimeEnabled=DavidiumExposeKeyboard,
+     Exposed=Window,
+     SecureContext
+ ] interface Keyboard {
+diff --git a/third_party/blink/renderer/modules/keyboard/keyboard_layout_map.idl b/third_party/blink/renderer/modules/keyboard/keyboard_layout_map.idl
+--- a/third_party/blink/renderer/modules/keyboard/keyboard_layout_map.idl
++++ b/third_party/blink/renderer/modules/keyboard/keyboard_layout_map.idl
+@@ -5,6 +5,7 @@
+ // Keyboard Map specification: https://wicg.github.io/keyboard-map/
+ 
+ [
++    RuntimeEnabled=DavidiumExposeKeyboard,
+     Exposed=Window,
+     SecureContext
+ ] interface KeyboardLayoutMap {
+diff --git a/third_party/blink/renderer/modules/keyboard/navigator_keyboard.idl b/third_party/blink/renderer/modules/keyboard/navigator_keyboard.idl
+--- a/third_party/blink/renderer/modules/keyboard/navigator_keyboard.idl
++++ b/third_party/blink/renderer/modules/keyboard/navigator_keyboard.idl
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ [
++    RuntimeEnabled=DavidiumExposeKeyboard,
+     ImplementedAs=NavigatorKeyboard
+ ] partial interface Navigator {
+     [SameObject, SecureContext] readonly attribute Keyboard keyboard;
+diff --git a/third_party/blink/renderer/modules/netinfo/navigator_network_information.idl b/third_party/blink/renderer/modules/netinfo/navigator_network_information.idl
+--- a/third_party/blink/renderer/modules/netinfo/navigator_network_information.idl
++++ b/third_party/blink/renderer/modules/netinfo/navigator_network_information.idl
+@@ -7,7 +7,7 @@
+ [
+     ImplementedAs=NetworkInformation
+ ] interface mixin NavigatorNetworkInformation {
+-    [SameObject, MeasureAs=NetInfo] readonly attribute NetworkInformation connection;
++    [RuntimeEnabled=DavidiumExposeNetworkInformation, SameObject, MeasureAs=NetInfo] readonly attribute NetworkInformation connection;
+ };
+ 
+ Navigator includes NavigatorNetworkInformation;
+diff --git a/third_party/blink/renderer/modules/netinfo/network_information.idl b/third_party/blink/renderer/modules/netinfo/network_information.idl
+--- a/third_party/blink/renderer/modules/netinfo/network_information.idl
++++ b/third_party/blink/renderer/modules/netinfo/network_information.idl
+@@ -26,6 +26,7 @@ typedef unrestricted double Megabit;
+ typedef unsigned long long Milliseconds;
+ 
+ [
++    RuntimeEnabled=DavidiumExposeNetworkInformation,
+     ActiveScriptWrappable,
+     Exposed=(Window,Worker)
+ ] interface NetworkInformation : EventTarget {
+diff --git a/third_party/blink/renderer/modules/sensor/sensor.cc b/third_party/blink/renderer/modules/sensor/sensor.cc
+--- a/third_party/blink/renderer/modules/sensor/sensor.cc
++++ b/third_party/blink/renderer/modules/sensor/sensor.cc
+@@ -19,6 +19,7 @@
+ #include "third_party/blink/renderer/modules/sensor/sensor_error_event.h"
+ #include "third_party/blink/renderer/modules/sensor/sensor_provider_proxy.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
+ #include "third_party/blink/renderer/platform/wtf/text/format.h"
+ 
+@@ -100,6 +101,14 @@ void Sensor::start() {
+   if (state_ != SensorState::kIdle)
+     return;
+   state_ = SensorState::kActivating;
++  // davidium: Tor Browser has no Generic Sensor API and reports no device
++  // sensors (RFPTargets.inc, DeviceSensors). Behave like a device without
++  // the sensor.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSensorsEnabled()) {
++    HandleError(DOMExceptionCode::kNotReadableError,
++                "Could not connect to a sensor");
++    return;
++  }
+   Activate();
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+--- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
++++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+@@ -44,6 +44,7 @@
+ #include "third_party/blink/renderer/modules/speech/speech_synthesis_event.h"
+ #include "third_party/blink/renderer/modules/speech/speech_synthesis_voice.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+ 
+@@ -84,6 +85,12 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+ 
+ void SpeechSynthesis::OnSetVoiceList(
+     Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
++  // davidium: Tor Browser exposes no voices and never fires "voiceschanged"
++  // (SpeechSynthesis.cpp, RFPTarget::SpeechSynthesis), so the list stays
++  // empty.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSpeechSynthesisVoicesEnabled()) {
++    return;
++  }
+   voice_list_.clear();
+   for (auto& mojom_voice : mojom_voices) {
+     voice_list_.push_back(
+@@ -138,6 +145,15 @@ void SpeechSynthesis::speak(ScriptState* script_state,
+     return;
+   }
+ 
++  // davidium: with no voices exposed nothing may be spoken, since that would
++  // reveal the platform's speech engine. Report failure like a browser
++  // without voices.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSpeechSynthesisVoicesEnabled()) {
++    FireErrorEvent(utterance, 0 /* char_index */,
++                   V8SpeechSynthesisErrorCode::Enum::kSynthesisUnavailable);
++    return;
++  }
++
+   utterance_queue_.push_back(utterance);
+ 
+   // If the queue was empty, speak this immediately.
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.cc
+@@ -49,6 +49,7 @@
+ #include "third_party/blink/renderer/modules/webgl/webgl_render_shared_exponent.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_shader_pixel_local_storage.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_stencil_texturing.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+ 
+@@ -111,7 +112,11 @@ void WebGL2RenderingContext::RegisterContextExtensions() {
+   RegisterExtension<WebGLCompressedTextureS3TC>();
+   RegisterExtension<WebGLCompressedTextureS3TCsRGB>();
+   RegisterExtension<WebGLDebugRendererInfo>();
+-  RegisterExtension<WebGLDebugShaders>();
++  // davidium: Tor Browser hides WEBGL_debug_shaders (ClientWebGLContext.cpp,
++  // IsExtensionForbiddenForCaller, RFPTarget::WebGLRenderInfo).
++  if (!RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++    RegisterExtension<WebGLDebugShaders>();
++  }
+   RegisterExtension<WebGLDrawInstancedBaseVertexBaseInstance>(kDraftExtension);
+   RegisterExtension<WebGLLoseContext>();
+   RegisterExtension<WebGLMultiDraw>();
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.idl b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.idl
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.idl
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context.idl
+@@ -6,7 +6,8 @@
+ 
+ [
+     ActiveScriptWrappable,
+-    Exposed=(Window,Worker)
++    Exposed=(Window,Worker),
++    RuntimeEnabled=DavidiumExposeWebGL2
+ ] interface WebGL2RenderingContext { };
+ WebGL2RenderingContext includes WebGLRenderingContextBase;
+ WebGL2RenderingContext includes WebGL2RenderingContextBase;
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_context_factory.cc b/third_party/blink/renderer/modules/webgl/webgl_context_factory.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_context_factory.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_context_factory.cc
+@@ -37,6 +37,11 @@ CanvasRenderingContext* WebGLContextFactory::Create(
+     ExecutionContext* execution_context,
+     CanvasRenderingContextHost* host,
+     const CanvasContextCreationAttributesCore& attrs) {
++  // davidium: Tor Browser ships with WebGL2 off (001-base-profile.js,
++  // webgl.enable-webgl2=false), so getContext("webgl2") returns null.
++  if (is_webgl2_ && !RuntimeEnabledFeatures::DavidiumExposeWebGL2Enabled()) {
++    return nullptr;
++  }
+   if (RuntimeEnabledFeatures::WebGLOnWebGPUEnabled()) {
+     return CreateInternalWebGPU(execution_context, host, attrs);
+   } else {
+@@ -52,6 +57,13 @@ CanvasRenderingContext* WebGLContextFactory::CreateInternal(
+   // into the WebGLRenderingContext constructor.
+   CanvasContextCreationAttributesCore attribs = attrs;
+ 
++  // davidium: Tor Browser ignores failIfMajorPerformanceCaveat
++  // (001-base-profile.js, webgl.disable-fail-if-major-performance-caveat) so
++  // pages cannot probe for software rendering.
++  if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++    attribs.fail_if_major_performance_caveat = false;
++  }
++
+   // The xr_compatible attribute needs to be handled before creating the context
+   // because the GPU process may potentially be restarted in order to be XR
+   // compatible. This scenario occurs if the GPU process is not using the GPU
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context.cc
+@@ -71,6 +71,7 @@
+ #include "third_party/blink/renderer/modules/webgl/webgl_multi_draw.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_polygon_mode.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+ 
+@@ -136,7 +137,11 @@ void WebGLRenderingContext::RegisterContextExtensions() {
+   RegisterExtension<WebGLCompressedTextureS3TC>(kApprovedExtension);
+   RegisterExtension<WebGLCompressedTextureS3TCsRGB>();
+   RegisterExtension<WebGLDebugRendererInfo>();
+-  RegisterExtension<WebGLDebugShaders>();
++  // davidium: Tor Browser hides WEBGL_debug_shaders (ClientWebGLContext.cpp,
++  // IsExtensionForbiddenForCaller, RFPTarget::WebGLRenderInfo).
++  if (!RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++    RegisterExtension<WebGLDebugShaders>();
++  }
+   RegisterExtension<WebGLDepthTexture>(kApprovedExtension);
+   RegisterExtension<WebGLDrawBuffers>();
+   RegisterExtension<WebGLLoseContext>(kApprovedExtension);
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -27,6 +27,7 @@
+ 
+ #include <inttypes.h>
+ 
++#include <algorithm>
+ #include <memory>
+ #include <utility>
+ 
+@@ -94,6 +95,7 @@
+ #include "third_party/blink/renderer/core/paint/cull_rect_updater.h"
+ #include "third_party/blink/renderer/core/paint/paint_layer_painter.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
+ #include "third_party/blink/renderer/core/typed_arrays/array_buffer/array_buffer_contents.h"
+ #include "third_party/blink/renderer/core/typed_arrays/array_buffer_view_helpers.h"
+@@ -4199,6 +4201,11 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+     case GL_RENDERBUFFER_BINDING:
+       return WebGLAny(script_state, renderbuffer_binding_.Get());
+     case GL_RENDERER:
++      // davidium: Tor Browser reports "Mozilla" (ClientWebGLContext.cpp,
++      // LOCAL_GL_RENDERER with RFPTarget::WebGLRenderInfo).
++      if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++        return WebGLAny(script_state, String("Mozilla"));
++      }
+       return WebGLAny(script_state, String("WebKit WebGL"));
+     case GL_SAMPLE_ALPHA_TO_COVERAGE:
+       return GetBooleanParameter(script_state, pname);
+@@ -4217,6 +4224,11 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+     case GL_SCISSOR_TEST:
+       return GetBooleanParameter(script_state, pname);
+     case GL_SHADING_LANGUAGE_VERSION:
++      // davidium: Tor Browser returns the bare "WebGL GLSL ES 1.0"
++      // (ClientWebGLContext.cpp, LOCAL_GL_SHADING_LANGUAGE_VERSION).
++      if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++        return WebGLAny(script_state, String("WebGL GLSL ES 1.0"));
++      }
+       return WebGLAny(
+           script_state,
+           StrCat({"WebGL GLSL ES 1.0 (",
+@@ -4277,8 +4289,18 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+     case GC3D_UNPACK_COLORSPACE_CONVERSION_WEBGL:
+       return WebGLAny(script_state, unpack_colorspace_conversion_);
+     case GL_VENDOR:
++      // davidium: Tor Browser always reports "Mozilla"
++      // (ClientWebGLContext.cpp, LOCAL_GL_VENDOR).
++      if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++        return WebGLAny(script_state, String("Mozilla"));
++      }
+       return WebGLAny(script_state, String("WebKit"));
+     case GL_VERSION:
++      // davidium: Tor Browser returns the bare "WebGL 1.0" without a driver
++      // suffix (ClientWebGLContext.cpp, LOCAL_GL_VERSION).
++      if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++        return WebGLAny(script_state, String("WebGL 1.0"));
++      }
+       return WebGLAny(
+           script_state,
+           StrCat({"WebGL 1.0 (", String(ContextGL()->GetString(GL_VERSION)),
+@@ -4295,6 +4317,11 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        // davidium: Tor Browser keeps WEBGL_debug_renderer_info but returns
++        // "Mozilla" (ClientWebGLContext.cpp, UNMASKED_RENDERER_WEBGL).
++        if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++          return WebGLAny(script_state, String("Mozilla"));
++        }
+         if (base::FeatureList::IsEnabled(blink::features::kSpoofWebGLInfo))
+           return WebGLAny(script_state, String(blink::features::kSpoofWebGLRendererParam.Get()));
+         return WebGLAny(script_state,
+@@ -4306,6 +4333,10 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        // davidium: see UNMASKED_RENDERER_WEBGL above (UNMASKED_VENDOR_WEBGL).
++        if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++          return WebGLAny(script_state, String("Mozilla"));
++        }
+         if (base::FeatureList::IsEnabled(blink::features::kSpoofWebGLInfo))
+           return WebGLAny(script_state, String(blink::features::kSpoofWebGLVendorParam.Get()));
+         return WebGLAny(script_state,
+@@ -5457,6 +5488,15 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
+   }
++
++  // davidium: Tor Browser fills the destination with random placeholder data
++  // for web content (ClientWebGLContext.cpp, ReadPixelsInto /
++  // RFPTarget::CanvasImageExtractionPrompt). There is no allow prompt yet.
++  if (data && davidium::IsCanvasExtractionBlocked(
++                  Host()->GetTopExecutionContext())) {
++    davidium::FillCanvasPlaceholder(
++        UNSAFE_TODO(base::span(data, buffer_size.ValueOrDie())));
++  }
+ }
+ 
+ void WebGLRenderingContextBase::RenderbufferStorageImpl(
+@@ -8051,6 +8091,35 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
+   GLint value = 0;
+   if (!isContextLost()) {
+     ContextGL()->GetIntegerv(pname, &value);
++    if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++      // davidium: report the "common" limits Tor Browser restricts WebGL to
++      // (WebGLContextValidate.cpp, kCommon* constants). Reporting only: the
++      // GPU limits are not enforced.
++      switch (pname) {
++        case GL_MAX_TEXTURE_SIZE:
++        case GL_MAX_CUBE_MAP_TEXTURE_SIZE:
++        case GL_MAX_RENDERBUFFER_SIZE:
++          value = std::min(value, 2048);
++          break;
++        case GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
++        case GL_MAX_TEXTURE_IMAGE_UNITS:
++        case GL_MAX_VARYING_VECTORS:
++          value = std::min(value, 8);
++          break;
++        case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
++        case GL_MAX_VERTEX_ATTRIBS:
++          value = std::min(value, 16);
++          break;
++        case GL_MAX_VERTEX_UNIFORM_VECTORS:
++          value = std::min(value, 256);
++          break;
++        case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
++          value = std::min(value, 224);
++          break;
++        default:
++          break;
++      }
++    }
+     switch (pname) {
+       case GL_IMPLEMENTATION_COLOR_READ_FORMAT:
+       case GL_IMPLEMENTATION_COLOR_READ_TYPE:
+@@ -8091,6 +8160,17 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+   std::array<GLfloat, 4> value = {0};
+   if (!isContextLost())
+     ContextGL()->GetFloatv(pname, value.data());
++  if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled()) {
++    // davidium: Tor Browser "common" aliased ranges (WebGLContextValidate.cpp,
++    // kCommonAliased*). Reporting only.
++    if (pname == GL_ALIASED_POINT_SIZE_RANGE) {
++      value[0] = value[0] <= 1.0f ? 1.0f : value[0];
++      value[1] = std::min(value[1], 63.0f);
++    } else if (pname == GL_ALIASED_LINE_WIDTH_RANGE) {
++      value[0] = value[0] <= 1.0f ? 1.0f : value[0];
++      value[1] = std::min(value[1], 1.0f);
++    }
++  }
+   unsigned length = 0;
+   switch (pname) {
+     case GL_ALIASED_POINT_SIZE_RANGE:
+@@ -8115,6 +8195,12 @@ ScriptValue WebGLRenderingContextBase::GetWebGLIntArrayParameter(
+   std::array<GLint, 4> value = {0};
+   if (!isContextLost())
+     ContextGL()->GetIntegerv(pname, value.data());
++  if (RuntimeEnabledFeatures::DavidiumWebGLProtectionEnabled() &&
++      pname == GL_MAX_VIEWPORT_DIMS) {
++    // davidium: kCommonMaxViewportDims in WebGLContextValidate.cpp.
++    value[0] = std::min(value[0], 4096);
++    value[1] = std::min(value[1], 4096);
++  }
+   unsigned length = 0;
+   switch (pname) {
+     case GL_MAX_VIEWPORT_DIMS:
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu.idl b/third_party/blink/renderer/modules/webgpu/gpu.idl
+--- a/third_party/blink/renderer/modules/webgpu/gpu.idl
++++ b/third_party/blink/renderer/modules/webgpu/gpu.idl
+@@ -23,6 +23,7 @@ typedef (sequence<GPUIntegerCoordinate> or GPUOrigin3DDict) GPUOrigin3D;
+ typedef unsigned long GPUFlagsConstant;
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebGPU,
+     Exposed=(Window, Worker),
+     SecureContext
+ ] interface GPU {
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.cc b/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.cc
+--- a/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_canvas_context.cc
+@@ -38,6 +38,7 @@
+ #include "third_party/blink/renderer/platform/graphics/gpu/webgpu_texture_alpha_clearer.h"
+ #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/thread_scheduler.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
+@@ -66,6 +67,11 @@ CanvasRenderingContext* GPUCanvasContext::Factory::Create(
+     ExecutionContext*,
+     CanvasRenderingContextHost* host,
+     const CanvasContextCreationAttributesCore& attrs) {
++  // davidium: Tor Browser has WebGPU off (001-base-profile.js,
++  // dom.webgpu.enabled=false), so getContext("webgpu") returns null.
++  if (!RuntimeEnabledFeatures::DavidiumExposeWebGPUEnabled()) {
++    return nullptr;
++  }
+   CanvasRenderingContext* rendering_context =
+       MakeGarbageCollected<GPUCanvasContext>(host, attrs);
+   DCHECK(host);
+diff --git a/third_party/blink/renderer/modules/webgpu/navigator_gpu.idl b/third_party/blink/renderer/modules/webgpu/navigator_gpu.idl
+--- a/third_party/blink/renderer/modules/webgpu/navigator_gpu.idl
++++ b/third_party/blink/renderer/modules/webgpu/navigator_gpu.idl
+@@ -7,7 +7,7 @@
+ [
+     ImplementedAs=GPU
+ ] interface mixin NavigatorGPU {
+-    [SameObject, SecureContext] readonly attribute GPU gpu;
++    [RuntimeEnabled=DavidiumExposeWebGPU, SameObject, SecureContext] readonly attribute GPU gpu;
+ };
+ Navigator includes NavigatorGPU;
+ WorkerNavigator includes NavigatorGPU;
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_access.idl b/third_party/blink/renderer/modules/webmidi/midi_access.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_access.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_access.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIAccess
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     ActiveScriptWrappable,
+     Exposed=Window,
+     SecureContext
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_connection_event.idl b/third_party/blink/renderer/modules/webmidi/midi_connection_event.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_connection_event.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_connection_event.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIConnectionEvent
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIConnectionEvent : Event {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_input.idl b/third_party/blink/renderer/modules/webmidi/midi_input.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_input.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_input.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIInput
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIInput : MIDIPort {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_input_map.idl b/third_party/blink/renderer/modules/webmidi/midi_input_map.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_input_map.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_input_map.idl
+@@ -5,6 +5,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIInput
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIInputMap {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_message_event.idl b/third_party/blink/renderer/modules/webmidi/midi_message_event.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_message_event.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_message_event.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIMessageEvent
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIMessageEvent : Event {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_output.idl b/third_party/blink/renderer/modules/webmidi/midi_output.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_output.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_output.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIOutput
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIOutput : MIDIPort {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_output_map.idl b/third_party/blink/renderer/modules/webmidi/midi_output_map.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_output_map.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_output_map.idl
+@@ -5,6 +5,7 @@
+ // https://webaudio.github.io/web-midi-api/#MIDIOutputMap
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     Exposed=Window,
+     SecureContext
+ ] interface MIDIOutputMap {
+diff --git a/third_party/blink/renderer/modules/webmidi/midi_port.idl b/third_party/blink/renderer/modules/webmidi/midi_port.idl
+--- a/third_party/blink/renderer/modules/webmidi/midi_port.idl
++++ b/third_party/blink/renderer/modules/webmidi/midi_port.idl
+@@ -53,6 +53,7 @@ enum MIDIPortType {
+ // https://webaudio.github.io/web-midi-api/#MIDIPort
+ 
+ [
++    RuntimeEnabled=DavidiumExposeWebMIDI,
+     ActiveScriptWrappable,
+     Exposed=Window,
+     SecureContext
+diff --git a/third_party/blink/renderer/modules/webmidi/navigator_web_midi.idl b/third_party/blink/renderer/modules/webmidi/navigator_web_midi.idl
+--- a/third_party/blink/renderer/modules/webmidi/navigator_web_midi.idl
++++ b/third_party/blink/renderer/modules/webmidi/navigator_web_midi.idl
+@@ -31,6 +31,7 @@
+ // https://webaudio.github.io/web-midi-api/#extensions-to-the-navigator-interface
+ 
+ [
++  RuntimeEnabled=DavidiumExposeWebMIDI,
+   ImplementedAs=NavigatorWebMIDI,
+   SecureContext
+ ] partial interface Navigator {
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3318,6 +3318,47 @@
+       status: "stable",
+     },
+     {
++      // Tor Browser RFPTargets.inc WebGLRenderInfo/WebGLRenderCapability: report Tor's WebGL strings (Mozilla).
++      name: "DavidiumWebGLProtection",
++      status: "stable",
++    },
++    {
++      // Tor Browser 001-base-profile.js: webgl.enable-webgl2=false. Enable to expose WebGL2.
++      name: "DavidiumExposeWebGL2",
++    },
++    {
++      // Tor Browser 001-base-profile.js: dom.webgpu.enabled=false.
++      name: "DavidiumExposeWebGPU",
++    },
++    {
++      // Tor Browser 001-base-profile.js: dom.webmidi.enabled=false.
++      name: "DavidiumExposeWebMIDI",
++    },
++    {
++      // Tor Browser 001-base-profile.js: dom.netinfo.enabled=false.
++      name: "DavidiumExposeNetworkInformation",
++    },
++    {
++      // Firefox (and so Tor Browser) does not expose the Battery Status API.
++      name: "DavidiumExposeBattery",
++    },
++    {
++      // Keyboard Lock/Map API is not exposed by Firefox or Tor Browser.
++      name: "DavidiumExposeKeyboard",
++    },
++    {
++      // Idle Detection API is not exposed by Firefox or Tor Browser.
++      name: "DavidiumExposeIdleDetection",
++    },
++    {
++      // Tor Browser RFPTargets.inc Gamepad: no gamepads are reported.
++      name: "DavidiumExposeGamepad",
++    },
++    {
++      // Tor Browser RFPTargets.inc SpeechSynthesis: no voices are reported.
++      name: "DavidiumExposeSpeechSynthesisVoices",
++    },
++    {
+       // Tor Browser RFPTargets.inc DeviceSensors: no sensor data is reported.
+       // Covers the Generic Sensor classes and the device orientation/motion
+       // events.
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/davidium/fingerprinting.h"
+ 
++#include <string>
++
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
+ 
+@@ -18,9 +20,62 @@
+ // overwrite a value that depends on the security level.
+ constexpr char kSecurityLevelSwitch[] = "davidium-security-level";
+ 
++// Appends `value` to a comma-separated switch, keeping what is already there.
++void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
++                                  const char* switch_name,
++                                  const std::string& value) {
++  std::string current = command_line->GetSwitchValueASCII(switch_name);
++  if (!current.empty()) {
++    current += ",";
++  }
++  current += value;
++  command_line->AppendSwitchASCII(switch_name, current);
++}
++
++// Blink runtime features (third_party/blink/renderer/platform/
++// runtime_enabled_features.json5) that are off for every site and every
++// security level. Each one is an API that Firefox, and so Tor Browser, does
++// not ship, or that Tor Browser turns off:
++//
++//   001-base-profile.js: dom.vr.webxr.enabled=false (WebXR),
++//     security.webauth.webauthn=false (WebAuth), dom.push.enabled=false
++//     (PushMessaging).
++//   Not in Firefox at all: WebUSB, WebHID, Serial, WebBluetooth, FontAccess
++//     (Local Font Access), ComputePressure, EyeDropperAPI, BarcodeDetector,
++//     FaceDetector, TextDetector, ContactsManager, DigitalGoods, Presentation,
++//     RemotePlayback, DevicePosture, DirectSockets, WebOTP, InstalledApp,
++//     WebNFC, DocumentPictureInPictureAPI, WebIdentityDigitalCredentials,
++//     StorageBuckets, MeasureMemory, ScriptedSpeechRecognition.
++//   Advertising and measurement APIs: TopicsAPI, Fledge, AdInterestGroupAPI,
++//     AttributionReporting, PrivateStateTokens.
++//
++// APIs that have no runtime feature (Web MIDI, Network Information, Battery,
++// Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
++// sensors) are switched off by the Davidium* runtime features and hooks added
++// in patches/davidium/fingerprinting-web-apis.patch.
++constexpr char kDisabledBlinkFeatures[] =
++    "WebXR,WebAuth,PushMessaging,WebUSB,WebHID,Serial,WebBluetooth,FontAccess,"
++    "ComputePressure,EyeDropperAPI,BarcodeDetector,FaceDetector,TextDetector,"
++    "ContactsManager,DigitalGoods,Presentation,RemotePlayback,DevicePosture,"
++    "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
++    "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
++    "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
++    "AttributionReporting,PrivateStateTokens";
++
+ }  // namespace
+ 
+-void AppendFingerprintingSwitches(base::CommandLine* command_line) {}
++void AppendFingerprintingSwitches(base::CommandLine* command_line) {
++  // content::RenderProcessHostImpl copies these two switches from the browser
++  // command line to every renderer.
++  AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
++                               kDisabledBlinkFeatures);
++
++  // ungoogled-chromium's add-flag-to-remove-client-hints.patch: no
++  // Sec-CH-UA-* request headers and no navigator.userAgentData values.
++  // Tor Browser (Firefox) sends and exposes no User-Agent Client Hints.
++  AppendToCommaSeparatedSwitch(command_line, "enable-features",
++                               "RemoveClientHints");
++}
+ 
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+                                           int security_level) {

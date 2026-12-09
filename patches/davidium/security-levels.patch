@@ -1,0 +1,435 @@
+# Tor Browser security levels: MathML off at Safer and Safest, SVG (including SVG images) off at Safest, in web content only. --davidium-security-level reaches Blink; shared policy helper (also used by the canvas patch).
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -5,12 +5,30 @@
+ #include "chrome/browser/davidium/fingerprinting.h"
+ 
+ #include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
+ 
+ namespace davidium {
+ 
++namespace {
++
++// Read by blink::davidium::SecurityLevel() in
++// third_party/blink/renderer/core/svg/davidium_policy.cc. Keep the spelling in
++// sync. It is a dedicated switch because content copies the per-renderer
++// --enable/--disable-blink-features from the browser command line and would
++// overwrite a value that depends on the security level.
++constexpr char kSecurityLevelSwitch[] = "davidium-security-level";
++
++}  // namespace
++
+ void AppendFingerprintingSwitches(base::CommandLine* command_line) {}
+ 
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+-                                          int security_level) {}
++                                          int security_level) {
++  // Always written, also for level 0, so that a renderer without the switch
++  // is never mistaken for "Standard": Blink treats a missing switch as 0 and
++  // an unparsable one as the strictest level.
++  command_line->AppendSwitchASCII(kSecurityLevelSwitch,
++                                  base::NumberToString(security_level));
++}
+ 
+ }  // namespace davidium
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -361,6 +361,7 @@
+ #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
+ #include "third_party/blink/renderer/core/scroll/snap_event.h"
+ #include "third_party/blink/renderer/core/speculation_rules/document_speculation_rules.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
+ #include "third_party/blink/renderer/core/svg/svg_script_element.h"
+ #include "third_party/blink/renderer/core/svg/svg_svg_element.h"
+@@ -1398,12 +1399,20 @@ Element* Document::CreateRawElement(const QualifiedName& qname,
+         element = MakeGarbageCollected<HTMLUnknownElement>(qname, *this);
+     }
+     saw_elements_in_known_namespaces_ = true;
+-  } else if (qname.NamespaceURI() == svg_names::kNamespaceURI) {
++  } else if (qname.NamespaceURI() == svg_names::kNamespaceURI &&
++             !davidium::IsSVGDisabled(*this)) {
++    // davidium: with SVG disabled (security level Safest) the element falls
++    // through to the generic Element below, like Tor Browser's NS_NewElement()
++    // (nsNameSpaceManager.cpp, "svg.disabled").
+     element = SVGElementFactory::Create(qname.LocalName(), *this, flags);
+     if (!element)
+       element = MakeGarbageCollected<SVGUnknownElement>(qname, *this);
+     saw_elements_in_known_namespaces_ = true;
+-  } else if (qname.NamespaceURI() == mathml_names::kNamespaceURI) {
++  } else if (qname.NamespaceURI() == mathml_names::kNamespaceURI &&
++             !davidium::IsMathMLDisabled(*this)) {
++    // davidium: with MathML disabled (security levels Safer and Safest) the
++    // element falls through to the generic Element below, like Tor Browser's
++    // NS_NewElement() (nsNameSpaceManager.cpp, "mathml.disabled").
+     element = MathMLElementFactory::Create(qname.LocalName(), *this, flags);
+     // An unknown MathML element is treated like an <mrow> element.
+     // TODO(crbug.com/1021837): Determine if we need to introduce a
+@@ -1595,14 +1604,18 @@ Element* Document::createElementNS(const AtomicString& namespace_uri,
+   // Any qualified name containing a prefix with a colon will miss in the
+   // factory map (which only contains prefix-less local names) and fall through
+   // to the general path.
++  // davidium: skipped for disabled SVG/MathML, so that the element is built by
++  // CreateRawElement() as a generic Element.
+   Element* element = nullptr;
+-  if (namespace_uri == svg_names::kNamespaceURI) {
++  if (namespace_uri == svg_names::kNamespaceURI &&
++      !davidium::IsSVGDisabled(*this)) {
+     element = SVGElementFactory::Create(qualified_name, *this,
+                                         CreateElementFlags::ByCreateElement());
+   } else if (namespace_uri == html_names::xhtmlNamespaceURI) {
+     element = HTMLElementFactory::Create(qualified_name, *this,
+                                          CreateElementFlags::ByCreateElement());
+-  } else if (namespace_uri == mathml_names::kNamespaceURI) {
++  } else if (namespace_uri == mathml_names::kNamespaceURI &&
++             !davidium::IsMathMLDisabled(*this)) {
+     element = MathMLElementFactory::Create(
+         qualified_name, *this, CreateElementFlags::ByCreateElement());
+   }
+diff --git a/third_party/blink/renderer/core/svg/DEPS b/third_party/blink/renderer/core/svg/DEPS
+--- a/third_party/blink/renderer/core/svg/DEPS
++++ b/third_party/blink/renderer/core/svg/DEPS
+@@ -1,3 +1,10 @@
+ include_rules = [
+     "+ui/gfx/geometry/cubic_bezier.h",
+ ]
++
++specific_include_rules = {
++    # davidium: reads --davidium-security-level, see davidium_policy.h.
++    "davidium_policy\\.cc": [
++        "+base/command_line.h",
++    ],
++}
+diff --git a/third_party/blink/renderer/core/svg/build.gni b/third_party/blink/renderer/core/svg/build.gni
+--- a/third_party/blink/renderer/core/svg/build.gni
++++ b/third_party/blink/renderer/core/svg/build.gni
+@@ -17,6 +17,8 @@ blink_core_sources_svg = [
+   "animation/smil_time_container.h",
+   "animation/svg_smil_element.cc",
+   "animation/svg_smil_element.h",
++  "davidium_policy.cc",
++  "davidium_policy.h",
+   "gradient_attributes.h",
+   "graphics/filters/svg_fe_image.cc",
+   "graphics/filters/svg_fe_image.h",
+diff --git a/third_party/blink/renderer/core/svg/davidium_policy.cc b/third_party/blink/renderer/core/svg/davidium_policy.cc
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/svg/davidium_policy.cc
+@@ -0,0 +1,172 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
++
++#include <array>
++
++#include "base/command_line.h"
++#include "base/compiler_specific.h"
++#include "base/rand_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "third_party/blink/renderer/core/dom/document.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
++#include "third_party/blink/renderer/platform/weborigin/kurl.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkImage.h"
++#include "third_party/skia/include/core/SkImageInfo.h"
++
++namespace blink::davidium {
++
++namespace {
++
++// Written by AppendFingerprintingRendererSwitches() in
++// chrome/browser/davidium/fingerprinting.cc.
++constexpr char kSecurityLevelSwitch[] = "davidium-security-level";
++
++// Schemes of the browser's own pages and of extensions. Tor Browser's
++// equivalents are chrome:, resource: and add-on principals
++// (CanvasUtils.cpp, IsUnrestrictedPrincipal).
++constexpr std::array<const char*, 7> kPrivilegedSchemes = {
++    "chrome",           "chrome-untrusted", "chrome-extension", "chrome-search",
++    "chrome-distiller", "chrome-error",     "devtools",
++};
++
++bool IsPrivilegedScheme(const String& scheme) {
++  for (const char* privileged : kPrivilegedSchemes) {
++    if (scheme == privileged) {
++      return true;
++    }
++  }
++  return false;
++}
++
++int ReadSecurityLevel() {
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  if (!command_line || !command_line->HasSwitch(kSecurityLevelSwitch)) {
++    return kSecurityLevelStandard;
++  }
++  int level = kSecurityLevelStandard;
++  if (!base::StringToInt(
++          command_line->GetSwitchValueASCII(kSecurityLevelSwitch), &level) ||
++      level < kSecurityLevelStandard || level > kSecurityLevelSafest) {
++    // Out of range means something is wrong. Be strict, like the browser is.
++    return kSecurityLevelSafest;
++  }
++  return level;
++}
++
++// A document that is not part of an ordinary page is browser UI (select and
++// date popups, validation bubbles, DevTools overlay) or an SVG image, which is
++// decided where the image is loaded (IsSVGImageDisabled).
++bool IsInNonOrdinaryPage(const Document& document) {
++  const Page* page = document.GetPage();
++  return page && !page->IsOrdinary();
++}
++
++}  // namespace
++
++int SecurityLevel() {
++  static const int level = ReadSecurityLevel();
++  return level;
++}
++
++bool IsPrivilegedUrl(const KURL& url) {
++  return url.IsValid() && IsPrivilegedScheme(url.Protocol());
++}
++
++bool IsPrivilegedContext(const ExecutionContext* context) {
++  if (!context) {
++    return false;
++  }
++  if (const SecurityOrigin* origin = context->GetSecurityOrigin()) {
++    if (IsPrivilegedScheme(origin->Protocol())) {
++      return true;
++    }
++  }
++  return IsPrivilegedUrl(context->Url());
++}
++
++bool IsMathMLDisabled(const Document& document) {
++  // Tor Browser: SecurityLevel.sys.mjs, kSecuritySettings "mathml.disabled"
++  // is true for Safer and Safest. Effect: nsNameSpaceManager.cpp
++  // NS_NewElement() creates generic XML elements for MathML in web content.
++  if (SecurityLevel() < kSecurityLevelSafer) {
++    return false;
++  }
++  return !IsPrivilegedContext(&document) && !IsInNonOrdinaryPage(document);
++}
++
++bool IsSVGDisabled(const Document& document) {
++  // Tor Browser: SecurityLevel.sys.mjs, kSecuritySettings "svg.disabled" is
++  // true for Safest only. Effect: nsNameSpaceManager.cpp NS_NewElement()
++  // creates generic XML elements for SVG in web content.
++  if (SecurityLevel() < kSecurityLevelSafest) {
++    return false;
++  }
++  return !IsPrivilegedContext(&document) && !IsInNonOrdinaryPage(document);
++}
++
++bool IsSVGImageDisabled(const KURL& image_url) {
++  // Same pref as IsSVGDisabled(); in Gecko the namespace manager also covers
++  // the documents of SVG images, so images do not render either.
++  if (SecurityLevel() < kSecurityLevelSafest) {
++    return false;
++  }
++  return !IsPrivilegedUrl(image_url);
++}
++
++bool IsCanvasExtractionBlocked(const ExecutionContext* context) {
++  if (!RuntimeEnabledFeatures::DavidiumCanvasExtractionProtectionEnabled()) {
++    return false;
++  }
++  // Tor Browser: nsRFPService / RFPTargets.inc (CanvasImageExtractionPrompt,
++  // CanvasExtractionBeforeUserInputIsBlocked,
++  // CanvasExtractionFromThirdPartiesIsBlocked) and CanvasUtils.cpp
++  // IsImageExtractionAllowed(): everything but the browser's own pages and
++  // extensions gets placeholder data until the user allows the site in a
++  // permission prompt. davidium has no such prompt yet, so there is no
++  // "allowed" path here: web content is always blocked.
++  return !IsPrivilegedContext(context);
++}
++
++void FillCanvasPlaceholder(base::span<uint8_t> buffer) {
++  // GeneratePlaceholderCanvasData.h: RANDOM_BYTES_TO_SAMPLE (32) random bytes
++  // tiled over the buffer.
++  std::array<uint8_t, 32> sample;
++  base::RandBytes(sample);
++  for (size_t i = 0; i < buffer.size(); ++i) {
++    buffer[i] = sample[i % sample.size()];
++  }
++}
++
++scoped_refptr<StaticBitmapImage> CreateCanvasPlaceholderImage(
++    const gfx::Size& size) {
++  if (size.IsEmpty()) {
++    return nullptr;
++  }
++  SkBitmap bitmap;
++  // Unpremultiplied, so every random byte combination is a valid pixel.
++  if (!bitmap.tryAllocPixels(SkImageInfo::Make(
++          size.width(), size.height(), kRGBA_8888_SkColorType,
++          kUnpremul_SkAlphaType))) {
++    return nullptr;
++  }
++  FillCanvasPlaceholder(UNSAFE_TODO(base::span(
++      static_cast<uint8_t*>(bitmap.getPixels()), bitmap.computeByteSize())));
++  bitmap.setImmutable();
++  sk_sp<SkImage> image = bitmap.asImage();
++  if (!image) {
++    return nullptr;
++  }
++  return UnacceleratedStaticBitmapImage::Create(std::move(image));
++}
++
++}  // namespace blink::davidium
+diff --git a/third_party/blink/renderer/core/svg/davidium_policy.h b/third_party/blink/renderer/core/svg/davidium_policy.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/svg/davidium_policy.h
+@@ -0,0 +1,83 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_SVG_DAVIDIUM_POLICY_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_SVG_DAVIDIUM_POLICY_H_
++
++#include <stdint.h>
++
++#include "base/containers/span.h"
++#include "base/memory/scoped_refptr.h"
++#include "third_party/blink/renderer/core/core_export.h"
++#include "ui/gfx/geometry/size.h"
++
++// davidium's Tor Browser style web content policy.
++//
++// The decisions live in one place so the hooks in Blink stay one-liners:
++//  * security levels (SVG / MathML), see SecurityLevel()
++//  * canvas read-back protection, see IsCanvasExtractionBlocked()
++//
++// This file sits in core/svg because that directory has its own build.gni and
++// DEPS; the functions are used from core/dom, core/html/canvas and modules/.
++
++namespace blink {
++
++class Document;
++class ExecutionContext;
++class KURL;
++class StaticBitmapImage;
++
++namespace davidium {
++
++// Security levels, same numbering as davidium.h in chrome/browser/davidium:
++// 0 Standard, 1 Safer, 2 Safest. Tor Browser calls them "Standard", "Safer"
++// and "Safest" too (SecurityLevel.sys.mjs, kSecuritySettings columns 4, 2/3
++// and 1).
++inline constexpr int kSecurityLevelStandard = 0;
++inline constexpr int kSecurityLevelSafer = 1;
++inline constexpr int kSecurityLevelSafest = 2;
++
++// The level of this renderer process, from --davidium-security-level=N, which
++// the browser appends to every renderer command line
++// (AppendFingerprintingRendererSwitches). Missing or invalid means Standard
++// here (unit tests, other process types); the browser always sends the switch
++// to real renderers and clamps a bad pref to Safest before doing so.
++CORE_EXPORT int SecurityLevel();
++
++// True for documents of the browser's own UI and of extensions. Tor Browser
++// exempts the system principal, chrome:, resource: and add-on principals from
++// its web content restrictions (CanvasUtils.cpp IsUnrestrictedPrincipal,
++// nsNameSpaceManager.cpp aInChromeDoc); this is the Chromium equivalent.
++CORE_EXPORT bool IsPrivilegedUrl(const KURL& url);
++CORE_EXPORT bool IsPrivilegedContext(const ExecutionContext* context);
++
++// Tor Browser pref mathml.disabled (Safer and Safest) and svg.disabled
++// (Safest): elements in those namespaces are created as plain elements, not
++// MathMLElement / SVGElement, so nothing is rendered as math or vector
++// graphics.
++CORE_EXPORT bool IsMathMLDisabled(const Document& document);
++CORE_EXPORT bool IsSVGDisabled(const Document& document);
++// The same for an SVG image (<img>, CSS image, ...) loaded from `image_url`.
++CORE_EXPORT bool IsSVGImageDisabled(const KURL& image_url);
++
++// Tor Browser RFP targets CanvasImageExtractionPrompt,
++// CanvasExtractionBeforeUserInputIsBlocked and
++// CanvasExtractionFromThirdPartiesIsBlocked (RFPTargets.inc): web content
++// cannot read canvas pixels back. True means: return placeholder data instead
++// of the real pixels. `context` may be null (then it is blocked).
++CORE_EXPORT bool IsCanvasExtractionBlocked(const ExecutionContext* context);
++
++// nsRFPService / GeneratePlaceholderCanvasData.h: the placeholder is 32 random
++// bytes repeated over the whole buffer.
++CORE_EXPORT void FillCanvasPlaceholder(base::span<uint8_t> buffer);
++
++// An unaccelerated RGBA image of `size` filled by FillCanvasPlaceholder().
++// Null if the size is empty or the memory cannot be allocated.
++CORE_EXPORT scoped_refptr<StaticBitmapImage> CreateCanvasPlaceholderImage(
++    const gfx::Size& size);
++
++}  // namespace davidium
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_SVG_DAVIDIUM_POLICY_H_
+diff --git a/third_party/blink/renderer/core/svg/graphics/svg_image.cc b/third_party/blink/renderer/core/svg/graphics/svg_image.cc
+--- a/third_party/blink/renderer/core/svg/graphics/svg_image.cc
++++ b/third_party/blink/renderer/core/svg/graphics/svg_image.cc
+@@ -25,6 +25,8 @@
+  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
++#include "third_party/blink/renderer/core/loader/resource/image_resource_content.h"
++#include "third_party/blink/renderer/core/svg/davidium_policy.h"
+ #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
+ 
+ #include "base/check.h"
+@@ -898,6 +900,19 @@ Image::SizeAvailability SVGImage::DataChanged(bool all_data_received) {
+ 
+   SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Blink.SVGImage.DataChanged");
+ 
++  // davidium: with SVG disabled (security level Safest) SVG images do not
++  // decode either, as in Tor Browser where "svg.disabled" also covers the
++  // documents of SVG images (SecurityLevel.sys.mjs, kSecuritySettings). The
++  // observer is the ImageResourceContent that owns this image (see
++  // ImageResourceContent::CreateImage); images decoded without an observer
++  // come from browser code and are left alone.
++  if (ImageObserver* observer = GetImageObserver()) {
++    if (davidium::IsSVGImageDisabled(
++            static_cast<ImageResourceContent*>(observer)->Url())) {
++      return kSizeUnavailable;
++    }
++  }
++
+   CHECK(!document_host_);
+   chrome_client_ = MakeGarbageCollected<SVGImageChromeClient>(this);
+   chrome_client_->InitAnimationTimer(
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3312,6 +3312,17 @@
+     {
+       name: "FingerprintingCanvasImageDataNoise",
+     },
++    {
++      // Tor Browser RFPTargets.inc CanvasRandomization/CanvasImageExtractionPrompt: canvas extraction returns a random placeholder for web content.
++      name: "DavidiumCanvasExtractionProtection",
++      status: "stable",
++    },
++    {
++      // Tor Browser RFPTargets.inc DeviceSensors: no sensor data is reported.
++      // Covers the Generic Sensor classes and the device orientation/motion
++      // events.
++      name: "DavidiumExposeSensors",
++    },
+     {
+       name: "Fledge",
+       public: true,
