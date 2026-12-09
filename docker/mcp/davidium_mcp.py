@@ -96,7 +96,326 @@ class JsonRpcError(Exception):
         self.message = message
 
 
-@@BLOCK@@# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# The browser process and its private DevTools pipe.
+# ---------------------------------------------------------------------------
+
+# Chromium's --remote-debugging-pipe reads commands from this descriptor and
+# writes replies and events to the next one (content/browser/devtools/
+# devtools_agent_host_impl.cc: kReadFD = 3, kWriteFD = 4).
+BROWSER_READ_FD = 3
+BROWSER_WRITE_FD = 4
+
+# Browser switches that would open a DevTools endpoint other than our pipe.
+# Any of them would give other local processes the control this launcher keeps
+# private, so they are refused.
+FORBIDDEN_BROWSER_SWITCHES = ('remote-debugging-port', 'remote-debugging-address',
+                              'remote-debugging-pipe', 'remote-debugging-io-pipes')
+
+AUTOMATION_FEATURE = 'AutomationControlled'
+NO_TOR_SWITCH = 'davidium-no-tor'
+TOR_ENV_VAR = 'DAVIDIUM_TOR'
+
+
+def _switch_name(argument):
+    """The name of a Chromium switch given as --name or --name=value, else None."""
+    if not argument.startswith('-') or argument == '-':
+        return None
+    return argument.lstrip('-').split('=', 1)[0]
+
+
+def _switches(browser_args):
+    """(name, argument) of each switch. Chromium stops reading switches at a bare --."""
+    for argument in browser_args:
+        if argument == '--':
+            return
+        name = _switch_name(argument)
+        if name:
+            yield name, argument
+
+
+def check_browser_args(browser_args):
+    """Raises McpError if an argument would open a DevTools endpoint of its own."""
+    for name, argument in _switches(browser_args):
+        if name in FORBIDDEN_BROWSER_SWITCHES:
+            raise McpError(f'{argument}: not allowed, this program owns the DevTools pipe')
+
+
+def is_direct_mode(browser_args, environ=None):
+    """True only if the browser will run in its explicit direct (no-Tor) mode.
+
+    The browser turns that mode on for --davidium-no-tor or for DAVIDIUM_TOR set
+    to exactly "0" (patches/davidium/no-tor-mode.patch). This is the same test,
+    so what the server reports is what the browser does.
+    """
+    environ = os.environ if environ is None else environ
+    if environ.get(TOR_ENV_VAR) == '0':
+        return True
+    return any(name == NO_TOR_SWITCH for name, _ in _switches(browser_args))
+
+
+def browser_command_line(browser_args):
+    """The arguments the browser is started with.
+
+    --remote-debugging-pipe makes Chromium mark the browser as automation controlled:
+    navigator.webdriver becomes true, which tells every site that a program drives
+    this browser, and makes it stand out from other davidium users. Turning the Blink
+    feature off again keeps navigator.webdriver false, as in a browser nobody drives.
+    A --disable-blink-features the caller gave is kept and extended.
+    """
+    args = list(browser_args)
+    last = None
+    for index, argument in enumerate(args):
+        if argument == '--':
+            break
+        if _switch_name(argument) == 'disable-blink-features' and '=' in argument:
+            last = index
+    if last is None:
+        return [f'--disable-blink-features={AUTOMATION_FEATURE}'] + args
+    value = args[last].split('=', 1)[1]
+    if AUTOMATION_FEATURE not in value.split(','):
+        args[last] = args[last] + (',' if value else '') + AUTOMATION_FEATURE
+    return args
+
+
+def user_data_dir_from_args(browser_args):
+    """The --user-data-dir=DIR given among the browser arguments, or None."""
+    found = None
+    for name, argument in _switches(browser_args):
+        if name == 'user-data-dir' and '=' in argument:
+            found = argument.split('=', 1)[1]
+    return found or None
+
+
+def _move_above_stdio(descriptor):
+    """Moves a descriptor out of the low numbers the browser's pipe ends will use."""
+    moved = fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, 10)
+    os.close(descriptor)
+    return moved
+
+
+def _inheritable_descriptors():
+    """Open descriptors above stderr that a child would inherit."""
+    found = []
+    try:
+        names = os.listdir('/proc/self/fd')
+    except OSError:
+        return found
+    for name in names:
+        descriptor = int(name)
+        if descriptor <= 2:
+            continue
+        try:
+            if os.get_inheritable(descriptor):
+                found.append(descriptor)
+        except OSError:
+            pass  # The descriptor used for this listing.
+    return found
+
+
+class Browser:
+    """The browser process, started by this program with a private DevTools pipe.
+
+    The browser gets the read end of one pipe as descriptor 3 and the write end
+    of another as descriptor 4. Everything else it inherits is closed, so no
+    other process holds the other ends. The ends kept here are `read_fd` (replies
+    and events from the browser) and `write_fd` (commands to it).
+    """
+
+    def __init__(self, path, browser_args):
+        self.path = path
+        self.exited = threading.Event()
+        self.status = None  # The exit code, or 128 + signal, once exited.
+        to_browser_read, self.write_fd = os.pipe()
+        self.read_fd, from_browser_write = os.pipe()
+        to_browser_read = _move_above_stdio(to_browser_read)
+        from_browser_write = _move_above_stdio(from_browser_write)
+        actions = [
+            # The browser never reads our stdin, and its stdout would corrupt the
+            # MCP stdio transport, which uses ours.
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, 2, 1),
+        ]
+        actions += [(os.POSIX_SPAWN_CLOSE, descriptor) for descriptor in _inheritable_descriptors()
+                    if descriptor not in (to_browser_read, from_browser_write)]
+        actions += [
+            (os.POSIX_SPAWN_DUP2, to_browser_read, BROWSER_READ_FD),
+            (os.POSIX_SPAWN_DUP2, from_browser_write, BROWSER_WRITE_FD),
+        ]
+        argv = [path, '--remote-debugging-pipe'] + list(browser_args)
+        try:
+            # setpgroup=0 puts the browser in its own process group, so that it can be
+            # stopped together with the helpers it starts.
+            self.pid = os.posix_spawn(path, argv, os.environ, file_actions=actions, setpgroup=0)
+        except OSError as error:
+            for descriptor in (self.read_fd, self.write_fd):
+                os.close(descriptor)
+            raise McpError(f'could not start {path}: {error}') from error
+        finally:
+            os.close(to_browser_read)
+            os.close(from_browser_write)
+        threading.Thread(target=self._wait, daemon=True).start()
+
+    def _wait(self):
+        while True:
+            try:
+                _, status = os.waitpid(self.pid, 0)
+                break
+            except InterruptedError:
+                continue
+            except ChildProcessError:
+                status = 0  # Already reaped elsewhere.
+                break
+        self.status = os.waitstatus_to_exitcode(status)
+        if self.status < 0:
+            self.status = 128 - self.status
+        # Helpers the browser left behind (its process group is its own).
+        try:
+            os.killpg(self.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        self.exited.set()
+
+    def stop(self, grace=15):
+        """Asks the browser to quit, and kills it if it has not after `grace` seconds."""
+        if not self.exited.is_set():
+            try:
+                os.kill(self.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            if not self.exited.wait(grace):
+                try:
+                    os.killpg(self.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                self.exited.wait(5)
+        for descriptor in (self.write_fd, self.read_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# DevTools protocol client, over the pipe.
+# ---------------------------------------------------------------------------
+
+
+class Cdp:
+    """Sends DevTools commands over the pipe and matches the replies.
+
+    Every message is one JSON object ended by a NUL byte, in both directions.
+    Sessions are flattened: a message for a tab carries its sessionId and goes
+    through the same pipe as everything else.
+    """
+
+    def __init__(self, read_fd, write_fd, on_close=None):
+        self._read_fd = read_fd
+        self._write_fd = write_fd
+        self._on_close = on_close
+        self._next_id = 0
+        self._pending = {}
+        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._session_lock = threading.Lock()
+        self._sessions = {}  # targetId -> sessionId
+        self._closed = False
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _dispatch(self, message):
+        call_id = message.get('id')
+        if call_id is not None:
+            # Ids are unique over the whole pipe, whichever session a reply is from.
+            slot = self._pending.pop(call_id, None)
+            if slot is not None:
+                slot['reply'] = message
+                slot['event'].set()
+        elif message.get('method') == 'Target.detachedFromTarget':
+            gone = (message.get('params') or {}).get('sessionId')
+            for target, session in list(self._sessions.items()):
+                if session == gone:
+                    self._sessions.pop(target, None)
+
+    def _reader(self):
+        buffer = b''
+        try:
+            while True:
+                chunk = os.read(self._read_fd, 1 << 20)
+                if not chunk:
+                    break
+                buffer += chunk
+                while b'\0' in buffer:
+                    raw, buffer = buffer.split(b'\0', 1)
+                    try:
+                        message = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(message, dict):
+                        self._dispatch(message)
+        except OSError:
+            pass
+        finally:
+            with self._lock:
+                self._closed = True
+                pending, self._pending = self._pending, {}
+            for slot in pending.values():
+                slot['reply'] = {'error': {'message': 'browser connection lost'}}
+                slot['event'].set()
+            if self._on_close:
+                self._on_close()
+
+    def _send(self, message):
+        data = json.dumps(message).encode() + b'\0'
+        with self._send_lock:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(self._write_fd, view):]
+
+    def call(self, method, params=None, session=None, timeout=30):
+        with self._lock:
+            if self._closed:
+                raise McpError('the browser has exited')
+            self._next_id += 1
+            call_id = self._next_id
+            slot = {'event': threading.Event(), 'reply': None}
+            self._pending[call_id] = slot
+        request = {'id': call_id, 'method': method, 'params': params or {}}
+        if session:
+            request['sessionId'] = session
+        try:
+            self._send(request)
+        except OSError as error:
+            self._pending.pop(call_id, None)
+            raise McpError(f'could not talk to the browser: {error}') from error
+        if not slot['event'].wait(timeout):
+            self._pending.pop(call_id, None)
+            raise McpError(f'{method} timed out after {timeout}s')
+        reply = slot['reply']
+        if 'error' in reply:
+            raise McpError(f"{method}: {reply['error'].get('message', reply['error'])}")
+        return reply.get('result', {})
+
+    def session_for(self, target_id):
+        with self._session_lock:
+            session = self._sessions.get(target_id)
+            if session:
+                return session
+            result = self.call('Target.attachToTarget', {'targetId': target_id, 'flatten': True})
+            session = result['sessionId']
+            self._sessions[target_id] = session
+            return session
+
+    def on_target(self, target_id, method, params=None, timeout=30):
+        session = self.session_for(target_id)
+        try:
+            return self.call(method, params, session=session, timeout=timeout)
+        except McpError as error:
+            if 'session' in str(error).lower() or 'not found' in str(error).lower():
+                self._sessions.pop(target_id, None)
+            raise
+
+
+# ---------------------------------------------------------------------------
 # Page scripts.
 # ---------------------------------------------------------------------------
 
@@ -800,7 +1119,7 @@ def make_http_handler(mcp, token, extra_hosts):
 def serve_http(mcp, host, port, token, extra_hosts):
     server = http.server.ThreadingHTTPServer((host, port), make_http_handler(mcp, token, extra_hosts))
     server.daemon_threads = True
-    sys.stderr.write(f'davidium-mcp: listening on http://{host}:{port}/mcp\n')
+    sys.stderr.write(f'davidium-mcp: listening on http://{host}:{server.server_address[1]}/mcp\n')
     server.serve_forever()
 
 
@@ -815,60 +1134,117 @@ def serve_stdio(mcp):
             sys.stdout.flush()
 
 
-def watch_parent(pid):
+def split_arguments(argv):
+    """Splits the command line at the first --: (server arguments, browser arguments)."""
+    if '--' in argv:
+        index = argv.index('--')
+        return argv[:index], argv[index + 1:]
+    return argv, []
 
-    def run():
-        while True:
-            time.sleep(2)
-            try:
-                os.kill(pid, 0)
-            except OSError:
-                os._exit(0)  # pylint: disable=protected-access
 
-    threading.Thread(target=run, daemon=True).start()
+def find_browser(name):
+    """The path of the browser executable, or None."""
+    if os.sep not in name:
+        name = shutil.which(name) or name
+    if os.path.isfile(name) and os.access(name, os.X_OK):
+        return os.path.abspath(name)
+    return None
+
+
+def run(args, browser_path, browser_args):
+    """Starts the browser, serves MCP until either side ends, then stops the browser.
+
+    Returns the exit status: the browser's if it ended by itself, else 0.
+    """
+    try:
+        browser = Browser(browser_path, browser_command_line(browser_args))
+    except McpError as error:
+        sys.stderr.write(f'davidium-mcp: {error}\n')
+        return 1
+    lost = threading.Event()
+    cdp = Cdp(browser.read_fd, browser.write_fd, on_close=lost.set)
+    user_data_dir = args.user_data_dir or user_data_dir_from_args(browser_args)
+    tor_log = args.tor_log
+    if not tor_log and user_data_dir:
+        tor_log = os.path.join(user_data_dir, 'davidium', 'tor', 'notice.log')
+    mcp = McpServer(
+        Tools(cdp, user_data_dir, tor_log, is_direct_mode(browser_args)), args.read_only)
+
+    def on_signal(signum, _frame):
+        raise SystemExit(0)
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, on_signal)
+
+    def watch():
+        # The browser ended (or closed its end of the pipe and did not end): stop serving.
+        lost_since = None
+        while not browser.exited.wait(0.5):
+            if lost.is_set():
+                lost_since = lost_since or time.monotonic()
+                if time.monotonic() - lost_since > 10:
+                    break
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        if args.transport == 'stdio':
+            serve_stdio(mcp)
+        else:
+            token = load_or_create_token(args.token_file)
+            serve_http(mcp, args.host, args.port, token, set(args.allow_host))
+    except SystemExit:
+        pass
+    finally:
+        # The watcher signals this process once the browser is gone, and stopping the
+        # browser makes it so: ignore signals while shutting down.
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signum, signal.SIG_IGN)
+        ended_by_itself = browser.exited.is_set()
+        browser.stop()
+    if ended_by_itself and browser.status is not None:
+        sys.stderr.write(f'davidium-mcp: the browser exited with status {browser.status}\n')
+        return browser.status
+    return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    server_args, browser_args = split_arguments(sys.argv[1:] if argv is None else list(argv))
+    parser = argparse.ArgumentParser(
+        usage='%(prog)s --browser PATH [options] [-- browser arguments]',
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--browser', required=True, help='the davidium browser executable to start')
     parser.add_argument('--transport', choices=('http', 'stdio'), default='http')
     parser.add_argument('--host', default='127.0.0.1', help='HTTP bind address')
     parser.add_argument('--port', type=int, default=9251, help='HTTP port')
     parser.add_argument('--allow-host', action='append', default=[],
                         help='extra Host header value to accept (for port publishing)')
     parser.add_argument('--token-file', help='bearer token file; created if missing (HTTP only)')
-    parser.add_argument('--cdp-port', type=int, help='browser DevTools port')
-    parser.add_argument('--devtools-active-port-file',
-                        help='Chromium DevToolsActivePort file (alternative to --cdp-port)')
-    parser.add_argument('--user-data-dir', help='browser profile dir, for davidium_status')
-    parser.add_argument('--tor-log', help='Tor notice log, for davidium_status')
-    parser.add_argument('--direct', action='store_true',
-                        help='the browser runs in its explicit direct (no-Tor) mode: report '
-                        'network "direct" and refuse the Tor tools. Off by default; Tor is the '
-                        'default. This does not make the browser connect directly.')
+    parser.add_argument('--user-data-dir',
+                        help='browser profile dir: passed to the browser, and read for '
+                        'davidium_status. Or give --user-data-dir=DIR after --.')
+    parser.add_argument('--tor-log', help='Tor notice log, for davidium_status (default: '
+                        '<user-data-dir>/davidium/tor/notice.log)')
     parser.add_argument('--read-only', action='store_true', help='offer only tools that cannot change anything')
-    parser.add_argument('--parent-pid', type=int, help='exit when this process exits')
-    args = parser.parse_args(argv)
+    args = parser.parse_args(server_args)
 
-    if args.cdp_port:
-        discover = discover_from_port(args.cdp_port)
-    elif args.devtools_active_port_file:
-        discover = discover_from_file(args.devtools_active_port_file)
-    else:
-        parser.error('give --cdp-port or --devtools-active-port-file')
-    if args.parent_pid:
-        watch_parent(args.parent_pid)
-
-    mcp = McpServer(
-        Tools(Cdp(discover), args.user_data_dir, args.tor_log, args.direct), args.read_only)
-    if args.transport == 'stdio':
-        serve_stdio(mcp)
-        return 0
-    if not args.token_file:
+    if args.transport == 'http' and not args.token_file:
         parser.error('--token-file is required for the HTTP transport')
-    token = load_or_create_token(args.token_file)
-    serve_http(mcp, args.host, args.port, token, set(args.allow_host))
-    return 0
+    browser_path = find_browser(args.browser)
+    if not browser_path:
+        parser.error(f'--browser {args.browser}: not an executable file')
+    try:
+        check_browser_args(browser_args)
+    except McpError as error:
+        parser.error(str(error))
+    if args.user_data_dir:
+        given = user_data_dir_from_args(browser_args)
+        if given and os.path.abspath(given) != os.path.abspath(args.user_data_dir):
+            parser.error('--user-data-dir and a --user-data-dir=... browser argument differ')
+        if not given:
+            browser_args = [f'--user-data-dir={args.user_data_dir}'] + browser_args
+    return run(args, browser_path, browser_args)
 
 
 if __name__ == '__main__':

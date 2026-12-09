@@ -1,0 +1,845 @@
+# Renderer fingerprinting values (screen, window, devicePixelRatio, media queries, navigator, time zone, locale, timer precision) pinned to what Tor Browser 16.0 reports with resistFingerprinting, so every davidium user looks the same.
+diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.cc
+--- a/content/renderer/renderer_main.cc
++++ b/content/renderer/renderer_main.cc
+@@ -181,6 +181,15 @@ int RendererMain(MainFunctionParams parameters) {
+   chromeos::system::EnableCoreSchedulingIfAvailable();
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++  // davidium: every page sees the same Intl default locale, "en-US", whatever
++  // the browser or system language is (Tor Browser spoofs the JS locale with
++  // RFPTarget::JSLocale: toolkit/components/resistfingerprinting/
++  // nsRFPService.cpp, nsRFPService::GetSpoofedJSLocale() returns "en-US").
++  // V8 reads the ICU default locale when an isolate is created, which happens
++  // after this point. Date string formatting follows the same default.
++  base::i18n::SetDefaultIcuLocale(base::i18n::DefaultIcuLocaleSetterKey(),
++                                  base::i18n::GetKnownLanguageTag("en-US"));
++
+   InitializeSkia();
+ 
+ #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)
+diff --git a/third_party/blink/renderer/core/css/media_query_evaluator.cc b/third_party/blink/renderer/core/css/media_query_evaluator.cc
+--- a/third_party/blink/renderer/core/css/media_query_evaluator.cc
++++ b/third_party/blink/renderer/core/css/media_query_evaluator.cc
+@@ -556,7 +556,10 @@ static bool EvalResolution(const MediaQueryExpValue& value,
+   // media type of the query will either be "print" or "all".
+   if (EqualIgnoringAsciiCase(media_values.MediaType(),
+                              media_type_names::kScreen)) {
+-    actual_resolution = ClampTo<float>(media_values.DevicePixelRatio());
++    // davidium: spoofed to match Tor Browser, see
++    // MediaValues::CalculateWebExposedDevicePixelRatio().
++    actual_resolution =
++        ClampTo<float>(media_values.WebExposedDevicePixelRatio());
+   } else if (EqualIgnoringAsciiCase(media_values.MediaType(),
+                                     media_type_names::kPrint)) {
+     // The resolution of images while printing should not depend on the DPI
+diff --git a/third_party/blink/renderer/core/css/media_values.cc b/third_party/blink/renderer/core/css/media_values.cc
+--- a/third_party/blink/renderer/core/css/media_values.cc
++++ b/third_party/blink/renderer/core/css/media_values.cc
+@@ -164,6 +164,12 @@ double MediaValues::CalculateDynamicViewportHeight(LocalFrame* frame) {
+ 
+ int MediaValues::CalculateDeviceWidth(LocalFrame* frame) {
+   DCHECK(frame && frame->View() && frame->GetSettings() && frame->GetPage());
++  // davidium: Tor Browser's device-width is the top window's inner width
++  // (layout/style/nsMediaFeatures.cpp, GetDeviceSize,
++  // RFPTarget::CSSDeviceSize).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return frame->TopInnerSizeForWebExposedValues().width();
++  }
+   const display::ScreenInfo& screen_info =
+       frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
+   int device_width = screen_info.rect.width();
+@@ -176,6 +182,10 @@ int MediaValues::CalculateDeviceWidth(LocalFrame* frame) {
+ 
+ int MediaValues::CalculateDeviceHeight(LocalFrame* frame) {
+   DCHECK(frame && frame->View() && frame->GetSettings() && frame->GetPage());
++  // davidium: see CalculateDeviceWidth().
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return frame->TopInnerSizeForWebExposedValues().height();
++  }
+   const display::ScreenInfo& screen_info =
+       frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
+   int device_height = screen_info.rect.height();
+@@ -196,9 +206,25 @@ float MediaValues::CalculateDevicePixelRatio(LocalFrame* frame) {
+   return frame->DevicePixelRatio();
+ }
+ 
++float MediaValues::CalculateWebExposedDevicePixelRatio(LocalFrame* frame) {
++  // davidium: the resolution and -webkit-device-pixel-ratio media features
++  // report the same spoofed value as window.devicePixelRatio (Tor Browser:
++  // layout/style/nsMediaFeatures.cpp, Gecko_MediaFeatures_GetResolution,
++  // RFPTarget::CSSResolution). The real ratio stays in
++  // CalculateDevicePixelRatio() because image source selection (srcset) and
++  // the preload scanner must keep agreeing with each other.
++  return static_cast<float>(frame->WebExposedDevicePixelRatio());
++}
++
+ bool MediaValues::CalculateDeviceSupportsHDR(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetPage());
++  // davidium: Tor Browser reports standard dynamic range (layout/style/
++  // nsMediaFeatures.cpp, Gecko_MediaFeatures_DynamicRange and
++  // Gecko_MediaFeatures_VideoDynamicRange, RFPTarget::CSSVideoDynamicRange).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
+   return frame->GetPage()
+       ->GetChromeClient()
+       .GetScreenInfo(*frame)
+@@ -208,6 +234,12 @@ bool MediaValues::CalculateDeviceSupportsHDR(LocalFrame* frame) {
+ int MediaValues::CalculateColorBitsPerComponent(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetPage());
++  // davidium: Tor Browser uses a depth of 24, i.e. 8 bits per component
++  // (layout/style/nsMediaFeatures.cpp, Gecko_MediaFeatures_GetColorDepth,
++  // RFPTarget::CSSColorInfo).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return 8;
++  }
+   const display::ScreenInfo& screen_info =
+       frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
+   if (screen_info.is_monochrome) {
+@@ -219,6 +251,9 @@ int MediaValues::CalculateColorBitsPerComponent(LocalFrame* frame) {
+ int MediaValues::CalculateMonochromeBitsPerComponent(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetPage());
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return 0;
++  }
+   const display::ScreenInfo& screen_info =
+       frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
+   if (!screen_info.is_monochrome) {
+@@ -230,6 +265,12 @@ int MediaValues::CalculateMonochromeBitsPerComponent(LocalFrame* frame) {
+ bool MediaValues::CalculateInvertedColors(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetSettings());
++  // davidium: Tor Browser reports no inverted colors (layout/style/
++  // nsMediaFeatures.cpp, Gecko_MediaFeatures_InvertedColors,
++  // RFPTarget::CSSInvertedColors).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
+   return frame->GetSettings()->GetInvertedColors();
+ }
+ 
+@@ -353,12 +394,22 @@ mojom::blink::PointerType MediaValues::CalculatePrimaryPointerType(
+     LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetSettings());
++  // davidium: Tor Browser reports a fine pointer with hover on desktop
++  // (layout/style/nsMediaFeatures.cpp, GetPointerCapabilities,
++  // RFPTarget::CSSPointerCapabilities); this covers the four pointer and hover
++  // features below.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return mojom::blink::PointerType::kPointerFineType;
++  }
+   return frame->GetSettings()->GetPrimaryPointerType();
+ }
+ 
+ int MediaValues::CalculateAvailablePointerTypes(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetSettings());
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return ui::POINTER_TYPE_FINE;
++  }
+   return frame->GetSettings()->GetAvailablePointerTypes();
+ }
+ 
+@@ -366,6 +417,9 @@ mojom::blink::HoverType MediaValues::CalculatePrimaryHoverType(
+     LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetSettings());
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return mojom::blink::HoverType::kHoverHoverType;
++  }
+   return frame->GetSettings()->GetPrimaryHoverType();
+ }
+ 
+@@ -379,6 +433,9 @@ MediaValues::CalculateOutputDeviceUpdateAbilityType(LocalFrame* frame) {
+ int MediaValues::CalculateAvailableHoverTypes(LocalFrame* frame) {
+   DCHECK(frame);
+   DCHECK(frame->GetSettings());
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return ui::HOVER_TYPE_HOVER;
++  }
+   return frame->GetSettings()->GetAvailableHoverTypes();
+ }
+ 
+@@ -389,8 +446,16 @@ ColorSpaceGamut MediaValues::CalculateColorGamut(LocalFrame* frame) {
+       frame->GetPage()->GetMediaFeatureOverrides();
+   std::optional<ColorSpaceGamut> override_value =
+       overrides ? overrides->GetColorGamut() : std::nullopt;
+-  return override_value.value_or(color_space_utilities::GetColorSpaceGamut(
+-      frame->GetPage()->GetChromeClient().GetScreenInfo(*frame)));
++  if (override_value.has_value()) {
++    return override_value.value();
++  }
++  // davidium: Tor Browser reports sRGB (layout/style/nsMediaFeatures.cpp,
++  // Gecko_MediaFeatures_ColorGamut, RFPTarget::CSSColorInfo).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return ColorSpaceGamut::SRGB;
++  }
++  return color_space_utilities::GetColorSpaceGamut(
++      frame->GetPage()->GetChromeClient().GetScreenInfo(*frame));
+ }
+ 
+ mojom::blink::PreferredColorScheme MediaValues::CalculatePreferredColorScheme(
+@@ -407,6 +472,13 @@ mojom::blink::PreferredColorScheme MediaValues::CalculatePreferredColorScheme(
+     return override_value.value();
+   }
+ 
++  // davidium: Tor Browser always reports the light scheme
++  // (dom/base/Document.cpp, Document::PreferredColorScheme,
++  // RFPTarget::CSSPrefersColorScheme). DevTools emulation above still wins.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return mojom::blink::PreferredColorScheme::kLight;
++  }
++
+   const PreferenceOverrides* preference_overrides =
+       frame->GetPage()->GetPreferenceOverrides();
+   std::optional<mojom::blink::PreferredColorScheme> preference_override_value =
+@@ -429,6 +501,13 @@ mojom::blink::PreferredContrast MediaValues::CalculatePreferredContrast(
+     return override_value.value();
+   }
+ 
++  // davidium: Tor Browser reports no preference (layout/style/
++  // nsMediaFeatures.cpp, Gecko_MediaFeatures_PrefersContrast,
++  // RFPTarget::CSSPrefersContrast).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return mojom::blink::PreferredContrast::kNoPreference;
++  }
++
+   const PreferenceOverrides* preference_overrides =
+       frame->GetPage()->GetPreferenceOverrides();
+   std::optional<mojom::blink::PreferredContrast> preference_override_value =
+@@ -449,6 +528,13 @@ bool MediaValues::CalculatePrefersReducedMotion(LocalFrame* frame) {
+     return override_value.value();
+   }
+ 
++  // davidium: Tor Browser reports no preference (layout/style/
++  // nsMediaFeatures.cpp, Gecko_MediaFeatures_PrefersReducedMotion,
++  // RFPTarget::CSSPrefersReducedMotion).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
++
+   const PreferenceOverrides* preference_overrides =
+       frame->GetPage()->GetPreferenceOverrides();
+   std::optional<bool> preference_override_value =
+@@ -469,6 +555,11 @@ bool MediaValues::CalculatePrefersReducedData(LocalFrame* frame) {
+     return override_value.value();
+   }
+ 
++  // davidium: Firefox has no prefers-reduced-data; report no preference.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
++
+   const PreferenceOverrides* preference_overrides =
+       frame->GetPage()->GetPreferenceOverrides();
+   std::optional<bool> preference_override_value =
+@@ -489,6 +580,13 @@ bool MediaValues::CalculatePrefersReducedTransparency(LocalFrame* frame) {
+     return override_value.value();
+   }
+ 
++  // davidium: Tor Browser reports no preference (layout/style/
++  // nsMediaFeatures.cpp, Gecko_MediaFeatures_PrefersReducedTransparency,
++  // RFPTarget::CSSPrefersReducedTransparency).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
++
+   const PreferenceOverrides* preference_overrides =
+       frame->GetPage()->GetPreferenceOverrides();
+   std::optional<bool> preference_override_value =
+diff --git a/third_party/blink/renderer/core/css/media_values.h b/third_party/blink/renderer/core/css/media_values.h
+--- a/third_party/blink/renderer/core/css/media_values.h
++++ b/third_party/blink/renderer/core/css/media_values.h
+@@ -68,6 +68,11 @@ class CORE_EXPORT MediaValues : public GarbageCollected<MediaValues>,
+   virtual int DeviceWidth() const = 0;
+   virtual int DeviceHeight() const = 0;
+   virtual float DevicePixelRatio() const = 0;
++  // davidium: the value the resolution media features compare against, see
++  // MediaValues::CalculateWebExposedDevicePixelRatio().
++  virtual float WebExposedDevicePixelRatio() const {
++    return DevicePixelRatio();
++  }
+   virtual bool DeviceSupportsHDR() const = 0;
+   virtual int ColorBitsPerComponent() const = 0;
+   virtual int MonochromeBitsPerComponent() const = 0;
+@@ -231,6 +236,7 @@ class CORE_EXPORT MediaValues : public GarbageCollected<MediaValues>,
+   static int CalculateDeviceHeight(LocalFrame*);
+   static bool CalculateStrictMode(LocalFrame*);
+   static float CalculateDevicePixelRatio(LocalFrame*);
++  static float CalculateWebExposedDevicePixelRatio(LocalFrame*);
+   static bool CalculateDeviceSupportsHDR(LocalFrame*);
+   static int CalculateColorBitsPerComponent(LocalFrame*);
+   static int CalculateMonochromeBitsPerComponent(LocalFrame*);
+diff --git a/third_party/blink/renderer/core/css/media_values_cached.cc b/third_party/blink/renderer/core/css/media_values_cached.cc
+--- a/third_party/blink/renderer/core/css/media_values_cached.cc
++++ b/third_party/blink/renderer/core/css/media_values_cached.cc
+@@ -39,6 +39,8 @@ MediaValuesCached::MediaValuesCachedData::MediaValuesCachedData(
+     device_width = MediaValues::CalculateDeviceWidth(frame);
+     device_height = MediaValues::CalculateDeviceHeight(frame);
+     device_pixel_ratio = MediaValues::CalculateDevicePixelRatio(frame);
++    web_exposed_device_pixel_ratio =
++        MediaValues::CalculateWebExposedDevicePixelRatio(frame);
+     device_supports_hdr = MediaValues::CalculateDeviceSupportsHDR(frame);
+     color_bits_per_component =
+         MediaValues::CalculateColorBitsPerComponent(frame);
+@@ -229,6 +231,12 @@ float MediaValuesCached::DevicePixelRatio() const {
+   return data_.device_pixel_ratio;
+ }
+ 
++float MediaValuesCached::WebExposedDevicePixelRatio() const {
++  return data_.web_exposed_device_pixel_ratio > 0
++             ? data_.web_exposed_device_pixel_ratio
++             : data_.device_pixel_ratio;
++}
++
+ bool MediaValuesCached::DeviceSupportsHDR() const {
+   return data_.device_supports_hdr;
+ }
+diff --git a/third_party/blink/renderer/core/css/media_values_cached.h b/third_party/blink/renderer/core/css/media_values_cached.h
+--- a/third_party/blink/renderer/core/css/media_values_cached.h
++++ b/third_party/blink/renderer/core/css/media_values_cached.h
+@@ -39,6 +39,8 @@ class CORE_EXPORT MediaValuesCached final : public MediaValues {
+     int device_width = 0;
+     int device_height = 0;
+     float device_pixel_ratio = 1.0;
++    // davidium: 0 means "same as device_pixel_ratio".
++    float web_exposed_device_pixel_ratio = 0;
+     bool device_supports_hdr = false;
+     int color_bits_per_component = 24;
+     int monochrome_bits_per_component = 0;
+@@ -97,6 +99,7 @@ class CORE_EXPORT MediaValuesCached final : public MediaValues {
+   int DeviceWidth() const override;
+   int DeviceHeight() const override;
+   float DevicePixelRatio() const override;
++  float WebExposedDevicePixelRatio() const override;
+   bool DeviceSupportsHDR() const override;
+   int ColorBitsPerComponent() const override;
+   int MonochromeBitsPerComponent() const override;
+diff --git a/third_party/blink/renderer/core/css/media_values_dynamic.cc b/third_party/blink/renderer/core/css/media_values_dynamic.cc
+--- a/third_party/blink/renderer/core/css/media_values_dynamic.cc
++++ b/third_party/blink/renderer/core/css/media_values_dynamic.cc
+@@ -180,6 +180,10 @@ float MediaValuesDynamic::DevicePixelRatio() const {
+   return CalculateDevicePixelRatio(frame_);
+ }
+ 
++float MediaValuesDynamic::WebExposedDevicePixelRatio() const {
++  return CalculateWebExposedDevicePixelRatio(frame_);
++}
++
+ bool MediaValuesDynamic::DeviceSupportsHDR() const {
+   return CalculateDeviceSupportsHDR(frame_);
+ }
+diff --git a/third_party/blink/renderer/core/css/media_values_dynamic.h b/third_party/blink/renderer/core/css/media_values_dynamic.h
+--- a/third_party/blink/renderer/core/css/media_values_dynamic.h
++++ b/third_party/blink/renderer/core/css/media_values_dynamic.h
+@@ -27,6 +27,7 @@ class CORE_EXPORT MediaValuesDynamic : public MediaValues {
+   int DeviceWidth() const override;
+   int DeviceHeight() const override;
+   float DevicePixelRatio() const override;
++  float WebExposedDevicePixelRatio() const override;
+   bool DeviceSupportsHDR() const override;
+   int ColorBitsPerComponent() const override;
+   int MonochromeBitsPerComponent() const override;
+diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
+--- a/third_party/blink/renderer/core/frame/local_dom_window.cc
++++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
+@@ -1705,6 +1705,13 @@ int LocalDOMWindow::outerHeight() const {
+     return innerHeight();
+   }
+ 
++  // davidium: Tor Browser reports the top window's inner size as the outer
++  // size (dom/base/nsGlobalWindowOuter.cpp, GetOuterSize, RFPTarget::
++  // WindowOuterSize).
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return frame->TopInnerSizeForWebExposedValues().height();
++  }
++
+   Page* page = frame->GetPage();
+   if (!page) {
+     return 0;
+@@ -1737,6 +1744,11 @@ int LocalDOMWindow::outerWidth() const {
+     return innerWidth();
+   }
+ 
++  // davidium: see outerHeight().
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return frame->TopInnerSizeForWebExposedValues().width();
++  }
++
+   Page* page = frame->GetPage();
+   if (!page) {
+     return 0;
+@@ -1813,6 +1825,13 @@ int LocalDOMWindow::screenX() const {
+     return 0;
+   }
+ 
++  // davidium: Tor Browser always reports (0, 0) for the window position
++  // (dom/base/nsGlobalWindowOuter.cpp, GetScreenXY, RFPTarget::WindowScreenXY).
++  // This also covers screenLeft.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return 0;
++  }
++
+   Page* page = frame->GetPage();
+   if (!page) {
+     return 0;
+@@ -1838,6 +1857,11 @@ int LocalDOMWindow::screenY() const {
+     return 0;
+   }
+ 
++  // davidium: see screenX(). This also covers screenTop.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return 0;
++  }
++
+   Page* page = frame->GetPage();
+   if (!page) {
+     return 0;
+@@ -1964,7 +1988,11 @@ double LocalDOMWindow::devicePixelRatio() const {
+     return 0.0;
+   }
+ 
+-  return GetFrame()->DevicePixelRatio();
++  // davidium: Tor Browser spoofs window.devicePixelRatio
++  // (dom/base/nsGlobalWindowInner.cpp, GetDevicePixelRatio, RFPTarget::
++  // WindowDevicePixelRatio; value from
++  // nsRFPService::GetDevicePixelRatioAtZoom).
++  return GetFrame()->WebExposedDevicePixelRatio();
+ }
+ 
+ ScriptPromise<ScrollResult> LocalDOMWindow::scrollBy(ScriptState* script_state,
+diff --git a/third_party/blink/renderer/core/frame/local_frame.cc b/third_party/blink/renderer/core/frame/local_frame.cc
+--- a/third_party/blink/renderer/core/frame/local_frame.cc
++++ b/third_party/blink/renderer/core/frame/local_frame.cc
+@@ -31,6 +31,7 @@
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdint>
+ #include <limits>
+ #include <memory>
+@@ -252,14 +253,17 @@
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/frame_scheduler.h"
+ #include "third_party/blink/renderer/platform/weborigin/scheme_registry.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/renderer/platform/wtf/casting.h"
+ #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_utf8_adaptor.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
++#include "ui/display/screen_info.h"
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/size.h"
+ #include "ui/gfx/geometry/transform.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -1944,6 +1948,87 @@ double LocalFrame::DevicePixelRatio() const {
+   return ratio;
+ }
+ 
++bool LocalFrame::ShouldSpoofWebExposedValues() const {
++  // Tor Browser applies resistFingerprinting to web content only; the system
++  // principal (browser UI) is exempt (callers of nsContentUtils::
++  // ShouldResistFingerprinting pass CallerType::System). The equivalent here
++  // is WebUI documents.
++  const LocalDOMWindow* window = DomWindow();
++  if (!window) {
++    return true;
++  }
++  const SecurityOrigin* origin = window->GetSecurityOrigin();
++  return !origin || !origin->IsWebUI();
++}
++
++gfx::Size LocalFrame::TopInnerSizeForWebExposedValues() const {
++  // Tor Browser: dom/base/nsScreen.cpp (GetTopWindowInnerRectForRFP),
++  // dom/base/nsGlobalWindowOuter.cpp (GetOuterSize): every frame, including
++  // cross-origin iframes, reports the inner size of the top window.
++  // This avoids forcing layout, since it can be reached from style
++  // resolution (media queries).
++  if (!ShouldSpoofWebExposedValues()) {
++    return gfx::Size();
++  }
++  const Frame& top = Tree().Top();
++  if (const auto* local_top = DynamicTo<LocalFrame>(&top)) {
++    LocalFrameView* view = local_top->View();
++    if (!view) {
++      return gfx::Size();
++    }
++    const gfx::Size size = view->Size();
++    return gfx::Size(
++        AdjustForAbsoluteZoom::AdjustInt(size.width(),
++                                         local_top->LayoutZoomFactor()),
++        AdjustForAbsoluteZoom::AdjustInt(size.height(),
++                                         local_top->LayoutZoomFactor()));
++  }
++  // The top frame lives in another process. The visible viewport size of the
++  // top-level widget is propagated to every local root's widget (see
++  // WebFrameWidgetImpl::UpdateVisualProperties), in physical pixels.
++  WebLocalFrameImpl* web_frame =
++      WebLocalFrameImpl::FromFrame(const_cast<LocalFrame*>(this));
++  WebFrameWidgetImpl* widget =
++      web_frame ? web_frame->LocalRootFrameWidget() : nullptr;
++  if (!widget) {
++    return gfx::Size();
++  }
++  const gfx::Size size = widget->VisibleViewportSize();
++  const float zoom = LayoutZoomFactor();
++  return gfx::Size(AdjustForAbsoluteZoom::AdjustInt(size.width(), zoom),
++                   AdjustForAbsoluteZoom::AdjustInt(size.height(), zoom));
++}
++
++double LocalFrame::WebExposedDevicePixelRatio() const {
++  if (!ShouldSpoofWebExposedValues() || !page_) {
++    return DevicePixelRatio();
++  }
++  // Tor Browser: toolkit/components/resistfingerprinting/nsRFPService.cpp,
++  // nsRFPService::GetDevicePixelRatioAtZoom() with
++  // GetDefaultPixelDensity() == 2.0, called from
++  // nsGlobalWindowInner::GetDevicePixelRatio and
++  // Gecko_MediaFeatures_GetResolution (layout/style/nsMediaFeatures.cpp).
++  // The result is 2.0 at 100% zoom whatever the screen, and follows the page
++  // zoom: Gecko works in integer app units (60 per CSS pixel), so the device
++  // pixel size is round(30 / zoom) app units. The system scale factor is
++  // divided out of the zoom, like Gecko divides out SystemZoomSettings.
++  const float device_scale_factor =
++      page_->GetChromeClient().GetScreenInfo(*const_cast<LocalFrame*>(this))
++          .device_scale_factor;
++  float zoom = LayoutZoomFactor();
++  if (device_scale_factor > 0) {
++    zoom /= device_scale_factor;
++  }
++  constexpr int kAppUnitsPerCSSPixel = 60;
++  constexpr float kDefaultPixelDensity = 2.0f;
++  constexpr float kUnzoomedAppUnits =
++      kAppUnitsPerCSSPixel / kDefaultPixelDensity;
++  const long app_units_per_dev_pixel =
++      zoom > 0 ? std::max(1L, std::lroundf(kUnzoomedAppUnits / zoom))
++               : std::lroundf(kUnzoomedAppUnits);
++  return static_cast<double>(kAppUnitsPerCSSPixel) / app_units_per_dev_pixel;
++}
++
+ String LocalFrame::SelectedText() const {
+   return Selection().SelectedText();
+ }
+diff --git a/third_party/blink/renderer/core/frame/local_frame.h b/third_party/blink/renderer/core/frame/local_frame.h
+--- a/third_party/blink/renderer/core/frame/local_frame.h
++++ b/third_party/blink/renderer/core/frame/local_frame.h
+@@ -457,6 +457,21 @@ class CORE_EXPORT LocalFrame final
+ 
+   double DevicePixelRatio() const;
+ 
++  // davidium: values that web content can read about the screen, window and
++  // device, made identical for every user to match Tor Browser (16.0) with
++  // privacy.resistFingerprinting. They are not used for layout or painting.
++  // Internal WebUI documents (chrome://, devtools://) get the real values,
++  // like Tor Browser's system principal.
++  bool ShouldSpoofWebExposedValues() const;
++  // Size in CSS pixels of the top frame's viewport (Tor Browser:
++  // BrowsingContext::TopInnerSizeSpoofedForRFP). Used for screen.width/height,
++  // screen.availWidth/availHeight, window.outerWidth/outerHeight and the
++  // device-width/device-height media features.
++  gfx::Size TopInnerSizeForWebExposedValues() const;
++  // window.devicePixelRatio and the resolution media features. Tor Browser:
++  // nsRFPService::GetDevicePixelRatioAtZoom.
++  double WebExposedDevicePixelRatio() const;
++
+   // Informs the local root's document and its local descendant subtree that a
+   // media query value changed.
+   void MediaQueryAffectingValueChangedForLocalSubtree(MediaValueChange);
+diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+--- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
++++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+@@ -4,12 +4,15 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ 
+-#include "base/system/sys_info.h"
+-
+ namespace blink {
+ 
+ unsigned NavigatorConcurrentHardware::hardwareConcurrency() const {
+-  return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
++  // davidium: Tor Browser reports 4 on every platform but macOS (8), so that
++  // users blend in with the 34% of Firefox users that have 4 cores
++  // (dom/workers/RuntimeService.cpp, ClampedHardwareConcurrency, called from
++  // dom/base/Navigator.cpp HardwareConcurrency, RFPTarget::
++  // NavigatorHWConcurrency). Workers share this implementation.
++  return 4;
+ }
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+--- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
++++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
+@@ -4,7 +4,6 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_device_memory.h"
+ 
+-#include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
+ #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+@@ -12,7 +11,11 @@
+ namespace blink {
+ 
+ float NavigatorDeviceMemory::deviceMemory() const {
+-  return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++  // davidium: Firefox and Tor Browser have no navigator.deviceMemory, and the
++  // IDL has no RuntimeEnabled flag to hide it. Every user reports the largest
++  // bucket Chromium ever reports, instead of the approximation of the real
++  // memory (see ApproximatedDeviceMemory). Workers share this implementation.
++  return 8.0f;
+ }
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/frame/navigator_id.cc b/third_party/blink/renderer/core/frame/navigator_id.cc
+--- a/third_party/blink/renderer/core/frame/navigator_id.cc
++++ b/third_party/blink/renderer/core/frame/navigator_id.cc
+@@ -36,12 +36,6 @@
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ 
+-#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
+-#include <sys/utsname.h>
+-#include "third_party/blink/renderer/platform/wtf/thread_specific.h"
+-#include "third_party/blink/renderer/platform/wtf/threading.h"
+-#endif
+-
+ namespace blink {
+ 
+ String NavigatorID::appCodeName() {
+@@ -66,20 +60,10 @@ String NavigatorID::platform() const {
+   // Match Safari and Mozilla on Windows.
+   return "Win32";
+ #else  // Unix-like systems
+-  struct utsname osname;
+-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<String>, platform_name, ());
+-  if (platform_name->IsNull()) {
+-    StringBuilder result;
+-    if (uname(&osname) >= 0) {
+-      result.Append(osname.sysname);
+-      if (strlen(osname.machine) != 0) {
+-        result.Append(" ");
+-        result.Append(osname.machine);
+-      }
+-    }
+-    *platform_name = result.ToString();
+-  }
+-  return *platform_name;
++  // davidium: Tor Browser reports "Linux x86_64" on Linux, also on other
++  // architectures (dom/base/Navigator.cpp, Navigator::GetPlatform). Chromium
++  // would report the uname() machine, e.g. "Linux aarch64".
++  return "Linux x86_64";
+ #endif
+ }
+ 
+diff --git a/third_party/blink/renderer/core/frame/navigator_language.cc b/third_party/blink/renderer/core/frame/navigator_language.cc
+--- a/third_party/blink/renderer/core/frame/navigator_language.cc
++++ b/third_party/blink/renderer/core/frame/navigator_language.cc
+@@ -81,13 +81,16 @@ void NavigatorLanguage::EnsureUpdatedLanguage() {
+   }
+ 
+   if (languages_dirty_) {
+-    languages_ = ParseAndSanitize(GetAcceptLanguages());
+-    // Reduce the Accept-Language if the feature flag ReduceAcceptLanguage is
+-    // enabled.
+-    if (base::FeatureList::IsEnabled(
+-            network::features::kReduceAcceptLanguage)) {
+-      languages_ = Vector<String>({languages_.front()});
+-    }
++    // davidium: every user reports the same languages, whatever the browser
++    // language setting. Tor Browser (en-US build) reports
++    // navigator.language "en-US" and navigator.languages ["en-US", "en"]:
++    // intl.accept_languages "en-US, en"
++    // (browser/app/profile/000-tor-browser.js and the en-US language pack),
++    // exposed by dom/base/Navigator.cpp GetLanguages(). The Accept-Language
++    // header is set in the browser process.
++    languages_.clear();
++    languages_.push_back("en-US");
++    languages_.push_back("en");
+     languages_dirty_ = false;
+   }
+ }
+diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
+--- a/third_party/blink/renderer/core/frame/screen.cc
++++ b/third_party/blink/renderer/core/frame/screen.cc
+@@ -109,6 +109,12 @@ unsigned Screen::colorDepth() const {
+   if (!DomWindow()) {
+     return unknown_color_depth;
+   }
++  // davidium: Tor Browser always returns 24 (dom/base/nsScreen.cpp,
++  // nsScreen::PixelDepth, RFPTarget::ScreenPixelDepth). This also covers
++  // pixelDepth.
++  if (DomWindow()->GetFrame()->ShouldSpoofWebExposedValues()) {
++    return unknown_color_depth;
++  }
+   return GetScreenInfo().depth == 0
+              ? unknown_color_depth
+              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
+@@ -160,6 +166,11 @@ bool Screen::isExtended() const {
+   if (!DomWindow()) {
+     return false;
+   }
++  // davidium: Firefox and Tor Browser have no Screen.isExtended; a single
++  // screen is the only state every user can share.
++  if (DomWindow()->GetFrame()->ShouldSpoofWebExposedValues()) {
++    return false;
++  }
+   auto* context = GetExecutionContext();
+   if (!context->IsFeatureEnabled(
+           network::mojom::PermissionsPolicyFeature::kWindowManagement)) {
+@@ -173,6 +184,14 @@ gfx::Rect Screen::GetRect(bool available) const {
+   if (!DomWindow())
+     return gfx::Rect();
+   LocalFrame* frame = DomWindow()->GetFrame();
++  // davidium: Tor Browser reports the top window's inner rect, at the origin,
++  // for both the screen and the available screen (dom/base/nsScreen.cpp,
++  // nsScreen::GetRect and nsScreen::GetAvailRect, which return
++  // GetTopWindowInnerRectForRFP() for RFPTarget::ScreenRect and
++  // RFPTarget::ScreenAvailRect). availLeft and availTop are therefore 0.
++  if (frame->ShouldSpoofWebExposedValues()) {
++    return gfx::Rect(gfx::Point(), frame->TopInnerSizeForWebExposedValues());
++  }
+   const display::ScreenInfo& screen_info = GetScreenInfo();
+   gfx::Rect rect = available ? screen_info.available_rect : screen_info.rect;
+   if (frame->GetSettings()->GetReportScreenSizeInPhysicalPixelsQuirk())
+diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+--- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
++++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+@@ -40,6 +40,12 @@ namespace {
+ // no later than January 2025.
+ BASE_FEATURE(kLazyBlinkTimezoneInit, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
++// davidium: every page, worker and Intl API sees UTC, whatever the system
++// time zone is. Tor Browser spoofs UTC with RFPTarget::JSDateTimeUTC
++// (toolkit/components/resistfingerprinting/RFPTargets.inc, enabled for every
++// target by privacy.resistFingerprinting).
++constexpr char kDavidiumTimeZoneId[] = "UTC";
++
+ // Notify V8 that the date/time configuration of the system might have changed.
+ void NotifyTimezoneChangeToV8(v8::Isolate* isolate) {
+   DCHECK(isolate);
+@@ -96,15 +102,31 @@ void NotifyTimezoneChangeOnMainThread() {
+ 
+ TimeZoneController::TimeZoneController() {
+   DCHECK(IsMainThread());
+-  if (!base::FeatureList::IsEnabled(kLazyBlinkTimezoneInit)) {
+-    host_timezone_id_ = GetCurrentTimezoneId();
+-  }
++  // davidium: pin the process-wide ICU default time zone to UTC before any
++  // script can read it. The host time zone that the browser pushes through
++  // OnTimeZoneChange() is ignored (see below), so UTC is also what a removed
++  // DevTools time zone override falls back to.
++  std::unique_ptr<icu::TimeZone> utc(icu::TimeZone::createTimeZone(
++      icu::UnicodeString(kDavidiumTimeZoneId, -1, US_INV)));
++  CHECK(utc);
++  CHECK(*utc != icu::TimeZone::getUnknown());
++  icu::TimeZone::adoptDefault(utc.release());
++  host_timezone_id_ = String(kDavidiumTimeZoneId);
+ }
+ 
+ TimeZoneController::~TimeZoneController() = default;
+ 
+ // static
+ void TimeZoneController::Init() {
++  // davidium: construct the controller first, so that the default time zone
++  // is pinned to UTC, even for processes that return early below.
++  instance();
++  // V8 may already have read the host time zone while the main thread isolate
++  // was created.
++  Thread::MainThread()
++      ->Scheduler()
++      ->ToMainThreadScheduler()
++      ->ForEachMainThreadIsolate(&NotifyTimezoneChangeToV8);
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           blink::switches::kTopChromeWebUI) &&
+       base::FeatureList::IsEnabled(features::kWebUIBypassMojoConnections)) {
+@@ -253,12 +275,10 @@ void TimeZoneController::OnTimeZoneChange(const String& timezone_id) {
+ 
+   base::AutoLock locker(instance().lock_);
+ 
+-  // Remember requested timezone id so we can set it when timezone
+-  // override is removed.
+-  instance().host_timezone_id_ = timezone_id;
+-
+-  if (!HasTimeZoneOverride())
+-    SetIcuTimeZoneAndNotifyV8(timezone_id);
++  // davidium: the host time zone is deliberately ignored. The default time
++  // zone stays UTC (set in the constructor) and so does the one restored when
++  // a DevTools override ends.
++  (void)timezone_id;
+ }
+ 
+ const String& TimeZoneController::GetHostTimezoneId() {
+diff --git a/third_party/blink/renderer/core/timing/time_clamper.cc b/third_party/blink/renderer/core/timing/time_clamper.cc
+--- a/third_party/blink/renderer/core/timing/time_clamper.cc
++++ b/third_party/blink/renderer/core/timing/time_clamper.cc
+@@ -12,7 +12,11 @@
+ namespace blink {
+ 
+ namespace {
+-const int64_t kTenLowerDigitsMod = 10000000000;
++// Splitting the time into lower and upper digits must keep both parts aligned
++// to the resolution, or the clamped time would step backwards where the split
++// moves. 16667 * 600000 is the multiple of the resolution closest to 10^10.
++const int64_t kTenLowerDigitsMod =
++    int64_t{TimeClamper::kRfpResolutionMicroseconds} * 600000;
+ }  // namespace
+ 
+ TimeClamper::TimeClamper() : secret_(base::RandUint64()) {}
+@@ -20,7 +24,7 @@ TimeClamper::TimeClamper() : secret_(base::RandUint64()) {}
+ // This is using int64 for timestamps, because https://bit.ly/doubles-are-bad
+ base::TimeDelta TimeClamper::ClampTimeResolution(
+     base::TimeDelta time,
+-    bool cross_origin_isolated_capability) const {
++    [[maybe_unused]] bool cross_origin_isolated_capability) const {
+   int64_t time_microseconds = time.InMicroseconds();
+   bool was_negative = false;
+ 
+@@ -38,11 +42,13 @@ base::TimeDelta TimeClamper::ClampTimeResolution(
+   int64_t time_lower_digits = time_microseconds % kTenLowerDigitsMod;
+   int64_t time_upper_digits = time_microseconds - time_lower_digits;
+ 
+-  // Determine resolution based on the context's cross-origin isolation
+-  // capability. https://w3c.github.io/hr-time/#dfn-coarsen-time
+-  int resolution = cross_origin_isolated_capability
+-                       ? kFineResolutionMicroseconds
+-                       : kCoarseResolutionMicroseconds;
++  // davidium: always use Tor Browser's RFP resolution, also for
++  // cross-origin isolated contexts (Tor Browser's RTPCallerType::
++  // ResistFingerprinting takes precedence over CrossOriginIsolated, see
++  // dom/base/nsIGlobalObject.cpp, GetRTPCallerType). The jitter below
++  // matches Tor Browser's RandomMidpoint scheme: a pseudorandom threshold per
++  // clamped interval decides whether the time rounds down or up.
++  int resolution = kRfpResolutionMicroseconds;
+ 
+   // Clamped the time based on the resolution.
+   int64_t clamped_time = time_lower_digits - time_lower_digits % resolution;
+diff --git a/third_party/blink/renderer/core/timing/time_clamper.h b/third_party/blink/renderer/core/timing/time_clamper.h
+--- a/third_party/blink/renderer/core/timing/time_clamper.h
++++ b/third_party/blink/renderer/core/timing/time_clamper.h
+@@ -22,6 +22,15 @@ class CORE_EXPORT TimeClamper {
+  public:
+   static constexpr int kCoarseResolutionMicroseconds = 100;
+   static constexpr int kFineResolutionMicroseconds = 5;
++  // davidium: the resolution every context is clamped to. Tor Browser clamps
++  // to max(RFP_TIME_ATOM_MS * 1000, privacy.resistFingerprinting.
++  // reduceTimerPrecision.microseconds) = max(16.667 ms, 1000 us) = 16667 us,
++  // with jitter, for contexts that resist fingerprinting
++  // (toolkit/components/resistfingerprinting/nsRFPService.cpp, TimerResolution
++  // and ReduceTimePrecisionImpl; modules/libpref/init/StaticPrefList.yaml for
++  // the prefs). kCoarse/kFineResolutionMicroseconds are kept for users that
++  // only need the constants.
++  static constexpr int kRfpResolutionMicroseconds = 16667;
+ 
+   TimeClamper();
+   TimeClamper(const TimeClamper&) = delete;
