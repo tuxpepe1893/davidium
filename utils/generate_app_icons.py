@@ -20,7 +20,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PIL import Image, ImageDraw  # pylint: disable=import-error
+from PIL import Image, ImageDraw # pylint: disable=import-error
 
 ROOT = Path(__file__).resolve().parents[1]
 BRANDING = ROOT / 'resources' / 'branding'
@@ -31,12 +31,8 @@ ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 def render(svg, size):
     """Rasterizes SVG bytes to a size x size RGBA image."""
-    result = subprocess.run(['rsvg-convert', '--width',
-                             str(size), '--height',
-                             str(size)],
-                            input=svg,
-                            check=True,
-                            stdout=subprocess.PIPE)
+    command = ['rsvg-convert', '--width', str(size), '--height', str(size)]
+    result = subprocess.run(command, input=svg, check=True, stdout=subprocess.PIPE)
     return Image.open(io.BytesIO(result.stdout)).convert('RGBA')
 
 
