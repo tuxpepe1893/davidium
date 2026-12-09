@@ -10,6 +10,11 @@
 #   DAVIDIUM_HOST_COUNTRY   Two-letter country of this machine, for the default
 #                           Tor exit. Skips the lookup below.
 #   DAVIDIUM_GEOLOOKUP=0    Do not look the country up. The exit is then random.
+#   DAVIDIUM_TOR=0          EXPLICIT direct mode: no Tor, no proxy, traffic leaves
+#                           this machine straight to the sites. Off by default;
+#                           only exactly "0" turns it on, anything else (or
+#                           nothing) keeps Tor. Skips the country lookup. Meant
+#                           for automation against sites that block Tor exits.
 #   DAVIDIUM_RESOLUTION     Display size, default 1920x1080.
 #   DAVIDIUM_VNC_PASSWORD   Password for the noVNC view (default: none; the
 #                           compose file only publishes it on 127.0.0.1).
@@ -21,7 +26,8 @@
 # The country lookup is the ONE connection made outside Tor: a single HTTPS
 # request to Cloudflare's trace endpoint, answered with this machine's public IP
 # and country. It is cached for a day in /data. Set DAVIDIUM_HOST_COUNTRY or
-# DAVIDIUM_GEOLOOKUP=0 to avoid it.
+# DAVIDIUM_GEOLOOKUP=0 to avoid it. In direct mode (DAVIDIUM_TOR=0) the whole
+# browser connects directly, and this lookup is not made at all.
 
 set -euo pipefail
 
@@ -51,12 +57,20 @@ lookup_country() {
   fi
 }
 
-country=$(lookup_country || true)
-if [ -n "$country" ]; then
-  export DAVIDIUM_HOST_COUNTRY=$country
-  echo "davidium: host country $country (default Tor exit)"
+# Direct mode is on only for the exact value 0, the same rule the browser uses.
+direct=0
+[ "${DAVIDIUM_TOR:-1}" = 0 ] && direct=1
+
+if [ "$direct" = 1 ]; then
+  echo "davidium: DIRECT MODE (DAVIDIUM_TOR=0): Tor is NOT started and traffic does NOT go through Tor; no country lookup"
 else
-  echo "davidium: host country unknown, Tor will choose the exit"
+  country=$(lookup_country || true)
+  if [ -n "$country" ]; then
+    export DAVIDIUM_HOST_COUNTRY=$country
+    echo "davidium: host country $country (default Tor exit)"
+  else
+    echo "davidium: host country unknown, Tor will choose the exit"
+  fi
 fi
 
 export DISPLAY=:99

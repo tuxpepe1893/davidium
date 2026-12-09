@@ -154,6 +154,156 @@ class ProtocolTest(unittest.TestCase):
                          mcp._locator_js(None, 'a b'))  # pylint: disable=protected-access
 
 
+class RecordingCdp(FakeCdp):
+    """A FakeCdp that can open tabs and navigate, and remembers every call."""
+
+    def call(self, method, params=None, session=None, timeout=30):
+        self.calls.append((method, params))
+        if method == 'Target.createTarget':
+            return {'targetId': 'NEW'}
+        if method == 'Target.getTargetInfo':
+            return {'targetInfo': {'title': 't', 'url': 'u'}}
+        return super().call(method, params, session, timeout)
+
+    def on_target(self, target_id, method, params=None, timeout=30):  # pylint: disable=unused-argument
+        return self.call(method, params)
+
+
+def call_tool(server, name, arguments):
+    return server.handle(request('tools/call', {'name': name, 'arguments': arguments}))['result']
+
+
+def opened_text(server, url):
+    return call_tool(server, 'browser_new_tab', {'url': url})['content'][0]['text']
+
+
+# Not loadable by either tool. Each must be refused before any DevTools call.
+REFUSED_URLS = ('file:///etc/hostname', 'javascript:alert(1)', 'data:text/html,hi',
+                'view-source:https://example.com', 'ftp://example.com/x', 'example.com',
+                '//example.com', '/etc/passwd', ' javascript:alert(1)', 'JAVASCRIPT:alert(1)',
+                'java\tscript:alert(1)', 5)
+
+
+class UrlSchemeTest(unittest.TestCase):
+    """browser_navigate and browser_new_tab share one scheme check."""
+
+    def test_new_tab_refuses_other_schemes_before_any_cdp_call(self):
+        for url in REFUSED_URLS:
+            cdp = RecordingCdp()
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_new_tab', {'url': url})
+            self.assertTrue(result['isError'], url)
+            self.assertEqual([], cdp.calls, url)
+
+    def test_navigate_refuses_other_schemes_before_any_cdp_call(self):
+        for url in REFUSED_URLS:
+            cdp = RecordingCdp()
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate',
+                               {'tab_id': 'T1', 'url': url})
+            self.assertTrue(result['isError'], url)
+            self.assertEqual([], cdp.calls, url)
+
+    def test_both_tools_give_the_same_refusal(self):
+        server = mcp.McpServer(mcp.Tools(RecordingCdp()))
+        for url in ('file:///etc/hostname', 'example.com'):
+            opened = call_tool(server, 'browser_new_tab', {'url': url})
+            navigated = call_tool(server, 'browser_navigate', {'tab_id': 'T1', 'url': url})
+            self.assertEqual(opened, navigated, url)
+        self.assertEqual('refusing to navigate to a file URL', opened_text(server, 'file:///x'))
+        self.assertEqual('refusing to navigate to a relative URL', opened_text(server, 'a.b'))
+
+    def test_new_tab_still_opens_allowed_urls(self):
+        for url in ('https://example.com', 'http://example.com', 'about:blank'):
+            cdp = RecordingCdp()
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_new_tab',
+                               {'url': url, 'timeout': 0})
+            self.assertNotIn('isError', result, url)
+            self.assertIn(('Target.createTarget', {'url': url}), cdp.calls)
+
+    def test_new_tab_without_url_opens_about_blank(self):
+        for arguments in ({}, {'url': ''}):
+            cdp = RecordingCdp()
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_new_tab', arguments)
+            self.assertNotIn('isError', result)
+            self.assertIn(('Target.createTarget', {'url': 'about:blank'}), cdp.calls)
+
+    def test_navigate_keeps_accepting_what_it_accepted_before(self):
+        # chrome: and about: stay allowed for browser_navigate; neither tool was widened.
+        for url in ('https://example.com', 'http://example.com', 'about:blank',
+                    'chrome://version'):
+            cdp = RecordingCdp()
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate',
+                               {'tab_id': 'T1', 'url': url, 'timeout': 0})
+            self.assertNotIn('isError', result, url)
+            self.assertIn(('Page.navigate', {'url': url}), cdp.calls)
+
+
+class NetworkModeTest(unittest.TestCase):
+    """Tor is the default. Direct mode is explicit and only changes what the server reports."""
+
+    def status(self, tools):
+        result = call_tool(mcp.McpServer(tools), 'davidium_status', {})
+        return json.loads(result['content'][0]['text'])
+
+    def test_default_is_tor(self):
+        tools = mcp.Tools(FakeCdp())
+        self.assertFalse(tools.direct)
+        status = self.status(tools)
+        self.assertEqual('tor', status['network'])
+        self.assertIn('tor_exit_mode', status)
+        self.assertIn('tor_bootstrap_percent', status)
+
+    def test_direct_status_says_direct_and_has_no_tor_fields(self):
+        status = self.status(mcp.Tools(FakeCdp(), direct=True))
+        self.assertEqual('direct', status['network'])
+        self.assertNotIn('tor_exit_mode', status)
+        self.assertNotIn('tor_bootstrap_percent', status)
+
+    def test_direct_refuses_tor_tools_without_touching_the_browser(self):
+        cdp = RecordingCdp()
+        server = mcp.McpServer(mcp.Tools(cdp, direct=True))
+        for name, arguments in (('davidium_new_identity', {}),
+                                ('davidium_set_exit_country', {'mode': 'us'})):
+            result = call_tool(server, name, arguments)
+            self.assertTrue(result['isError'], name)
+            self.assertIn('direct (no-Tor) mode', result['content'][0]['text'])
+        self.assertEqual([], cdp.calls)
+
+    def test_tor_tools_work_by_default(self):
+        tools = mcp.Tools(RecordingCdp())
+        sent = []
+        tools._settings_call = sent.append  # pylint: disable=protected-access
+        server = mcp.McpServer(tools)
+        self.assertNotIn('isError', call_tool(server, 'davidium_new_identity', {}))
+        self.assertNotIn('isError', call_tool(server, 'davidium_set_exit_country', {'mode': 'us'}))
+        self.assertEqual(2, len(sent))
+
+    def test_security_level_tool_is_not_a_tor_tool(self):
+        tools = mcp.Tools(RecordingCdp(), direct=True)
+        sent = []
+        tools._settings_call = sent.append  # pylint: disable=protected-access
+        result = call_tool(mcp.McpServer(tools), 'davidium_set_security_level', {'level': 'safer'})
+        self.assertNotIn('isError', result)
+        self.assertEqual(1, len(sent))
+
+    def test_instructions_and_descriptions_follow_the_mode(self):
+        def init(tools):
+            return mcp.McpServer(tools).handle(request('initialize', {}))['result']['instructions']
+
+        def navigate_description(tools):
+            listed = mcp.McpServer(tools).handle(request('tools/list'))['result']['tools']
+            return next(t['description'] for t in listed if t['name'] == 'browser_navigate')
+
+        self.assertEqual(mcp.INSTRUCTIONS, init(mcp.Tools(FakeCdp())))
+        self.assertIn('Goes through Tor', navigate_description(mcp.Tools(FakeCdp())))
+        self.assertIn('DIRECT', init(mcp.Tools(FakeCdp(), direct=True)))
+        self.assertNotIn('Tor.', navigate_description(mcp.Tools(FakeCdp(), direct=True)))
+
+    def test_direct_flag_exists_on_the_command_line(self):
+        output = subprocess.run([sys.executable, mcp.__file__, '--help'], capture_output=True,
+                                text=True, check=True).stdout
+        self.assertIn('--direct', output)
+
+
 class HostCheckTest(unittest.TestCase):
 
     def test_host_header(self):
