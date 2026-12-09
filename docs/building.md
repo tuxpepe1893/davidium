@@ -92,7 +92,7 @@ NoScript and uBlock Origin Lite are downloaded in the `package` step at the vers
 
 ## Run the browser in Docker
 
-The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC. Tor 0.4.9.18 and libevent 2.1.13 are built from source in a `tor-build` stage (the versions, checksums and configure options of the Flatpak manifest; keep them in step), and the fonts are downloaded in a `fonts` stage by `docker/runtime/fetch-fonts.py`, which reads the list and the SHA-256 values from the Flatpak manifest. Both stages need network access during `docker compose build`. The image has no Ubuntu `tor` or `fonts-*` package.
+The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC. Tor 0.4.9.18 and libevent 2.1.13 are built from source in a `tor-build` stage (the versions, checksums and configure options of the Flatpak manifest, except that Docker links libevent statically; keep them in step), and the fonts are downloaded in a `fonts` stage by `docker/runtime/fetch-fonts.py`, which reads the list and the SHA-256 values from the Flatpak manifest. Both stages need network access during `docker compose build`. The image uses no Ubuntu `tor` package and installs no `fonts-*` package itself. Ubuntu's dependencies pull in a few font packages (`fonts-dejavu-core`, `fonts-dejavu-mono`, `fonts-urw-base35`; a package-resolution check, the image was not inspected), but the browser sees only the Tor Browser set, see [design.md](design.md#packaging).
 
 ```sh
 docker compose up --build browser

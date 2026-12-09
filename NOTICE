@@ -440,7 +440,7 @@ ship with it.
    third-party terms into LICENSES/third-party.txt, the pinned version has
    a single LICENSE file.
    tor built with --enable-gpl is covered by the GPL, as Tor's configure
-   script and Ubuntu's package copyright say. That option adds the
+   script says. That option adds the
    proof-of-work defence for onion services, with Equi-X and HashX by tevador
    (Copyright (c) 2020 tevador <tevador@gmail.com>, LGPL-3.0, text in
    LICENSES/LGPL-3.0.txt, from src/ext/equix of Tor's source). Tor's
@@ -588,7 +588,8 @@ ship with it.
      /usr/share/fonts/davidium. The Docker image takes the same list and
      SHA-256 values from the Flatpak manifest: stage "fonts" of the
      Dockerfile, docker/runtime/fetch-fonts.py, which stops on a hash
-     mismatch. The image installs no fonts-* package, and the browser sees
+     mismatch. The image installs no fonts-* package itself (some arrive as
+     dependencies of other packages, see section 7), and the browser sees
      only this set (FONTCONFIG_FILE=/etc/davidium/fonts.conf, the Flatpak's
      fonts.conf with the directory changed). The fonts are not in this
      repository; they are downloaded at build time. The plain build output
@@ -657,6 +658,28 @@ the noble packages on 2026-12-09:
    ca-certificates and the shared libraries named in the Dockerfile
    (among them libssl3t64, zlib1g, liblzma5 and libzstd1, which the
    tor of section 6.1 links).
+
+Ubuntu's dependency resolution also pulls in font packages, although the
+Dockerfile installs none by name: fontconfig-config depends on
+fonts-dejavu-core (when libfontconfig1 comes in through libgtk-3-0t64 and
+the other libraries), and openbox brings libgs10 and with it fonts-urw-base35.
+This list comes from `apt-get -s --no-install-recommends` run on a noble
+system with an empty package database on 2026-12-09 for the package list in
+the Dockerfile, not from a built image, which was not inspected:
+
+   fonts-dejavu-core and fonts-dejavu-mono 2.37-8 (Bitstream Vera Fonts
+   license, Copyright (c) 2003 Bitstream, Inc.; the DejaVu changes are in
+   the public domain; https://dejavu-fonts.github.io/),
+   fonts-urw-base35 20200910-8 (AGPL-3.0 with the font exception for
+   Postscript and PDF documents; Copyright 2015 URW Software and 2013,
+   2014 (URW)++ Design & Development;
+   https://github.com/ArtifexSoftware/urw-base35-fonts),
+   and xfonts-encodings and xfonts-utils (font tools, not fonts).
+
+The browser does not see these fonts, because FONTCONFIG_FILE points at
+the file that loads only /usr/share/fonts/davidium. They are not part of
+the browser. The source offer above covers them (apt-get source
+fonts-urw-base35).
 
 The fonts and Tor of the image are not Ubuntu packages any more: the
 image builds Tor and libevent from source (section 6.1) and downloads the

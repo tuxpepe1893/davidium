@@ -10,7 +10,7 @@ The ungoogled-chromium switches have a `chrome://flags` entry, which can be foun
 
 ## davidium switches and environment variables
 
-These are defined in `chrome/browser/davidium/davidium.h` (created by `patches/davidium/tor-core.patch`).
+These are defined in `chrome/browser/davidium/davidium.h` (created by `patches/davidium/tor-core.patch`). `--davidium-lock-proxy` is defined in `davidium.cc` (`patches/davidium/tor-network-leaks.patch`) and is mirrored by name in `components/proxy_config/pref_proxy_config_tracker_impl.cc`.
 
 | Name | Description |
 |------|-------------|

@@ -47,7 +47,7 @@ Proxy | Fixed to Tor, including `localhost` and other loopback addresses | `--pr
 TLS session resumption | Off while Tor carries the connection | Not in the settings. New Identity also clears the session cache.
 Certificate trust | Chrome Root Store only; static key pins enforced for every chain | The NSS user database and the system NSS trust settings are ignored, so a locally installed CA does not validate. Tor mode and direct mode.
 Storage quota | `navigator.storage.estimate()` reports usage plus 10 GiB | The pool is 50 GiB, capped at half of the volume that holds the profile. A site may use a fifth of the pool, at most 10 GiB. Not in the settings.
-Service workers | Not available to web content | Extensions and browser pages keep them. Not in the settings.
+Service workers | Refused for web content (`navigator.serviceWorker` throws a `SecurityError`) | Extensions and browser pages keep them. Not in the settings.
 External applications (`mailto:`, `tel:` and every other scheme) | Never launched | No "Open app?" prompt. Typing such a scheme in the address bar searches for it. Direct mode too.
 Cast (Media Router) | Removed | No toolbar button, menu entry or local-network discovery. Policies and flags cannot turn it on.
 Protected content (EME, Widevine) | Off | Widevine is not built. `navigator.requestMediaKeySystemAccess` exists and accepts only Clear Key.
