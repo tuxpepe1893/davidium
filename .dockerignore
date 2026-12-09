@@ -3,3 +3,16 @@ build/work/*
 !build/work/dist
 **/__pycache__
 *.pyc
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.p8
+credentials*.json
+.claude
+.vscode
+.idea
+.flatpak-builder
+flatpak/.flatpak-builder
+*.flatpak

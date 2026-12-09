@@ -11,3 +11,28 @@ __pycache__/
 
 # Ignore optional build / cache directory
 /build
+
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+credentials*.json
+
+# Editor and agent state
+.vscode/
+.idea/
+*.swp
+.claude/settings.local.json
+
+# Flatpak build output
+.flatpak-builder/
+flatpak/.flatpak-builder/
+flatpak/build-dir/
+flatpak/repo/
+build-dir/
+repo/
+*.flatpak

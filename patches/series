@@ -134,3 +134,7 @@ davidium/new-identity.patch
 davidium/popups-in-tabs.patch
 davidium/settings-new-circuit.patch
 davidium/tor-browser-network-defaults.patch
+davidium/branding-product-name.patch
+davidium/first-run-page.patch
+davidium/credits.patch
+davidium/security-level-strings.patch

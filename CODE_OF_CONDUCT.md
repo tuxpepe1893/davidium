@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at the project owner, [@tuxpepe1893](https://github.com/tuxpepe1893), using the private "Report a vulnerability" form on this repository's Security tab or the contact details on their GitHub profile. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at the project owner, [@tuxpepe1893](https://github.com/tuxpepe1893), by the contact details on their GitHub profile, or by opening an issue that asks for a private conversation without describing the incident (issues are public). Security problems go through [GitHub private vulnerability reporting](https://github.com/tuxpepe1893/davidium/security/advisories/new), not here. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
