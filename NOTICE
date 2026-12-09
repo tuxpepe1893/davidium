@@ -451,10 +451,10 @@ bundled components is added by patches/davidium/credits.patch
    these further files of the same branch. They were found on 2026-12-09
    by reading the added lines of those patches:
      toolkit/modules/ (Moat.sys.mjs, DomainFrontedRequests.sys.mjs,
-       BridgeDB.sys.mjs, TorConnect.sys.mjs, TorBootstrapRequest.sys.mjs;
+       BridgeDB.sys.mjs, TorConnect.sys.mjs;
        TorSettings.sys.mjs and TorStrings.sys.mjs as above)
      toolkit/components/tor-launcher/ (TorProvider.sys.mjs and
-       TorControlPort.sys.mjs, as above)
+       TorControlPort.sys.mjs, as above, and TorBootstrapRequest.sys.mjs)
      browser/components/torpreferences/ (config/connection.mjs,
        content/requestBridgeDialog.js, content/requestBridgeDialog.xhtml)
      browser/app/profile/000-tor-browser.js (the Moat address and the meek
@@ -680,8 +680,9 @@ bundled components is added by patches/davidium/credits.patch
        https://gitlab.torproject.org/tpo/anti-censorship/rdsys-admin has a
        3-clause BSD license (Copyright (c) 2020-2026, The Tor Project, Inc.,
        read at that commit on 2026-12-09). Only the codes are used, as a
-       constant array; no file of it is bundled, and no code of the patches
-       of wave 5B-4a reads the array.
+       constant array; no file of it is bundled. In the patches of wave 5B-4a
+       only a unit test (moat_json_unittest.cc) reads the array; Connection
+       Assist (wave 5B-4b) uses it for its list of frequent regions.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
