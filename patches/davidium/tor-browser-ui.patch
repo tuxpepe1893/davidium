@@ -257,7 +257,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -53,18 +53,41 @@ source_set("tor_circuit_table") {
+@@ -53,18 +53,50 @@ source_set("tor_circuit_table") {
    public_deps = [ ":tor_control_parse" ]
  }
  
@@ -271,6 +271,14 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +  public_deps = [ "//url" ]
 +}
 +
++# The Bech32 checksum (MIT, Pieter Wuille's reference implementation). Plain C++.
++source_set("bech32_checksum") {
++  sources = [
++    "bech32_checksum.cc",
++    "bech32_checksum.h",
++  ]
++}
++
 +# Whether copied text looks like a cryptocurrency address (Tor Browser's crypto
 +# safety warning). Plain C++ with no dependencies at all.
 +source_set("crypto_address_matcher") {
@@ -278,6 +286,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +    "crypto_address_matcher.cc",
 +    "crypto_address_matcher.h",
 +  ]
++  deps = [ ":bech32_checksum" ]
 +}
 +
  # Small, fast tests for davidium code that has no browser dependencies:
@@ -299,11 +308,169 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      ":tor_circuit_table",
      ":tor_connection_config",
      ":tor_control_parse",
+diff --git a/chrome/browser/davidium/bech32_checksum.cc b/chrome/browser/davidium/bech32_checksum.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bech32_checksum.cc
+@@ -0,0 +1,108 @@
++// Adapted from the reference implementation of Bech32
++// https://github.com/sipa/bech32, through Tor Browser 16.0 (branch
++// tor-browser-153.9.0esr-16.0-1), browser/components/cryptosafety/
++// Bech32Decode.sys.mjs, which carries this notice:
++//
++// Copyright (c) 2017 Pieter Wuille
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++// THE SOFTWARE.
++
++#include "chrome/browser/davidium/bech32_checksum.h"
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace davidium {
++
++namespace {
++
++constexpr std::string_view kBech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
++constexpr std::array<uint32_t, 5> kBech32Generator = {
++    0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3};
++
++uint32_t Bech32Polymod(const std::vector<uint8_t>& values) {
++  uint32_t chk = 1;
++  for (uint8_t value : values) {
++    const uint32_t top = chk >> 25;
++    chk = ((chk & 0x1ffffff) << 5) ^ value;
++    for (size_t i = 0; i < kBech32Generator.size(); ++i) {
++      if ((top >> i) & 1) {
++        chk ^= kBech32Generator[i];
++      }
++    }
++  }
++  return chk;
++}
++
++}  // namespace
++
++bool IsBech32(std::u16string_view s) {
++  bool has_lower = false;
++  bool has_upper = false;
++  for (char16_t c : s) {
++    if (c < 33 || c > 126) {
++      return false;
++    }
++    if (c >= u'a' && c <= u'z') {
++      has_lower = true;
++    }
++    if (c >= u'A' && c <= u'Z') {
++      has_upper = true;
++    }
++  }
++  if (has_lower && has_upper) {
++    return false;
++  }
++  std::string lowered;
++  lowered.reserve(s.size());
++  for (char16_t c : s) {
++    lowered.push_back(
++        static_cast<char>((c >= u'A' && c <= u'Z') ? c - u'A' + u'a' : c));
++  }
++  const size_t pos = lowered.rfind('1');
++  if (pos == std::string::npos || pos < 1 || pos + 7 > lowered.size() ||
++      lowered.size() > 90) {
++    return false;
++  }
++  // The values to check: the human readable part expanded, a zero, and the
++  // data part with its checksum.
++  std::vector<uint8_t> values;
++  values.reserve(pos * 2 + 1 + (lowered.size() - pos - 1));
++  for (size_t i = 0; i < pos; ++i) {
++    values.push_back(static_cast<uint8_t>(lowered[i]) >> 5);
++  }
++  values.push_back(0);
++  for (size_t i = 0; i < pos; ++i) {
++    values.push_back(static_cast<uint8_t>(lowered[i]) & 31);
++  }
++  for (size_t i = pos + 1; i < lowered.size(); ++i) {
++    const size_t d = kBech32Charset.find(lowered[i]);
++    if (d == std::string_view::npos) {
++      return false;
++    }
++    values.push_back(static_cast<uint8_t>(d));
++  }
++  return Bech32Polymod(values) == 1;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/bech32_checksum.h b/chrome/browser/davidium/bech32_checksum.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bech32_checksum.h
+@@ -0,0 +1,40 @@
++// Adapted from the reference implementation of Bech32
++// https://github.com/sipa/bech32, through Tor Browser 16.0 (branch
++// tor-browser-153.9.0esr-16.0-1), browser/components/cryptosafety/
++// Bech32Decode.sys.mjs, which carries this notice:
++//
++// Copyright (c) 2017 Pieter Wuille
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++// THE SOFTWARE.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_BECH32_CHECKSUM_H_
++#define CHROME_BROWSER_DAVIDIUM_BECH32_CHECKSUM_H_
++
++#include <string_view>
++
++namespace davidium {
++
++// True if `s` is a Bech32 string (BIP 173) with a valid checksum: all
++// characters in the range 33 to 126, not mixed case, at most 90 long, a "1"
++// separator, a human readable part and at least six data characters.
++bool IsBech32(std::u16string_view s);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_BECH32_CHECKSUM_H_
 diff --git a/chrome/browser/davidium/crypto_address_matcher.cc b/chrome/browser/davidium/crypto_address_matcher.cc
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/crypto_address_matcher.cc
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,167 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -314,17 +481,14 @@ new file mode 100644
 +//   Copyright (c) 2020, The Tor Project, Inc.
 +// written here as character checks (the regular expressions are quoted in the
 +// comments) so that no regular expression engine is needed. The Bech32
-+// checksum follows browser/components/cryptosafety/Bech32Decode.sys.mjs, which
-+// is adapted from the reference implementation https://github.com/sipa/bech32:
-+//   Copyright (c) 2017 Pieter Wuille, MIT License.
++// checksum is in bech32_checksum.cc, which carries its own MIT license text.
 +
 +#include "chrome/browser/davidium/crypto_address_matcher.h"
 +
-+#include <array>
 +#include <cstddef>
-+#include <cstdint>
 +#include <string>
-+#include <vector>
++
++#include "chrome/browser/davidium/bech32_checksum.h"
 +
 +namespace davidium {
 +
@@ -412,74 +576,6 @@ new file mode 100644
 +  return false;
 +}
 +
-+// Bech32Decode.sys.mjs.
-+constexpr std::string_view kBech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-+constexpr std::array<uint32_t, 5> kBech32Generator = {
-+    0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3};
-+
-+uint32_t Bech32Polymod(const std::vector<uint8_t>& values) {
-+  uint32_t chk = 1;
-+  for (uint8_t value : values) {
-+    const uint32_t top = chk >> 25;
-+    chk = ((chk & 0x1ffffff) << 5) ^ value;
-+    for (size_t i = 0; i < kBech32Generator.size(); ++i) {
-+      if ((top >> i) & 1) {
-+        chk ^= kBech32Generator[i];
-+      }
-+    }
-+  }
-+  return chk;
-+}
-+
-+bool IsBech32(std::u16string_view s) {
-+  bool has_lower = false;
-+  bool has_upper = false;
-+  for (char16_t c : s) {
-+    if (c < 33 || c > 126) {
-+      return false;
-+    }
-+    if (c >= u'a' && c <= u'z') {
-+      has_lower = true;
-+    }
-+    if (c >= u'A' && c <= u'Z') {
-+      has_upper = true;
-+    }
-+  }
-+  if (has_lower && has_upper) {
-+    return false;
-+  }
-+  std::string lowered;
-+  lowered.reserve(s.size());
-+  for (char16_t c : s) {
-+    lowered.push_back(static_cast<char>(
-+        (c >= u'A' && c <= u'Z') ? c - u'A' + u'a' : c));
-+  }
-+  const size_t pos = lowered.rfind('1');
-+  if (pos == std::string::npos || pos < 1 || pos + 7 > lowered.size() ||
-+      lowered.size() > 90) {
-+    return false;
-+  }
-+  // The values to check: the human readable part expanded, a zero, and the
-+  // data part with its checksum.
-+  std::vector<uint8_t> values;
-+  values.reserve(pos * 2 + 1 + (lowered.size() - pos - 1));
-+  for (size_t i = 0; i < pos; ++i) {
-+    values.push_back(static_cast<uint8_t>(lowered[i]) >> 5);
-+  }
-+  values.push_back(0);
-+  for (size_t i = 0; i < pos; ++i) {
-+    values.push_back(static_cast<uint8_t>(lowered[i]) & 31);
-+  }
-+  for (size_t i = pos + 1; i < lowered.size(); ++i) {
-+    const size_t d = kBech32Charset.find(lowered[i]);
-+    if (d == std::string_view::npos) {
-+      return false;
-+    }
-+    values.push_back(static_cast<uint8_t>(d));
-+  }
-+  return Bech32Polymod(values) == 1;
-+}
-+
 +// JavaScript's \s: the characters of the WhiteSpace and LineTerminator
 +// productions.
 +bool IsJsWhitespace(char16_t c) {
@@ -552,9 +648,9 @@ new file mode 100644
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 +
 +// Derived from Tor Browser 16.0, browser/components/cryptosafety/
-+// CryptoSafetyParent.sys.mjs and Bech32Decode.sys.mjs
-+// (Copyright (c) 2020, The Tor Project, Inc.; MPL-2.0). See
-+// crypto_address_matcher.cc.
++// CryptoSafetyParent.sys.mjs (Copyright (c) 2020, The Tor Project, Inc.;
++// MPL-2.0). See crypto_address_matcher.cc. The Bech32 checksum is in
++// bech32_checksum.h.
 +
 +#ifndef CHROME_BROWSER_DAVIDIUM_CRYPTO_ADDRESS_MATCHER_H_
 +#define CHROME_BROWSER_DAVIDIUM_CRYPTO_ADDRESS_MATCHER_H_
@@ -890,13 +986,15 @@ diff --git a/chrome/browser/davidium/onion_location_tab_helper.cc b/chrome/brows
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_location_tab_helper.cc
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,193 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/davidium/onion_location_tab_helper.h"
 +
++#include <algorithm>
++#include <set>
 +#include <string>
 +#include <utility>
 +
@@ -908,6 +1006,7 @@ new file mode 100644
 +#include "chrome/browser/davidium/onion_location.h"
 +#include "chrome/common/chrome_isolated_world_ids.h"
 +#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
 +#include "content/public/browser/navigation_handle.h"
 +#include "content/public/browser/page.h"
 +#include "content/public/browser/render_frame_host.h"
@@ -966,9 +1065,28 @@ new file mode 100644
 +    return;
 +  }
 +  ++navigation_id_;
++  // Forget the entries that were removed from the history.
++  content::NavigationController& controller = web_contents()->GetController();
++  std::set<int> entry_ids;
++  for (int i = 0; i < controller.GetEntryCount(); ++i) {
++    entry_ids.insert(controller.GetEntryAtIndex(i)->GetUniqueID());
++  }
++  std::erase_if(entry_locations_, [&](const auto& entry) {
++    return !entry_ids.contains(entry.first);
++  });
++
 +  std::optional<GURL> onion_location;
-+  if (!IsDirectMode(*base::CommandLine::ForCurrentProcess()) &&
-+      !navigation_handle->IsErrorPage()) {
++  if (navigation_handle->IsServedFromBackForwardCache()) {
++    // The document is the one that was stored, with its onion location.
++    content::NavigationEntry* entry = controller.GetLastCommittedEntry();
++    auto it = entry ? entry_locations_.find(entry->GetUniqueID())
++                    : entry_locations_.end();
++    if (it != entry_locations_.end() &&
++        !IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++      onion_location = it->second;
++    }
++  } else if (!IsDirectMode(*base::CommandLine::ForCurrentProcess()) &&
++             !navigation_handle->IsErrorPage()) {
 +    const net::HttpResponseHeaders* headers =
 +        navigation_handle->GetResponseHeaders();
 +    std::optional<std::string> value;
@@ -980,6 +1098,20 @@ new file mode 100644
 +    }
 +  }
 +  SetOnionLocation(std::move(onion_location));
++  RememberForCurrentEntry();
++}
++
++void OnionLocationTabHelper::RememberForCurrentEntry() {
++  content::NavigationEntry* entry =
++      web_contents()->GetController().GetLastCommittedEntry();
++  if (!entry) {
++    return;
++  }
++  if (onion_location_) {
++    entry_locations_[entry->GetUniqueID()] = *onion_location_;
++  } else {
++    entry_locations_.erase(entry->GetUniqueID());
++  }
 +}
 +
 +void OnionLocationTabHelper::DOMContentLoaded(
@@ -1012,8 +1144,7 @@ new file mode 100644
 +      ISOLATED_WORLD_ID_CHROME_INTERNAL);
 +}
 +
-+void OnionLocationTabHelper::OnMetaTags(int navigation_id,
-+                                        base::Value result) {
++void OnionLocationTabHelper::OnMetaTags(int navigation_id, base::Value result) {
 +  if (navigation_id != navigation_id_ || !result.is_list()) {
 +    return;
 +  }
@@ -1032,6 +1163,7 @@ new file mode 100644
 +    }
 +  }
 +  SetOnionLocation(std::move(onion_location));
++  RememberForCurrentEntry();
 +}
 +
 +void OnionLocationTabHelper::VisitOnionLocation() {
@@ -1052,7 +1184,7 @@ diff --git a/chrome/browser/davidium/onion_location_tab_helper.h b/chrome/browse
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_location_tab_helper.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1060,6 +1192,7 @@ new file mode 100644
 +#ifndef CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_TAB_HELPER_H_
 +#define CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_TAB_HELPER_H_
 +
++#include <map>
 +#include <optional>
 +
 +#include "base/callback_list.h"
@@ -1114,8 +1247,15 @@ new file mode 100644
 +  void CheckMetaTags();
 +  void OnMetaTags(int navigation_id, base::Value result);
 +  void SetOnionLocation(std::optional<GURL> onion_location);
++  // Remembers the current location for the history entry of the page.
++  void RememberForCurrentEntry();
 +
 +  std::optional<GURL> onion_location_;
++  // The location of each history entry that has one (key: unique entry id). A
++  // page restored from the back-forward cache is not loaded again, so neither
++  // the header nor the <meta> elements are seen again; Tor Browser sends the
++  // location again on pageshow (OnionLocationChild.sys.mjs).
++  std::map<int, GURL> entry_locations_;
 +  // Counts committed document changes, so a late reply about a previous page
 +  // is ignored.
 +  int navigation_id_ = 0;
