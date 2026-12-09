@@ -1,0 +1,1115 @@
+# Tor Browser style letterboxing (stepped web contents size, centered, rounded margin with outline/shadow), new window and popup content sizes from Tor Browser's RFP rules, and a stepped BrowserView::GetContentsSize().
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -763,6 +763,7 @@ source_set("browser_view") {
+     ":contents_separator",
+     ":contents_web_view",
+     ":custom_floating_corner",
++    ":davidium_letterbox",
+     ":horizontal_tab_strip_region_view",
+     ":main_background_region_view",
+     ":multi_contents_view",
+@@ -1375,10 +1376,34 @@ source_set("browser_native_widget_factory") {
+   ]
+ }
+ 
++# davidium: Tor Browser style letterboxing of the web contents, see
++# davidium_letterbox.h.
++source_set("davidium_letterbox") {
++  public = [ "davidium_letterbox.h" ]
++  sources = [ "davidium_letterbox.cc" ]
++  public_deps = [
++    "//base",
++    "//skia",
++    "//ui/base/metadata",
++    "//ui/gfx/geometry",
++    "//ui/views",
++  ]
++  deps = [
++    "//cc/paint",
++    "//chrome/browser/ui/color:color_headers",
++    "//content/public/browser",
++    "//content/public/common",
++    "//ui/color:color_headers",
++    "//ui/gfx",
++    "//url",
++  ]
++}
++
+ source_set("contents_web_view") {
+   public = [ "contents_web_view.h" ]
+   sources = [ "contents_web_view.cc" ]
+   public_deps = [
++    ":davidium_letterbox",
+     ":web_contents_close_handler_delegate",
+     "//base",
+     "//build:buildflag_header_h",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -167,6 +167,7 @@
+ #include "chrome/browser/ui/views/frame/contents_container_view.h"
+ #include "chrome/browser/ui/views/frame/contents_separator.h"
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
++#include "chrome/browser/ui/views/frame/davidium_letterbox.h"
+ #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
+ #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
+@@ -246,6 +247,7 @@
+ #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_manager.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
++#include "chrome/browser/ui/window_sizer/davidium_window_size.h"
+ #include "chrome/browser/ui/window_sizer/window_sizer.h"
+ #include "chrome/browser/ui/zoom/browser_window_zoom_observer.h"
+ #include "chrome/browser/user_education/user_education_service.h"
+@@ -1675,6 +1677,9 @@ void BrowserView::Show() {
+     base::PlatformThread::Sleep(features::kViewsUIDelayDuration.Get());
+   }
+ 
++  // davidium: size the window the way Tor Browser sizes new windows.
++  ApplyDavidiumInitialWindowSize();
++
+   // Guard against destruction by platform event handlers called during Show().
+   auto weak_ptr = weak_ptr_factory_.GetWeakPtr();
+   browser_widget_->Show();
+@@ -1703,6 +1708,7 @@ void BrowserView::Show() {
+ 
+ void BrowserView::ShowInactive() {
+   if (!browser_widget_->IsVisible()) {
++    ApplyDavidiumInitialWindowSize();
+     browser_widget_->ShowInactive();
+   }
+ }
+@@ -2193,7 +2199,54 @@ gfx::Rect BrowserView::GetBounds() const {
+ 
+ gfx::Size BrowserView::GetContentsSize() const {
+   CHECK(initialized_, base::NotFatalUntil::M162);
+-  return multi_contents_view_->GetActiveContentsContainerView()->size();
++  // davidium: pages are letterboxed (see davidium_letterbox.h), so the size
++  // that new web contents must be created with is the stepped size, not the
++  // size of the container. Using the container size would let a page in a
++  // background tab read the real window size.
++  return davidium::letterbox::SteppedSize(
++      multi_contents_view_->GetActiveContentsContainerView()->size());
++}
++
++void BrowserView::ApplyDavidiumInitialWindowSize() {
++  // Only once, and only for windows whose size was not asked for (a window
++  // dragged out of a tab or opened by a command line size keeps its size).
++  if (davidium_initial_size_applied_) {
++    return;
++  }
++  davidium_initial_size_applied_ = true;
++  if (browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++      BrowserInitState::From(&*browser_)->bounds_overridden() ||
++      browser_widget_->IsMaximized() || browser_widget_->IsFullscreen() ||
++      browser_widget_->IsMinimized() ||
++      base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kWindowSize)) {
++    return;
++  }
++
++  // Tor Browser: AppWindow::ForceRoundedDimensions() measures the chrome
++  // around the content area at the largest size, then sets the content size to
++  // the rounded maximum. WindowSizer only estimated the chrome; here it is
++  // known exactly.
++  browser_widget_->LayoutRootViewIfNecessary();
++  const gfx::Size contents_size =
++      multi_contents_view_->GetActiveContentsContainerView()
++          ->contents_view()
++          ->size();
++  if (contents_size.IsEmpty()) {
++    return;
++  }
++  gfx::Rect bounds = GetBounds();
++  const gfx::Size chrome_size = bounds.size() - contents_size;
++  const display::Display display =
++      display::Screen::Get()->GetDisplayNearestWindow(GetNativeWindow());
++  const gfx::Size target =
++      davidium::NewWindowContentSize(chrome_size, display.work_area().size());
++  if (target == contents_size) {
++    return;
++  }
++  bounds.set_size(chrome_size + target);
++  bounds.AdjustToFit(display.work_area());
++  SetBounds(bounds);
++  browser_widget_->LayoutRootViewIfNecessary();
+ }
+ 
+ void BrowserView::SetContentsSize(const gfx::Size& size) {
+@@ -4088,6 +4141,29 @@ bool BrowserView::GetSavedWindowPlacement(
+     // - the size of the content area (inner size).
+     // We need to use these values to determine the appropriate size and
+     // position of the resulting window.
++    //
++    // davidium: Tor Browser rounds the requested size of a new window up to a
++    // multiple of 200x100 (at least 200x100, at most what fits the screen), so
++    // the popup's content area is always a stepped size. See
++    // davidium_window_size.h. The frame (and toolbar) size around the content
++    // is measured with the requested size.
++    {
++      gfx::Rect probe(bounds->origin(), bounds->size());
++      if (IsToolbarVisible()) {
++        probe.set_height(probe.height() +
++                         toolbar_->GetPreferredSize().height());
++      }
++      const gfx::Size chrome_size =
++          browser_widget_->non_client_view()
++              ->GetWindowBoundsForClientBounds(probe)
++              .size() -
++          bounds->size();
++      const gfx::Rect work_area =
++          display::Screen::Get()->GetDisplayMatching(*bounds).work_area();
++      bounds->set_size(davidium::CalcRoundedWindowSize(
++          chrome_size, work_area.size(), bounds->size(),
++          /*input_is_outer=*/false));
++    }
+     if (IsToolbarVisible()) {
+       // If we're showing the toolbar, we need to adjust |*bounds| to include
+       // its desired height, since the toolbar is considered part of the
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -1043,6 +1043,11 @@ class BrowserView : public BrowserWindow,
+   // Called each time the browser window is shown.
+   void OnWindowDidShow();
+ 
++  // davidium: the first time a new normal window is shown, resizes it so its
++  // content area has the size Tor Browser gives new windows (the largest
++  // stepped size, at most 1400x900, that fits the screen).
++  void ApplyDavidiumInitialWindowSize();
++
+   // Updates the Window Controls Overlay availability in this window.
+   void UpdateWindowControlsOverlayAvailable();
+ 
+@@ -1266,6 +1271,10 @@ class BrowserView : public BrowserWindow,
+   // True if we have already been initialized.
+   bool initialized_ = false;
+ 
++  // davidium: whether the window was already sized to Tor Browser's new window
++  // size, see ApplyDavidiumInitialWindowSize().
++  bool davidium_initial_size_applied_ = false;
++
+   // True if layout should be suppressed (used during teardown).
+   bool suppress_layout_for_teardown_ = false;
+ 
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -276,7 +276,9 @@ void ContentsContainerView::SetBorderRoundedCornersFrom(
+                    : content_rounded_corners;
+ 
+   contents_view_->SetBackgroundRadii(radii);
+-  contents_view_->holder()->SetNativeViewCornerRadii(radii);
++  // davidium: the contents view decides whether the page gets these radii or
++  // the letterbox radii.
++  contents_view_->SetHolderCornerRadii(radii);
+   contents_scrim_view_->SetRoundedCorners(corner_radii);
+ 
+   if (new_tab_footer_view_) {
+diff --git a/chrome/browser/ui/views/frame/contents_web_view.cc b/chrome/browser/ui/views/frame/contents_web_view.cc
+--- a/chrome/browser/ui/views/frame/contents_web_view.cc
++++ b/chrome/browser/ui/views/frame/contents_web_view.cc
+@@ -15,6 +15,7 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #include "content/public/browser/render_widget_host_view.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -48,6 +49,8 @@ ContentsWebView::ContentsWebView(content::BrowserContext* browser_context)
+   status_bubble_ = std::make_unique<StatusBubbleViews>(this);
+   status_bubble_->Reposition();
+   web_contents_close_handler_ = std::make_unique<WebContentsCloseHandler>(this);
++  letterbox_frame_view_ =
++      AddChildView(std::make_unique<davidium::letterbox::FrameView>());
+ }
+ 
+ ContentsWebView::~ContentsWebView() = default;
+@@ -133,6 +136,103 @@ void ContentsWebView::UpdateIsBlockedByModal() {
+   holder()->SetProperty(views::kIsBlockedByModalKey, is_blocked);
+ }
+ 
++void ContentsWebView::SetHolderCornerRadii(
++    const gfx::RoundedCornersF& radii) {
++  holder_outer_radii_ = radii;
++  ApplyHolderCornerRadii();
++}
++
++void ContentsWebView::ApplyHolderCornerRadii() {
++  holder()->SetNativeViewCornerRadii(
++      letterbox_has_outline_ ? davidium::letterbox::PageCornerRadii()
++                             : holder_outer_radii_);
++}
++
++void ContentsWebView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
++  // views::WebView::OnBoundsChanged() always sizes holder() to fill this view
++  // first. Resizing holder() twice in a row would let the page briefly see the
++  // unstepped size, so it is only called when it has work that this class
++  // cannot do: scaling screen-captured fullscreen content, or undoing that.
++  content::WebContents* contents = web_contents();
++  const bool captured_fullscreen =
++      contents && contents->IsBeingCaptured() &&
++      !contents->GetPreferredSize().IsEmpty() && contents->GetDelegate() &&
++      contents->GetDelegate()->IsFullscreenForTabOrPending(contents);
++  if (captured_fullscreen || is_letterboxing()) {
++    views::WebView::OnBoundsChanged(previous_bounds);
++    if (captured_fullscreen) {
++      return;
++    }
++  } else {
++    // The rest of views::WebView::OnBoundsChanged(): an overlay shown for a
++    // crashed renderer fills this view, and the native view is not scaled.
++    // The only children besides holder() are that overlay and the letterbox
++    // frame.
++    for (views::View* child : children()) {
++      if (child != holder() && child != letterbox_frame_view_) {
++        child->SetBoundsRect(GetLocalBounds());
++      }
++    }
++    holder()->SetNativeViewSize(gfx::Size());
++  }
++  UpdateLetterbox();
++}
++
++void ContentsWebView::PrimaryPageChanged(content::Page& page) {
++  views::WebView::PrimaryPageChanged(page);
++  UpdateLetterbox();
++}
++
++void ContentsWebView::UpdateLetterbox() {
++  // The scaled screen-captured fullscreen layout of views::WebView is in
++  // effect; leave it alone.
++  if (is_letterboxing()) {
++    return;
++  }
++
++  const gfx::Rect area = GetLocalBounds();
++  gfx::Rect page_rect = area;
++  bool show_outline = false;
++  if (!area.IsEmpty() &&
++      davidium::letterbox::ShouldLetterbox(web_contents())) {
++    content::WebContents* contents = web_contents();
++    const bool dom_fullscreen =
++        contents->GetDelegate() &&
++        contents->GetDelegate()->IsFullscreenForTabOrPending(contents);
++    const davidium::letterbox::Layout layout =
++        davidium::letterbox::ComputeLayout(area.size(), dom_fullscreen);
++    page_rect = layout.page_rect;
++    show_outline = layout.show_outline;
++  }
++
++  // The single resize of the page for this layout pass.
++  holder()->SetBoundsRect(page_rect);
++
++  if (GetWidget() && !letterbox_colors_) {
++    letterbox_colors_ = davidium::letterbox::ComputeColors(*GetColorProvider());
++  }
++  const bool has_margin = page_rect != area;
++  const bool has_outline = has_margin && show_outline && letterbox_colors_;
++  const bool margin_changed = has_margin != letterbox_has_margin_;
++  const bool outline_changed = has_outline != letterbox_has_outline_;
++  letterbox_has_margin_ = has_margin;
++  letterbox_has_outline_ = has_outline;
++
++  if (has_outline) {
++    letterbox_frame_view_->Update(area, page_rect, *letterbox_colors_,
++                                  /*show_outline=*/true);
++  } else {
++    letterbox_frame_view_->Update(area, page_rect, davidium::letterbox::Colors(),
++                                  /*show_outline=*/false);
++  }
++  if (outline_changed) {
++    ApplyHolderCornerRadii();
++  }
++  if (margin_changed && GetWidget()) {
++    UpdateBackgroundColor();
++  }
++}
++
+ bool ContentsWebView::GetNeedsNotificationWhenVisibleBoundsChange() const {
+   return true;
+ }
+@@ -147,6 +247,8 @@ void ContentsWebView::OnVisibleBoundsChanged() {
+ 
+ void ContentsWebView::OnThemeChanged() {
+   views::WebView::OnThemeChanged();
++  letterbox_colors_ = davidium::letterbox::ComputeColors(*GetColorProvider());
++  UpdateLetterbox();
+   UpdateBackgroundColor();
+ }
+ 
+@@ -221,9 +323,15 @@ void ContentsWebView::UpdateBackgroundColor() {
+     }
+   }
+ 
++  // davidium: the margin around a letterboxed page uses the letterbox colour.
++  // The web contents keep the normal background colour below.
++  const SkColor layer_color =
++      letterbox_has_margin_ && letterbox_colors_
++          ? letterbox_colors_->background
++          : color;
+   auto* background_layer = layer()->AsSolidColor();
+-  background_layer->SetColor(
+-      SkColor4f::FromColor(background_visible_ ? color : SK_ColorTRANSPARENT));
++  background_layer->SetColor(SkColor4f::FromColor(
++      background_visible_ ? layer_color : SK_ColorTRANSPARENT));
+ 
+   SafeInvoke(web_contents())
+       .Then(&content::WebContents::GetRenderWidgetHostView)
+diff --git a/chrome/browser/ui/views/frame/contents_web_view.h b/chrome/browser/ui/views/frame/contents_web_view.h
+--- a/chrome/browser/ui/views/frame/contents_web_view.h
++++ b/chrome/browser/ui/views/frame/contents_web_view.h
+@@ -6,10 +6,12 @@
+ #define CHROME_BROWSER_UI_VIEWS_FRAME_CONTENTS_WEB_VIEW_H_
+ 
+ #include <memory>
++#include <optional>
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/ui/views/frame/web_contents_close_handler_delegate.h"
++#include "chrome/browser/ui/views/frame/davidium_letterbox.h"
+ #include "chrome/common/buildflags.h"
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -47,6 +49,13 @@ class ContentsWebView : public views::WebView,
+ 
+   void SetIsAnimatingBounds(bool is_animating, bool is_origin_changing);
+ 
++  // Sets the corner radii the page would have without letterboxing (the
++  // rounded corners of the contents container). When the page is letterboxed
++  // with a visible margin the page gets Tor Browser's letterbox radii instead.
++  // ContentsContainerView calls this in place of
++  // holder()->SetNativeViewCornerRadii().
++  void SetHolderCornerRadii(const gfx::RoundedCornersF& radii);
++
+   // Update the blocked state based on the tab's modal dialog status.
+   void UpdateIsBlockedByModal();
+ 
+@@ -57,8 +66,13 @@ class ContentsWebView : public views::WebView,
+   void RenderViewReady() override;
+   void OnLetterboxingChanged() override;
+   void SetWebContents(content::WebContents* web_contents) override;
++  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+ 
+   // content::WebContentsObserver overrides:
++  // davidium: pages that are exempt from letterboxing (browser pages) differ
++  // from web pages, so the layout is redone when the page changes.
++  void PrimaryPageChanged(content::Page& page) override;
++
+   // Overridden to track physical interactions (mouse/touch) on the WebContents.
+   // This allows the browser to force focus synchronization in split view even
+   // when native OS focus gets stuck on a different window (like a permission
+@@ -76,6 +90,14 @@ class ContentsWebView : public views::WebView,
+ 
+  private:
+   void UpdateBackgroundColor();
++
++  // davidium letterboxing, see davidium_letterbox.h. Sizes the page (the
++  // native view held by holder()) to Tor Browser's stepped size inside this
++  // view and updates the margin appearance. Never lets the page see an
++  // intermediate size: holder() is resized exactly once per call.
++  void UpdateLetterbox();
++  void ApplyHolderCornerRadii();
++
+   std::unique_ptr<StatusBubbleViews> status_bubble_;
+   std::unique_ptr<WebContentsCloseHandler> web_contents_close_handler_;
+ 
+@@ -84,6 +106,16 @@ class ContentsWebView : public views::WebView,
+   const bool use_default_deadline_when_animating_;
+ 
+   std::unique_ptr<ui::LayerTreeOwner> cloned_layer_tree_;
++
++  // Draws the outline and shadow around a letterboxed page. Owned by this
++  // view as a child.
++  raw_ptr<davidium::letterbox::FrameView> letterbox_frame_view_ = nullptr;
++  std::optional<davidium::letterbox::Colors> letterbox_colors_;
++  gfx::RoundedCornersF holder_outer_radii_;
++  // True when the page is smaller than this view, i.e. a margin is visible.
++  bool letterbox_has_margin_ = false;
++  // True when the page is also drawn with rounded corners and an outline.
++  bool letterbox_has_outline_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_CONTENTS_WEB_VIEW_H_
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox.cc b/chrome/browser/ui/views/frame/davidium_letterbox.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/davidium_letterbox.cc
+@@ -0,0 +1,247 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/frame/davidium_letterbox.h"
++
++#include <algorithm>
++#include <cmath>
++#include <vector>
++
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
++#include "content/public/common/url_constants.h"
++#include "third_party/skia/include/core/SkClipOp.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/shadow_value.h"
++#include "ui/gfx/skia_paint_util.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "url/gurl.h"
++#include "url/url_constants.h"
++
++namespace davidium::letterbox {
++
++namespace {
++
++// Scheme of extension pages (extensions::kExtensionScheme), spelled out to
++// avoid a dependency on //extensions here.
++constexpr char kExtensionScheme[] = "chrome-extension";
++
++constexpr char kPdfMimeType[] = "application/pdf";
++
++// letterboxing.css: `--letterboxing-shadow-color: rgba(58, 57, 68, 0.2)` and,
++// for a dark location bar, `#15141a`.
++constexpr SkColor kShadowColorLight = SkColorSetARGB(51, 58, 57, 68);
++constexpr SkColor kShadowColorDark = SkColorSetRGB(0x15, 0x14, 0x1a);
++
++// RFPHelper.sys.mjs: a location bar background whose luminance is below this
++// counts as dark; an outline whose contrast to the location bar is below the
++// second value is considered invisible.
++constexpr float kDarkBackgroundLuminance = 0.5f;
++constexpr float kLowOutlineContrastRatio = 1.05f;
++
++SkRRect MakeRoundedRect(const gfx::RectF& rect,
++                        const gfx::RoundedCornersF& radii) {
++  const SkVector sk_radii[4] = {
++      {radii.upper_left(), radii.upper_left()},
++      {radii.upper_right(), radii.upper_right()},
++      {radii.lower_right(), radii.lower_right()},
++      {radii.lower_left(), radii.lower_left()},
++  };
++  SkRRect rrect;
++  rrect.setRectRadii(SkRect::MakeXYWH(rect.x(), rect.y(), rect.width(),
++                                      rect.height()),
++                     sk_radii);
++  return rrect;
++}
++
++}  // namespace
++
++int Stepping(int dimension, bool is_width) {
++  if (dimension <= 500) {
++    return 50;
++  }
++  if (dimension <= 1600) {
++    return is_width ? 200 : 100;
++  }
++  return 200;
++}
++
++int SteppedDimension(int dimension, bool is_width) {
++  if (dimension <= 50) {
++    return dimension;
++  }
++  return dimension - (dimension % Stepping(dimension, is_width));
++}
++
++gfx::Size SteppedSize(const gfx::Size& available) {
++  return gfx::Size(SteppedDimension(available.width(), /*is_width=*/true),
++                   SteppedDimension(available.height(), /*is_width=*/false));
++}
++
++bool ShouldLetterbox(content::WebContents* web_contents) {
++  if (!web_contents) {
++    return false;
++  }
++  content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
++  if (main_frame && main_frame->IsErrorDocument()) {
++    return false;
++  }
++  if (web_contents->GetContentsMimeType() == kPdfMimeType) {
++    return false;
++  }
++  const GURL& url = web_contents->GetLastCommittedURL();
++  if (url.SchemeIs(content::kChromeUIScheme) ||
++      url.SchemeIs(content::kChromeUIUntrustedScheme) ||
++      url.SchemeIs(content::kChromeDevToolsScheme) ||
++      url.SchemeIs(content::kChromeErrorScheme) ||
++      url.SchemeIs(content::kViewSourceScheme) ||
++      url.SchemeIs(kExtensionScheme)) {
++    return false;
++  }
++  if (url.SchemeIs(url::kAboutScheme)) {
++    return url.path() == "blank" || url.path() == "srcdoc";
++  }
++  return true;
++}
++
++Layout ComputeLayout(const gfx::Size& available, bool dom_fullscreen) {
++  Layout layout;
++  const gfx::Size page_size = SteppedSize(available);
++  const int gap_width = available.width() - page_size.width();
++  const int gap_height = available.height() - page_size.height();
++
++  gfx::Point origin;
++  if (!dom_fullscreen || kCenterInDomFullscreen) {
++    // `place-content: <vertical alignment> center`.
++    origin.set_x(gap_width / 2);
++    origin.set_y(kVerticalCenter ? gap_height / 2 : 0);
++  }
++  layout.page_rect = gfx::Rect(origin, page_size);
++
++  // RFPHelper.sys.mjs: the outline is only visible when the margin is at
++  // least as wide as the border radius, and never in DOM fullscreen.
++  layout.show_outline =
++      !dom_fullscreen &&
++      (gap_height >= kBorderRadius || gap_width >= kBorderRadius);
++  return layout;
++}
++
++Colors ComputeColors(const ui::ColorProvider& color_provider) {
++  // Effective (opaque) colours, as RFPHelper.sys.mjs does with the toolbar and
++  // location bar colours of the current theme.
++  const SkColor frame = color_provider.GetColor(ui::kColorFrameActive);
++  const SkColor toolbar = color_utils::GetResultingPaintColor(
++      color_provider.GetColor(kColorToolbar), frame);
++  const SkColor location_bar = color_utils::GetResultingPaintColor(
++      color_provider.GetColor(kColorLocationBarBackground), toolbar);
++  SkColor separator = color_utils::GetResultingPaintColor(
++      color_provider.GetColor(kColorToolbarContentAreaSeparator), toolbar);
++
++  const bool dark =
++      color_utils::GetRelativeLuminance(location_bar) < kDarkBackgroundLuminance;
++  if (color_utils::GetContrastRatio(location_bar, separator) <
++      kLowOutlineContrastRatio) {
++    // color-mix(in srgb, <separator> 90%, black) (or white on a dark bar).
++    separator = color_utils::AlphaBlend(dark ? SK_ColorWHITE : SK_ColorBLACK,
++                                        separator, /*alpha=*/0.1f);
++  }
++
++  Colors colors;
++  colors.background = location_bar;
++  colors.outline = separator;
++  colors.shadow = dark ? kShadowColorDark : kShadowColorLight;
++  return colors;
++}
++
++gfx::RoundedCornersF PageCornerRadii() {
++  const float top = kVerticalCenter ? kBorderRadius : 0;
++  return gfx::RoundedCornersF(top, top, kBorderRadius, kBorderRadius);
++}
++
++FrameView::FrameView() {
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(false);
++  SetCanProcessEventsWithinSubtree(false);
++  GetViewAccessibility().SetIsIgnored(true);
++  SetVisible(false);
++}
++
++FrameView::~FrameView() = default;
++
++void FrameView::Update(const gfx::Rect& area,
++                       const gfx::Rect& page_rect,
++                       const Colors& colors,
++                       bool show_outline) {
++  if (!show_outline) {
++    SetVisible(false);
++    return;
++  }
++  gfx::Rect bounds = page_rect;
++  bounds.Outset(kFrameExtent);
++  bounds.Intersect(area);
++  colors_ = colors;
++  page_rect_ = page_rect - bounds.OffsetFromOrigin();
++  SetBoundsRect(bounds);
++  SetVisible(true);
++  SchedulePaint();
++}
++
++void FrameView::OnPaint(gfx::Canvas* canvas) {
++  const gfx::RoundedCornersF radii = PageCornerRadii();
++  const SkRRect page = MakeRoundedRect(gfx::RectF(page_rect_), radii);
++
++  canvas->Save();
++  // Everything below is drawn outside the page only, as CSS `outline` and
++  // `box-shadow` are.
++  canvas->ClipPath(SkPathBuilder().addRRect(page).detach(),
++                   /*do_anti_alias=*/true, SkClipOp::kDifference);
++
++  // `box-shadow: 0 2px 14px 0 <color>`.
++  {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SK_ColorBLACK);
++    flags.setLooper(gfx::CreateShadowDrawLooper(
++        {gfx::ShadowValue(gfx::Vector2d(0, kShadowOffsetY), kShadowBlur,
++                          colors_.shadow)}));
++    canvas->sk_canvas()->drawRRect(page, flags);
++  }
++
++  // `outline: 0.5px solid <color>`. Like Gecko, never thinner than one device
++  // pixel.
++  {
++    const float scale = canvas->image_scale();
++    const float width =
++        std::max(1.0f, std::floor(kOutlineWidth * scale)) / scale;
++    gfx::RectF outline_rect(page_rect_);
++    outline_rect.Outset(width / 2);
++    gfx::RoundedCornersF outline_radii(
++        radii.upper_left() + width / 2, radii.upper_right() + width / 2,
++        radii.lower_right() + width / 2, radii.lower_left() + width / 2);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeWidth(width);
++    flags.setColor(colors_.outline);
++    canvas->sk_canvas()->drawRRect(MakeRoundedRect(outline_rect, outline_radii),
++                                   flags);
++  }
++  canvas->Restore();
++}
++
++BEGIN_METADATA(FrameView)
++END_METADATA
++
++}  // namespace davidium::letterbox
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox.h b/chrome/browser/ui/views/frame/davidium_letterbox.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/davidium_letterbox.h
+@@ -0,0 +1,138 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_H_
++
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/views/view.h"
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace gfx {
++class Canvas;
++}  // namespace gfx
++
++namespace ui {
++class ColorProvider;
++}  // namespace ui
++
++// Letterboxing: the web page is shown at a size taken from a small set of
++// "stepped" sizes, centered in the space the browser window gives it, so the
++// window size cannot be read from the page. The behaviour follows Tor Browser
++// 16.0 (branch tor-browser-153.9.0esr-16.0-1, MPL-2.0; this is a re-
++// implementation, only numeric constants are reused):
++//  - toolkit/components/resistfingerprinting/RFPHelper.sys.mjs
++//    (stepping(), steppedSize(), _noLetterBoxingFor(), _roundContentSize())
++//  - toolkit/components/resistfingerprinting/content/letterboxing.css
++//    (alignment, margin colour, outline, radius and shadow)
++//  - browser/app/profile/001-base-profile.js
++//    (privacy.resistFingerprinting.letterboxing{,.vcenter,.gradient,
++//    .rememberSize})
++namespace davidium::letterbox {
++
++// letterboxing.css: --letterboxing-border-radius is var(--border-radius-medium),
++// which is 8px (toolkit/themes/shared/design-system/dist/tokens-shared.css).
++inline constexpr int kBorderRadius = 8;
++
++// privacy.resistFingerprinting.letterboxing.vcenter is true in Tor Browser:
++// the page is centered vertically and all four corners are rounded. When it is
++// false the page sits at the top and only the bottom corners are rounded.
++inline constexpr bool kVerticalCenter = true;
++
++// letterboxing.css: `:root:not([inDOMFullscreen]) ... place-content` only
++// aligns the page outside of DOM (page requested) fullscreen. In DOM
++// fullscreen Tor Browser leaves the browser element at the start corner of its
++// container and draws no outline or rounded corners. Set to true to center the
++// page in DOM fullscreen too (the size is stepped either way).
++inline constexpr bool kCenterInDomFullscreen = false;
++
++// letterboxing.css: `--letterboxing-outline-width: 0.5px` and
++// `--letterboxing-shadow: 0 2px 14px 0 <color>`.
++inline constexpr float kOutlineWidth = 0.5f;
++inline constexpr int kShadowOffsetY = 2;
++inline constexpr int kShadowBlur = 14;
++
++// Space around the page the frame view needs for the shadow (blur plus
++// offset) and the outline.
++inline constexpr int kFrameExtent = kShadowBlur + kShadowOffsetY + 2;
++
++// RFPHelper.sys.mjs stepping(): the step for a width or height in CSS pixels.
++int Stepping(int dimension, bool is_width);
++
++// RFPHelper.sys.mjs steppedSize(): rounds a dimension down to its step.
++// Dimensions of 50 or less are kept.
++int SteppedDimension(int dimension, bool is_width);
++
++// Applies SteppedDimension() to both dimensions.
++gfx::Size SteppedSize(const gfx::Size& available);
++
++// RFPHelper.sys.mjs _noLetterBoxingFor(): pages that are not letterboxed are
++// browser pages (chrome://, devtools://, chrome-untrusted://,
++// chrome-extension://), about: pages other than about:blank and about:srcdoc,
++// view-source:, error pages and the PDF viewer.
++bool ShouldLetterbox(content::WebContents* web_contents);
++
++struct Layout {
++  // Position and size of the page inside an area starting at (0, 0).
++  gfx::Rect page_rect;
++  // Whether the margin is wide enough (RFPHelper.sys.mjs
++  // `letterboxing-show-outline`) to draw the rounded outline and shadow.
++  bool show_outline = false;
++};
++
++// Places the stepped page inside `available`.
++Layout ComputeLayout(const gfx::Size& available, bool dom_fullscreen);
++
++// Colours of the margin and of its frame.
++struct Colors {
++  SkColor background = SK_ColorWHITE;
++  SkColor outline = SK_ColorGRAY;
++  SkColor shadow = SK_ColorTRANSPARENT;
++};
++
++// RFPHelper.sys.mjs _updateLetterboxingColors(): the margin uses the effective
++// colour of the location bar, the outline the content separator colour (made
++// 10% darker, or lighter on a dark location bar, when it would barely show),
++// and the shadow rgba(58, 57, 68, 0.2) or #15141a on a dark location bar.
++Colors ComputeColors(const ui::ColorProvider& color_provider);
++
++// Radii for the corners of the page when the outline is shown.
++gfx::RoundedCornersF PageCornerRadii();
++
++// Paints the outline and shadow around the page. It is a child of the
++// ContentsWebView that hosts the page, above the page, and never covers the
++// page itself.
++class FrameView : public views::View {
++  METADATA_HEADER(FrameView, views::View)
++
++ public:
++  FrameView();
++  FrameView(const FrameView&) = delete;
++  FrameView& operator=(const FrameView&) = delete;
++  ~FrameView() override;
++
++  // `area` is the parent's local bounds and `page_rect` the page inside it.
++  void Update(const gfx::Rect& area,
++              const gfx::Rect& page_rect,
++              const Colors& colors,
++              bool show_outline);
++
++  // views::View:
++  void OnPaint(gfx::Canvas* canvas) override;
++
++ private:
++  gfx::Rect page_rect_;  // In this view's coordinates.
++  Colors colors_;
++};
++
++}  // namespace davidium::letterbox
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_H_
+diff --git a/chrome/browser/ui/window_sizer/BUILD.gn b/chrome/browser/ui/window_sizer/BUILD.gn
+--- a/chrome/browser/ui/window_sizer/BUILD.gn
++++ b/chrome/browser/ui/window_sizer/BUILD.gn
+@@ -7,7 +7,10 @@ import("//build/config/ui.gni")
+ assert(!is_android && !is_fuchsia)
+ 
+ source_set("window_sizer") {
+-  sources = [ "window_sizer.h" ]
++  sources = [
++    "davidium_window_size.h",
++    "window_sizer.h",
++  ]
+ 
+   public_deps = [
+     "//base",
+@@ -22,7 +25,10 @@ source_set("window_sizer") {
+ }
+ 
+ source_set("impl") {
+-  sources = [ "window_sizer.cc" ]
++  sources = [
++    "davidium_window_size.cc",
++    "window_sizer.cc",
++  ]
+ 
+   public_deps = [ "//ui/base/mojom:ui_base_types" ]
+ 
+diff --git a/chrome/browser/ui/window_sizer/davidium_window_size.cc b/chrome/browser/ui/window_sizer/davidium_window_size.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/window_sizer/davidium_window_size.cc
+@@ -0,0 +1,91 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/window_sizer/davidium_window_size.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include "build/build_config.h"
++
++namespace davidium {
++
++namespace {
++
++// Rounds `value` down to a multiple of `step` (values below `step` become 0).
++int RoundDown(int value, int step) {
++  return value - (value % step);
++}
++
++// Rounds `value` up to a multiple of `step`.
++int RoundUp(int value, int step) {
++  return static_cast<int>(std::ceil(value / static_cast<double>(step))) * step;
++}
++
++}  // namespace
++
++gfx::Size CalcRoundedWindowSize(const gfx::Size& chrome_size,
++                                const gfx::Size& screen_size,
++                                const gfx::Size& input_size,
++                                bool input_is_outer) {
++  // Largest content size that fits on the screen and stays below the
++  // privacy.window.maxInner* limits.
++  int avail_content_width =
++      std::min(kMaxInnerWidth, screen_size.width() - chrome_size.width());
++#if BUILDFLAG(IS_LINUX)
++  const int screen_height = screen_size.height() - kLinuxDecorationAllowance;
++#else
++  const int screen_height = screen_size.height();
++#endif
++  int avail_content_height =
++      std::min(kMaxInnerHeight, screen_height - chrome_size.height());
++  avail_content_width = std::max(avail_content_width, 0);
++  avail_content_height = std::max(avail_content_height, 0);
++
++  // "Ideally we would round to the maximum, but the screen may be too small;
++  // then round to the nearest 200x100."
++  avail_content_width = RoundDown(avail_content_width, kWindowSizeStepWidth);
++  avail_content_height = RoundDown(avail_content_height, kWindowSizeStepHeight);
++
++  const int chrome_offset_width = input_is_outer ? chrome_size.width() : 0;
++  const int chrome_offset_height = input_is_outer ? chrome_size.height() : 0;
++
++  int result_width;
++  int result_height;
++  if (input_size.width() > avail_content_width + chrome_offset_width) {
++    result_width = avail_content_width + chrome_offset_width;
++  } else if (input_size.width() < kWindowSizeStepWidth + chrome_offset_width) {
++    result_width = kWindowSizeStepWidth + chrome_offset_width;
++  } else {
++    result_width = RoundUp(input_size.width() - chrome_offset_width,
++                           kWindowSizeStepWidth) +
++                   chrome_offset_width;
++  }
++
++  if (input_size.height() > avail_content_height + chrome_offset_height) {
++    result_height = avail_content_height + chrome_offset_height;
++  } else if (input_size.height() <
++             kWindowSizeStepHeight + chrome_offset_height) {
++    result_height = kWindowSizeStepHeight + chrome_offset_height;
++  } else {
++    result_height = RoundUp(input_size.height() - chrome_offset_height,
++                            kWindowSizeStepHeight) +
++                    chrome_offset_height;
++  }
++  return gfx::Size(result_width, result_height);
++}
++
++gfx::Size NewWindowContentSize(const gfx::Size& chrome_size,
++                               const gfx::Size& screen_size) {
++  // AppWindow::ForceRoundedDimensions() passes the available screen size as
++  // the requested content size, so the result is the largest stepped size.
++  gfx::Size size = CalcRoundedWindowSize(chrome_size, screen_size, screen_size,
++                                         /*input_is_outer=*/false);
++  // On a screen too small for even one step Tor Browser would end up with an
++  // empty window; keep the minimum step instead.
++  size.SetToMax(gfx::Size(kWindowSizeStepWidth, kWindowSizeStepHeight));
++  return size;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/window_sizer/davidium_window_size.h b/chrome/browser/ui/window_sizer/davidium_window_size.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/window_sizer/davidium_window_size.h
+@@ -0,0 +1,58 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WINDOW_SIZER_DAVIDIUM_WINDOW_SIZE_H_
++#define CHROME_BROWSER_UI_WINDOW_SIZER_DAVIDIUM_WINDOW_SIZE_H_
++
++#include "ui/gfx/geometry/size.h"
++
++// Window sizing that matches Tor Browser, so the content area of a new window
++// (and of a window.open() popup) is one of a small set of sizes and cannot be
++// used to tell users apart.
++//
++// Reference (Tor Browser 16.0, tor-browser-153.9.0esr-16.0-1, MPL-2.0; only
++// the numeric constants are reused, the logic is re-implemented here):
++//  - dom/base/nsContentUtils.cpp:
++//    nsContentUtils::CalcRoundedWindowSizeForResistingFingerprinting()
++//  - xpfe/appshell/AppWindow.cpp: AppWindow::ForceRoundedDimensions()
++//  - toolkit/components/windowwatcher/nsWindowWatcher.cpp (window.open sizes)
++//  - modules/libpref/init/StaticPrefList.yaml: privacy.window.maxInnerWidth
++//    (1400) and privacy.window.maxInnerHeight (900)
++namespace davidium {
++
++// privacy.window.maxInnerWidth / privacy.window.maxInnerHeight.
++inline constexpr int kMaxInnerWidth = 1400;
++inline constexpr int kMaxInnerHeight = 900;
++
++// New window content sizes are multiples of this when the screen is too small
++// for the maximum ("to the nearest 200x100").
++inline constexpr int kWindowSizeStepWidth = 200;
++inline constexpr int kWindowSizeStepHeight = 100;
++
++// On GTK Firefox reserves 40 px of the available height for window
++// decorations it cannot see (Bug 581863).
++inline constexpr int kLinuxDecorationAllowance = 40;
++
++// Rounds a requested window size the way Tor Browser does for a new window:
++// sizes above the largest content size that fits are clamped to it, sizes
++// below 200x100 are raised to 200x100, and everything else is rounded up to
++// the next multiple of 200x100. `chrome_size` is the window size minus the
++// content size, `screen_size` the work area of the target display and
++// `input_size` the requested size. When `input_is_outer` is true the request
++// is a window (outer) size, otherwise a content (inner) size. The result is
++// in the same terms as the input.
++gfx::Size CalcRoundedWindowSize(const gfx::Size& chrome_size,
++                                const gfx::Size& screen_size,
++                                const gfx::Size& input_size,
++                                bool input_is_outer);
++
++// The content size of a newly opened normal window: the largest stepped size
++// (at most 1400x900) that fits on the screen. Equivalent to Tor Browser asking
++// CalcRoundedWindowSize() for the whole screen.
++gfx::Size NewWindowContentSize(const gfx::Size& chrome_size,
++                               const gfx::Size& screen_size);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WINDOW_SIZER_DAVIDIUM_WINDOW_SIZE_H_
+diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
+--- a/chrome/browser/ui/window_sizer/window_sizer.cc
++++ b/chrome/browser/ui/window_sizer/window_sizer.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/browser_window_state.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "chrome/browser/ui/window_sizer/davidium_window_size.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "components/prefs/pref_service.h"
+ #include "ui/base/mojom/window_show_state.mojom.h"
+@@ -37,6 +38,13 @@ const int kMinVisibleHeight = 30;
+ // Minimum width of the visible part of a window.
+ const int kMinVisibleWidth = 30;
+ 
++// davidium: estimate of window size minus content size (frame, tab strip,
++// toolbar and bookmarks bar) used for the first guess of a new window's size.
++// BrowserView measures the real value and corrects the window before it is
++// shown, so this only has to be close.
++const int kDavidiumEstimatedChromeWidth = 0;
++const int kDavidiumEstimatedChromeHeight = 130;
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ // This specifies the minimum percentage of a window's dimension (either width
+ // or height) that must remain visible with the display area.
+@@ -253,6 +261,14 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
+     gfx::Rect* bounds,
+     ui::mojom::WindowShowState* show_state) {
+   if (bounds->IsEmpty()) {
++    // davidium: new normal windows always open at Tor Browser's new window
++    // size, never at the size of the last window or a saved size.
++    if (browser() &&
++        browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++      GetDavidiumDefaultBounds(bounds, show_state);
++      return;
++    }
++
+     // See if there's last active window's placement information.
+     if (GetLastActiveWindowBounds(bounds, show_state)) {
+       return;
+@@ -315,6 +331,36 @@ bool WindowSizer::GetSavedWindowBounds(
+   return true;
+ }
+ 
++void WindowSizer::GetDavidiumDefaultBounds(
++    gfx::Rect* bounds,
++    ui::mojom::WindowShowState* show_state) {
++  // Tor Browser: xpfe/appshell/AppWindow.cpp (SizeShell,
++  // ForceRoundedDimensions) ignores the saved size and size mode of a
++  // navigator:browser window and sets its content size to the rounded maximum.
++  const ui::mojom::WindowShowState initial_show_state = *show_state;
++  gfx::Rect last_bounds;
++  const bool has_last_window =
++      GetLastActiveWindowBounds(&last_bounds, show_state);
++  // Keep the state chosen by the caller (default or --start-maximized), not
++  // the state of the last window.
++  *show_state = initial_show_state;
++
++  const display::Display display = GetDisplayForNewWindow(last_bounds);
++  gfx::Rect work_area = display.work_area();
++  AdjustWorkAreaForPlatform(work_area);
++
++  const gfx::Size chrome_size(kDavidiumEstimatedChromeWidth,
++                              kDavidiumEstimatedChromeHeight);
++  const gfx::Size content_size =
++      davidium::NewWindowContentSize(chrome_size, work_area.size());
++
++  gfx::Rect result =
++      has_last_window ? last_bounds : GetDefaultWindowBounds(display);
++  result.set_size(content_size + chrome_size);
++  AdjustBoundsToBeVisibleOnDisplay(display, gfx::Rect(), &result);
++  *bounds = result;
++}
++
+ gfx::Rect WindowSizer::GetDefaultWindowBounds(
+     const display::Display& display) const {
+   gfx::Rect work_area = display.work_area();
+diff --git a/chrome/browser/ui/window_sizer/window_sizer.h b/chrome/browser/ui/window_sizer/window_sizer.h
+--- a/chrome/browser/ui/window_sizer/window_sizer.h
++++ b/chrome/browser/ui/window_sizer/window_sizer.h
+@@ -142,6 +142,16 @@ class WindowSizer {
+   virtual gfx::Rect GetDefaultWindowBounds(
+       const display::Display& display) const;
+ 
++  // davidium: bounds for a new, normal browser window. The size is derived
++  // from Tor Browser's rule for new windows (see davidium_window_size.h): the
++  // content area is the largest stepped size (at most 1400x900) that fits the
++  // work area. Position follows the last active window like upstream; the
++  // last window's size, saved placement and maximized state are not reused.
++  // The frame, tab strip and toolbar size is only estimated here; BrowserView
++  // corrects the window to the exact content size before it is first shown.
++  void GetDavidiumDefaultBounds(gfx::Rect* bounds,
++                                ui::mojom::WindowShowState* show_state);
++
+   // Adjusts |bounds| to be visible on-screen, biased toward the work area of
+   // the |display|.  Despite the name, this doesn't
+   // guarantee the bounds are fully contained within this display's work rect;
