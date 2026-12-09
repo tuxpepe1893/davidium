@@ -24,7 +24,7 @@ diff --git a/chrome/browser/davidium/connection_assist_controller.cc b/chrome/br
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_controller.cc
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,647 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -145,8 +145,12 @@ new file mode 100644
 +      TorService::Get().AddBootstrapCallback(base::BindRepeating(
 +          &ConnectionAssistController::OnTorChanged, base::Unretained(this)));
 +  net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
-+  // Tor may have failed before the first call of Get().
-+  OnTorChanged();
++  // Tor may have failed before the first call of Get(), and a restart may have
++  // cleared what the tracker knows since (TorService keeps
++  // bootstrap_info().potentially_blocked until a Tor reaches 100%): start from
++  // that, as if the failure had just been seen. Only here: after a change of
++  // settings the state is reset to Start on purpose.
++  UpdateFromTor(/*seed_potentially_blocked=*/true);
 +}
 +
 +ConnectionAssistController::~ConnectionAssistController() {
@@ -231,6 +235,10 @@ new file mode 100644
 +}
 +
 +void ConnectionAssistController::OnTorChanged() {
++  UpdateFromTor(/*seed_potentially_blocked=*/false);
++}
++
++void ConnectionAssistController::UpdateFromTor(bool seed_potentially_blocked) {
 +  if (direct_mode_ || shut_down_) {
 +    return;
 +  }
@@ -265,8 +273,10 @@ new file mode 100644
 +    DropAttemptWork();
 +    step_ = Step::kNone;
 +  }
-+  Apply(AssistEvent::TorStatus(info.done, info.failed,
-+                               net::NetworkChangeNotifier::IsOffline()));
++  Apply(AssistEvent::TorStatus(
++      info.done,
++      info.failed || (seed_potentially_blocked && info.potentially_blocked),
++      net::NetworkChangeNotifier::IsOffline()));
 +}
 +
 +// ---- Entry points ---------------------------------------------------------
@@ -666,7 +676,7 @@ diff --git a/chrome/browser/davidium/connection_assist_controller.h b/chrome/bro
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_controller.h
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,310 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -920,6 +930,9 @@ new file mode 100644
 +  void Apply(const AssistEvent& event);
 +  // Reads Tor's bootstrap state and the network and feeds the machine.
 +  void OnTorChanged();
++  // `seed_potentially_blocked`: also read TorService's sticky
++  // potentially_blocked as a failure (only when the controller is created).
++  void UpdateFromTor(bool seed_potentially_blocked);
 +  void NotifyObservers();
 +  void RunNotification();
 +
@@ -1027,7 +1040,50 @@ diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/mo
  #include "content/public/browser/network_service_instance.h"
  #include "net/base/isolation_info.h"
  #include "net/base/load_flags.h"
-@@ -224,22 +222,17 @@ void MoatClient::UseMeek() {
+@@ -59,28 +57,30 @@ constexpr char kMoatIsolationUrl[] = "https://davidium-moat.invalid/";
+ constexpr net::NetworkTrafficAnnotationTag kMoatTrafficAnnotation =
+     net::DefineNetworkTrafficAnnotation("davidium_moat", R"(
+       semantics {
+-        sender: "davidium Request bridges"
++        sender: "davidium Request bridges and Connection Assist"
+         description:
+           "Asks the Tor Project's Moat service for bridges: it fetches a "
+-          "captcha and sends the solution, as Tor Browser's Request bridges "
+-          "does. Goes through Tor when Tor is connected; otherwise, only "
+-          "after the user agreed in the dialog, through meek_lite, which "
+-          "relays the request over HTTPS to a CDN front."
++          "captcha and sends the solution (Request bridges), or asks which "
++          "bridges work in a region (Connection Assist, Try a Bridge), as "
++          "Tor Browser does. Goes through Tor when Tor is connected; "
++          "otherwise, only after the user agreed to the notice, through "
++          "meek_lite, which relays the request over HTTPS to a CDN front."
+         trigger:
+-          "The user clicks Request bridges (and agrees to the notice when Tor "
+-          "is not connected) or solves the captcha, in "
+-          "chrome://settings/system."
++          "The user clicks Request bridges, solves the captcha, or clicks Try "
++          "a Bridge or Try Again of Connection Assist (and agrees to the "
++          "notice when Tor is not connected), in chrome://settings/system."
+         data:
+-          "The captcha challenge and the solution the user typed; nothing "
+-          "that identifies the user or the browser."
++          "The captcha challenge and the solution the user typed, or the "
++          "region the user chose and the bridge types davidium supports; "
++          "nothing that identifies the user or the browser."
+         destination: OTHER
+         destination_other: "bridges.torproject.org"
+       }
+       policy {
+         cookies_allowed: NO
+         setting:
+-          "Only runs when the user clicks Request bridges. It cannot be "
+-          "turned off by a setting."
++          "Only runs when the user clicks Request bridges or Try a Bridge. It "
++          "cannot be turned off by a setting."
+         policy_exception_justification: "Not implemented."
+       })");
+ 
+@@ -224,22 +224,17 @@ void MoatClient::UseMeek() {
      return;
    }
  
@@ -1057,6 +1113,26 @@ diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/mo
    // The proxy the user has set for Tor is the one the transport uses too
    // (TOR_PT_PROXY), as in Tor Browser. If the stored settings are not valid,
    // or the proxy is on and cannot be turned into an address, nothing is
+diff --git a/chrome/browser/davidium/moat_client.h b/chrome/browser/davidium/moat_client.h
+--- a/chrome/browser/davidium/moat_client.h
++++ b/chrome/browser/davidium/moat_client.h
+@@ -89,10 +89,12 @@ struct MoatClientResult {
+ //     the request over HTTPS to a CDN front. This is what Tor Browser does
+ //     when it is not connected (DomainFrontedRequests.sys.mjs). The one place
+ //     where davidium sends a request that does not go through Tor, so it is
+-//     only ever started by a click in the settings dialog (the handler of
+-//     chrome://settings/system), after a one-sentence notice. Never at startup,
+-//     never in the background, never on a timer and never as an automatic
+-//     retry of a failed request.
++//     only ever started by a click in chrome://settings/system, after a
++//     one-sentence notice: "Request bridges" in the Moat dialog, or "Try a
++//     Bridge" of Connection Assist (connection_assist_controller.h, which
++//     passes allow_meek only when its caller did). Never at startup, never in
++//     the background, never on a timer and never as an automatic retry of a
++//     failed request.
+ //   * Direct (no-Tor) mode: kDirectMode, with nothing started. Direct mode has
+ //     no Tor to ask, and the meek exception is not for it.
+ // Whichever route a request took, the client keeps its transport and network
 diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
 --- a/chrome/browser/davidium/tor_connection_config.h
 +++ b/chrome/browser/davidium/tor_connection_config.h

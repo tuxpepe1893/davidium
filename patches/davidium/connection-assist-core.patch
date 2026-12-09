@@ -811,7 +811,7 @@ diff --git a/chrome/browser/davidium/connection_assist_regions.cc b/chrome/brows
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_regions.cc
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,124 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -840,6 +840,18 @@ new file mode 100644
 +  std::string utf8;
 +  text.toUTF8String(utf8);
 +  return utf8;
++}
++
++// Codes in ICU's ISO country table that are not countries (Sark, Ceuta and
++// Melilla, the Canary Islands) and that Moat has no bridges for. Tor Browser's
++// region table (mozIntl.sys.mjs) does not have them either.
++bool IsNotARegion(const char* code) {
++  for (const char* skipped : {"CQ", "EA", "IC"}) {
++    if (std::string_view(code) == skipped) {
++      return true;
++    }
++  }
++  return false;
 +}
 +
 +std::string Lower(const char* code) {
@@ -879,6 +891,9 @@ new file mode 100644
 +  std::vector<Named> named;
 +  const char* const* countries = icu::Locale::getISOCountries();
 +  for (; countries && *countries; ++countries) {
++    if (IsNotARegion(*countries)) {
++      continue;
++    }
 +    // An empty language gives a locale that is only a region; its display
 +    // country does not depend on a language.
 +    const icu::Locale region_locale("", *countries);
@@ -925,7 +940,7 @@ diff --git a/chrome/browser/davidium/connection_assist_regions.h b/chrome/browse
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_regions.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,60 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -948,7 +963,10 @@ new file mode 100644
 +// locations" group is moat_countries.json, the "Other locations" group has
 +// every region of the locale data, and both are sorted by their localized
 +// name. Tor Browser lists the frequent regions in the second group as well; so
-+// does this.
++// does this. The second group is ICU's ISO 3166 table, not Tor Browser's own
++// table: it leaves out the three codes that are no country (CQ, EA, IC), but it
++// still has a few regions (AX, PS, SJ, UM) that Tor Browser does not offer.
++// Moat answers NoSettingsForCountry for a region without bridges.
 +
 +namespace davidium {
 +
@@ -969,8 +987,8 @@ new file mode 100644
 +
 +  // "Frequently selected locations": kMoatCountries (moat_json.h).
 +  std::vector<AssistRegion> frequent;
-+  // "Other locations": every region ICU knows with a name, the frequent ones
-+  // included.
++  // "Other locations": every ISO 3166-1 region ICU knows with a name (not CQ,
++  // EA, IC), the frequent ones included.
 +  std::vector<AssistRegion> all;
 +};
 +
@@ -987,7 +1005,7 @@ diff --git a/chrome/browser/davidium/connection_assist_regions_unittest.cc b/chr
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_regions_unittest.cc
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,133 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1066,6 +1084,14 @@ new file mode 100644
 +  for (const AssistRegion& region : list.frequent) {
 +    EXPECT_TRUE(Find(list.all, region.code)) << region.code;
 +  }
++}
++
++TEST_F(ConnectionAssistRegionsTest, CodesThatAreNoCountryAreLeftOut) {
++  const AssistRegionList list = GetAssistRegions("en-US");
++  for (const char* code : {"cq", "ea", "ic"}) {
++    EXPECT_FALSE(Find(list.all, code)) << code;
++  }
++  EXPECT_TRUE(Find(list.all, "de"));
 +}
 +
 +TEST_F(ConnectionAssistRegionsTest, NamesAreInTheLanguageRequested) {
