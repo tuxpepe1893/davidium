@@ -101,17 +101,81 @@ diff --git a/components/error_page/common/localized_error.cc b/components/error_
      result.strings.Set("title", host_name);
    } else {
      result.strings.Set("title", failed_url_string);
+diff --git a/components/error_page/content/browser/net_error_auto_reloader.cc b/components/error_page/content/browser/net_error_auto_reloader.cc
+--- a/components/error_page/content/browser/net_error_auto_reloader.cc
++++ b/components/error_page/content/browser/net_error_auto_reloader.cc
+@@ -21,6 +21,26 @@ namespace error_page {
+ 
+ namespace {
+ 
++// davidium: the onion service errors (SOCKS5 replies 0xF0-0xF7, see
++// net_error_list.h). Tor Browser's onion error page has no automatic reload
++// (aboutNetError.mjs, initOnionError: only the user's "Try again" button), and
++// for a bad address or a client authorization error a reload cannot succeed.
++bool IsOnionServiceError(int net_error) {
++  switch (net_error) {
++    case net::ERR_ONION_SERVICE_NOT_FOUND:
++    case net::ERR_ONION_SERVICE_IS_INVALID:
++    case net::ERR_ONION_SERVICE_INTRO_FAILED:
++    case net::ERR_ONION_SERVICE_REND_FAILED:
++    case net::ERR_ONION_SERVICE_MISSING_CLIENT_AUTH:
++    case net::ERR_ONION_SERVICE_BAD_CLIENT_AUTH:
++    case net::ERR_ONION_SERVICE_BAD_ADDRESS:
++    case net::ERR_ONION_SERVICE_INTRO_TIMEDOUT:
++      return true;
++    default:
++      return false;
++  }
++}
++
+ bool ShouldAutoReload(content::NavigationHandle* handle) {
+   DCHECK(handle->HasCommitted());
+   const int net_error = handle->GetNetErrorCode();
+@@ -69,7 +89,9 @@ bool ShouldAutoReload(content::NavigationHandle* handle) {
+          // not be subject to the initiator's connection allowlist. As a result,
+          // the reload would succeed, which is not how the allowlist is expected
+          // to behave.
+-         net_error != net::ERR_UNSAFE_REDIRECT;
++         net_error != net::ERR_UNSAFE_REDIRECT &&
++         // davidium: no automatic reload of onion service error pages.
++         !IsOnionServiceError(net_error);
+ }
+ 
+ base::TimeDelta GetNextReloadDelay(size_t reload_count) {
+diff --git a/components/error_page/content/browser/net_error_auto_reloader_browsertest.cc b/components/error_page/content/browser/net_error_auto_reloader_browsertest.cc
+--- a/components/error_page/content/browser/net_error_auto_reloader_browsertest.cc
++++ b/components/error_page/content/browser/net_error_auto_reloader_browsertest.cc
+@@ -459,6 +459,14 @@ IN_PROC_BROWSER_TEST_F(NetErrorAutoReloaderBrowserTest,
+     EXPECT_FALSE(NavigateMainFrame(GetTestUrl()));
+     EXPECT_EQ(std::nullopt, GetCurrentAutoReloadDelay());
+   }
++  // davidium: onion service errors are not reloaded automatically.
++  for (int error : {net::ERR_ONION_SERVICE_NOT_FOUND,
++                    net::ERR_ONION_SERVICE_BAD_ADDRESS,
++                    net::ERR_ONION_SERVICE_INTRO_TIMEDOUT}) {
++    NetErrorUrlInterceptor interceptor(GetTestUrl(), error);
++    EXPECT_FALSE(NavigateMainFrame(GetTestUrl()));
++    EXPECT_EQ(std::nullopt, GetCurrentAutoReloadDelay());
++  }
+ }
+ 
+ // Only HTTP and HTTPS navigation error pages activate auto-reload.
 diff --git a/components/error_page_strings.grdp b/components/error_page_strings.grdp
 --- a/components/error_page_strings.grdp
 +++ b/components/error_page_strings.grdp
-@@ -440,4 +440,59 @@
+@@ -440,4 +440,64 @@
    <message name="IDS_ERRORPAGES_SUMMARY_BLOCKED_IN_INCOGNITO_BY_ADMINISTRATOR" desc="Summary in the error page when an administrator policy blocks a URL in Incognito mode.">
      Your organization has blocked this page in Incognito mode.
    </message>
-+  <!-- davidium: onion service error pages. Texts are Tor Browser 16.0's
-+       English strings (toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
-+       onion-neterror-*), shown by components/error_page/common/localized_error.cc
-+       for ERR_ONION_SERVICE_*. -->
++  <!-- davidium: onion service error pages. The English texts of the messages
++       IDS_ERRORPAGES_*_ONION_* below are copied from Tor Browser 16.0
++       (toolkit/locales/en-US/toolkit/global/tor-browser.ftl, onion-neterror-*,
++       https://gitlab.torproject.org/tpo/applications/tor-browser/-/raw/tor-browser-153.9.0esr-16.0-1/toolkit/locales/en-US/toolkit/global/tor-browser.ftl).
++       Copyright The Tor Project, Inc. Those texts are licensed under the
++       Mozilla Public License, v. 2.0; if a copy of the MPL was not
++       distributed with this file, You can obtain one at
++       https://mozilla.org/MPL/2.0/. They are used by
++       components/error_page/common/localized_error.cc for ERR_ONION_SERVICE_*. -->
 +  <message name="IDS_ERRORPAGES_HEADING_ONION_NOT_FOUND" desc="Heading of the error page when Tor cannot connect to an onion site (not found). Tor Browser string onion-neterror-*.">
 +    Onion site not found
 +  </message>

@@ -43,7 +43,7 @@ diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_reque
    AddExtraHeaders();
  
    if (ShouldAddCookieHeader()) {
-@@ -740,6 +743,32 @@ void URLRequestHttpJob::StartTransactionInternal() {
+@@ -740,6 +743,47 @@ void URLRequestHttpJob::StartTransactionInternal() {
                                  weak_factory_.GetWeakPtr(), rv));
  }
  
@@ -59,16 +59,31 @@ diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_reque
 +// scheme, host and port) keeps its real Origin, so same-onion CORS and CSRF
 +// checks are unaffected; the CORS check of a response is done by the caller
 +// against the initiator, not against this header.
++// static
++bool URLRequestHttpJob::ShouldHideOnionOrigin(std::string_view origin,
++                                              const GURL& request_url) {
++  if (origin.empty() || origin == "null") {
++    return false;
++  }
++  const GURL origin_url{std::string(origin)};
++  if (!origin_url.is_valid() ||
++      !IsOnionHost(origin_url.HostNoBracketsPiece())) {
++    return false;
++  }
++  // Tor Browser's ws channel URI is http(s) (the handshake is an HTTP
++  // request), so a same-origin WebSocket from an onion page is not
++  // cross-origin there. Here the request URL is ws(s), so compare it as
++  // http(s); otherwise every WebSocket handshake would count as cross-origin.
++  const GURL target = request_url.SchemeIsWSOrWSS()
++                          ? ChangeWebSocketSchemeToHttpScheme(request_url)
++                          : request_url;
++  return !url::IsSameOriginWith(origin_url, target);
++}
++
 +void URLRequestHttpJob::HideOnionOriginHeader() {
 +  std::optional<std::string> origin =
 +      request_info_.extra_headers.GetHeader(HttpRequestHeaders::kOrigin);
-+  if (!origin || *origin == "null") {
-+    return;
-+  }
-+  const GURL origin_url(*origin);
-+  if (origin_url.is_valid() &&
-+      IsOnionHost(origin_url.HostNoBracketsPiece()) &&
-+      !url::IsSameOriginWith(origin_url, request_->url())) {
++  if (origin && ShouldHideOnionOrigin(*origin, request_->url())) {
 +    request_info_.extra_headers.SetHeader(HttpRequestHeaders::kOrigin, "null");
 +  }
 +}
@@ -79,7 +94,29 @@ diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_reque
 diff --git a/net/url_request/url_request_http_job.h b/net/url_request/url_request_http_job.h
 --- a/net/url_request/url_request_http_job.h
 +++ b/net/url_request/url_request_http_job.h
-@@ -133,6 +133,9 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
+@@ -11,6 +11,7 @@
+ #include <memory>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ #include "base/byte_size.h"
+@@ -56,6 +57,13 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
+   // them. Never returns nullptr.
+   static std::unique_ptr<URLRequestJob> Create(URLRequest* request);
+ 
++  // davidium: whether the Origin header value |origin| of a request to
++  // |request_url| must be replaced with "null" (an origin that is a .onion
++  // host and is not the same origin as the request). A ws/wss request URL is
++  // compared as http/https, because the origin of a WebSocket page is http(s).
++  static bool ShouldHideOnionOrigin(std::string_view origin,
++                                    const GURL& request_url);
++
+   URLRequestHttpJob(const URLRequestHttpJob&) = delete;
+   URLRequestHttpJob& operator=(const URLRequestHttpJob&) = delete;
+ 
+@@ -133,6 +141,9 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
    PrivacyMode DeterminePrivacyMode() const;
  
    void AddExtraHeaders();
@@ -176,7 +213,7 @@ diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_reque
    req->Start();
    d.RunUntilComplete();
    EXPECT_TRUE(d.request_failed());
-@@ -5687,6 +5709,58 @@ class RedirectWithAdditionalHeadersDelegate : public TestDelegate {
+@@ -5687,6 +5709,88 @@ class RedirectWithAdditionalHeadersDelegate : public TestDelegate {
  
  }  // namespace
  
@@ -230,6 +267,36 @@ diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_reque
 +  req->Start();
 +  d.RunUntilComplete();
 +  EXPECT_EQ(own_origin, d.data_received());
++}
++
++// A WebSocket handshake is made to a ws(s) URL while the page origin is
++// http(s). Same-origin handshakes keep the Origin (Tor Browser: the ws channel
++// URI is http(s), so IsCrossOriginRequest is false); cross-origin ones hide it.
++TEST(URLRequestHttpJobOnionOriginTest, WebSocketUrls) {
++  struct {
++    const char* origin;
++    const char* request_url;
++    bool hide;
++  } kCases[] = {
++      {"http://abcdefgh.onion", "ws://abcdefgh.onion/chat", false},
++      {"https://abcdefgh.onion", "wss://abcdefgh.onion/chat", false},
++      {"http://abcdefgh.onion:8080", "ws://abcdefgh.onion:8080/", false},
++      {"http://abcdefgh.onion", "ws://ijklmnop.onion/chat", true},
++      {"http://abcdefgh.onion", "ws://example.com/chat", true},
++      {"http://abcdefgh.onion", "wss://abcdefgh.onion/chat", true},
++      {"http://abcdefgh.onion", "ws://abcdefgh.onion:8080/", true},
++      {"http://abcdefgh.onion", "http://abcdefgh.onion/", false},
++      {"http://abcdefgh.onion", "http://example.com/", true},
++      {"http://example.com", "ws://abcdefgh.onion/chat", false},
++      {"null", "ws://example.com/chat", false},
++  };
++  for (const auto& test_case : kCases) {
++    SCOPED_TRACE(std::string(test_case.origin) + " -> " +
++                 test_case.request_url);
++    EXPECT_EQ(test_case.hide,
++              URLRequestHttpJob::ShouldHideOnionOrigin(
++                  test_case.origin, GURL(test_case.request_url)));
++  }
 +}
 +
  TEST_F(URLRequestTestHTTP, RedirectWithAdditionalHeadersTest) {

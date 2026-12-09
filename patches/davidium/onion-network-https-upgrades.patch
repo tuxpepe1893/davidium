@@ -1,8 +1,35 @@
-# Do not record the .onion HTTPS-upgrade exemption under the kLocalhost metric value.
+# Do not record the .onion HTTPS-upgrade exemption under the kLocalhost metric value; browsertest for the exemption.
+diff --git a/chrome/browser/ssl/https_upgrades_browsertest.cc b/chrome/browser/ssl/https_upgrades_browsertest.cc
+--- a/chrome/browser/ssl/https_upgrades_browsertest.cc
++++ b/chrome/browser/ssl/https_upgrades_browsertest.cc
+@@ -927,6 +927,23 @@ IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest, Localhost_ShouldNotUpgrade) {
+   ExpectEmptyUKM();
+ }
+ 
++// davidium: a .onion URL is never upgraded to HTTPS (Tor Browser:
++// dom.security.https_only_mode.upgrade_onion=false), so the navigation ends
++// up on that exact URL and is not counted as a localhost navigation.
++IN_PROC_BROWSER_TEST_P(HttpsUpgradesBrowserTest, Onion_ShouldNotUpgrade) {
++  GURL onion_url = http_server()->GetURL("abcdefgh.onion", "/simple.html");
++  auto* contents = GetBrowser()->GetTabStripModel()->GetActiveWebContents();
++  EXPECT_TRUE(NavigateToURLWithLinkTransition(contents, onion_url));
++  EXPECT_EQ(onion_url, contents->GetLastCommittedURL());
++
++  histograms()->ExpectTotalCount(kEventHistogram, 0);
++  histograms()->ExpectBucketCount(kNavigationRequestSecurityLevelHistogram,
++                                  NavigationRequestSecurityLevel::kLocalhost,
++                                  0);
++
++  ExpectEmptyUKM();
++}
++
+ // Test that HTTPS Upgrades are skipped for non-unique hostnames, such as
+ // non-publicly routable (RFC1918/4193) IP addresses, but HTTPS-First Mode
+ // should still apply.
 diff --git a/chrome/browser/ssl/https_upgrades_interceptor.cc b/chrome/browser/ssl/https_upgrades_interceptor.cc
 --- a/chrome/browser/ssl/https_upgrades_interceptor.cc
 +++ b/chrome/browser/ssl/https_upgrades_interceptor.cc
-@@ -326,12 +326,13 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
+@@ -326,12 +326,12 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
    // tor-browser#19850), read by nsHTTPSOnlyUtils::OnionException
    // (dom/security/nsHTTPSOnlyUtils.cpp). This runs before the strict-mode
    // checks below, so strict HTTPS-Only does not show its interstitial either.
@@ -12,9 +39,8 @@ diff --git a/chrome/browser/ssl/https_upgrades_interceptor.cc b/chrome/browser/s
 +  // Not in direct (no-Tor) mode, where a .onion name is not authenticated by
 +  // its address (see net::kOnionPotentiallyTrustworthy).
 +  // Not recorded in NavigationRequestSecurityLevel: that enum (histogram
-+  // Security.NavigationRequestSecurityLevel) has no
-+  // value for onion services, and reusing kLocalhost would count onion
-+  // navigations as localhost ones.
++  // Security.NavigationRequestSecurityLevel) has no value for onion services,
++  // and reusing kLocalhost would count onion navigations as localhost ones.
    if (net::IsTrustedOnionHost(tentative_resource_request.url.GetHost())) {
 -    RecordNavigationRequestSecurityLevel(
 -        NavigationRequestSecurityLevel::kLocalhost);
