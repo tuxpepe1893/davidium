@@ -3,14 +3,23 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 """
-Compares the pinned versions of the bundled extensions (docker/components.env)
-with the latest releases and exits non-zero when one is out of date.
+Compares the pinned versions of the bundled components with the latest releases
+and exits non-zero when one is out of date.
 
-Where the latest version comes from:
+What is pinned where, and where the latest version comes from:
 
-    NoScript            addons.mozilla.org API (the version Giorgio Maone publishes)
-    uBlock Origin Lite  manifest.json of the Chromium build in uBlockOrigin/uBOL-home
-                        (its version is the release tag and the zip name)
+    NoScript            docker/components.env; addons.mozilla.org API (the
+                        version Giorgio Maone publishes)
+    uBlock Origin Lite  docker/components.env; manifest.json of the Chromium
+                        build in uBlockOrigin/uBOL-home (its version is the
+                        release tag and the zip name)
+    Tor                 the Flatpak manifest (tarball URL); the newest stable
+                        tor-X.Y.Z.W.tar.gz on dist.torproject.org
+    libevent            the Flatpak manifest (tarball URL); the newest
+                        release-X.Y.Z-stable tag of libevent/libevent
+
+The Docker runtime image installs Tor from Ubuntu's archive, which follows
+Ubuntu's security updates and is not pinned here, so it is not checked.
 
 Exit status: 0 everything is up to date, 1 at least one pin is out of date,
 2 a latest version could not be determined (network or format problem) and
@@ -23,15 +32,24 @@ check that the patches still apply, and update NOTICE if the license changed.
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+FLATPAK_MANIFEST = REPO / 'flatpak' / 'io.github.tuxpepe1893.Davidium.yml'
 
 NOSCRIPT_API = 'https://addons.mozilla.org/api/v5/addons/addon/noscript/'
 UBOL_MANIFEST = ('https://raw.githubusercontent.com/uBlockOrigin/uBOL-home/main/'
                  'chromium/manifest.json')
+TOR_DIST = 'https://dist.torproject.org/'
+# Git's smart HTTP ref advertisement lists the tags without the GitHub API.
+LIBEVENT_REFS = 'https://github.com/libevent/libevent.git/info/refs?service=git-upload-pack'
+
+TOR_TARBALL = re.compile(r'https://dist\.torproject\.org/tor-(\d+(?:\.\d+){3})\.tar\.gz')
+LIBEVENT_TARBALL = re.compile(r'/libevent-(\d+(?:\.\d+){2})-stable\.tar\.gz')
 
 USER_AGENT = 'davidium-check-component-updates'
 
@@ -52,15 +70,23 @@ def read_env(path):
     return values
 
 
-def fetch_json(url):
-    """Downloads and parses a JSON document over HTTPS."""
+def fetch_text(url):
+    """Downloads a text document over HTTPS."""
     if not url.startswith('https://'):
         raise VersionLookupError(f'refusing a non-HTTPS URL: {url}')
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)
-    except (OSError, ValueError) as exc:
+            return response.read().decode('utf-8', errors='replace')
+    except OSError as exc:
+        raise VersionLookupError(f'{url}: {exc}') from exc
+
+
+def fetch_json(url):
+    """Downloads and parses a JSON document over HTTPS."""
+    try:
+        return json.loads(fetch_text(url))
+    except ValueError as exc:
         raise VersionLookupError(f'{url}: {exc}') from exc
 
 
@@ -90,10 +116,40 @@ def latest_ubol():
         raise VersionLookupError('uBOL: no version in manifest.json') from exc
 
 
-# env prefix -> (display name, function returning the latest version)
+def newest(versions, what):
+    """The highest of a set of version strings."""
+    if not versions:
+        raise VersionLookupError(f'{what}: no release found')
+    return max(versions, key=parse_version)
+
+
+def latest_tor():
+    """Newest stable Tor release on dist.torproject.org (no -alpha or -rc)."""
+    listing = fetch_text(TOR_DIST)
+    return newest(set(re.findall(r'"tor-(\d+(?:\.\d+){3})\.tar\.gz"', listing)), 'Tor')
+
+
+def latest_libevent():
+    """Newest release-X.Y.Z-stable tag of libevent."""
+    refs = fetch_text(LIBEVENT_REFS)
+    return newest(set(re.findall(r'refs/tags/release-(\d+(?:\.\d+){2})-stable', refs)), 'libevent')
+
+
+def pinned_in_manifest(pattern, manifest):
+    """The version in the one tarball URL of the Flatpak manifest that matches."""
+    found = set(pattern.findall(Path(manifest).read_text(encoding='utf-8')))
+    if len(found) != 1:
+        raise SystemExit(f'{manifest}: expected one pinned version for {pattern.pattern}, '
+                         f'found {sorted(found)}')
+    return found.pop()
+
+
+# key -> (display name, function returning the latest version)
 COMPONENTS = {
     'NOSCRIPT': ('NoScript', latest_noscript),
     'UBOL': ('uBlock Origin Lite', latest_ubol),
+    'TOR': ('Tor (Flatpak)', latest_tor),
+    'LIBEVENT': ('libevent (Flatpak)', latest_libevent),
 }
 
 
@@ -102,13 +158,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--env', type=Path, default=HERE.parent / 'components.env')
+    parser.add_argument('--flatpak-manifest', type=Path, default=FLATPAK_MANIFEST)
     args = parser.parse_args()
     env = read_env(args.env)
+    pins = {
+        'NOSCRIPT': env['NOSCRIPT_VERSION'],
+        'UBOL': env['UBOL_VERSION'],
+        'TOR': pinned_in_manifest(TOR_TARBALL, args.flatpak_manifest),
+        'LIBEVENT': pinned_in_manifest(LIBEVENT_TARBALL, args.flatpak_manifest),
+    }
 
     outdated = False
     failed = False
-    for prefix, (name, latest_of) in COMPONENTS.items():
-        pinned = env[f'{prefix}_VERSION']
+    for key, (name, latest_of) in COMPONENTS.items():
+        pinned = pins[key]
         try:
             latest = latest_of()
             if parse_version(latest) > parse_version(pinned):

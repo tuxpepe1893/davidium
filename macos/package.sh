@@ -45,6 +45,8 @@ install -m 0644 "$WORK/tor-out/LICENSE" "$RES/tor/LICENSE.tor"
 install -m 0644 "$REPO/docker/mcp/davidium_mcp.py" "$RES/mcp/"
 "$PYTHON" "$REPO/docker/components/build_components.py" --out "$RES/davidium-extensions" --cache "$WORK/cache"
 install -m 0644 "$REPO/LICENSE" "$REPO/NOTICE" "$RES/"
+rm -rf "$RES/LICENSES"
+cp -R "$REPO/LICENSES" "$RES/"
 
 SIGN=(codesign --force --timestamp --options runtime --sign "$IDENTITY")
 ENT=$SRC/chrome/app

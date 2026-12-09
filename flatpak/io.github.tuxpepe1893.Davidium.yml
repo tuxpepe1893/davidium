@@ -112,6 +112,7 @@ modules:
       - install -Dm755 /app/bin/tor /app/davidium/tor/tor
       - install -Dm644 src/config/geoip /app/davidium/tor/geoip
       - install -Dm644 src/config/geoip6 /app/davidium/tor/geoip6
+      - install -Dm644 LICENSE /app/share/licenses/io.github.tuxpepe1893.Davidium/tor-LICENSE.txt
     cleanup:
       - /bin
       - /etc/tor
@@ -279,6 +280,7 @@ modules:
       - rm -rf /app/davidium/share
       # The licenses of the browser and its bundled pieces, for the user.
       - install -Dm644 -t /app/share/licenses/io.github.tuxpepe1893.Davidium /app/davidium/LICENSE /app/davidium/NOTICE
+      - cp -r /app/davidium/LICENSES /app/share/licenses/io.github.tuxpepe1893.Davidium/
       # Launchers.
       - install -Dm755 davidium.sh /app/bin/davidium
       - install -Dm755 davidium-browser.sh /app/bin/davidium-browser

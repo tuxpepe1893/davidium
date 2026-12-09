@@ -528,7 +528,11 @@ step_package() {
   install -m 0644 "$REPO/docker/mcp/davidium_mcp.py" "$DIST/mcp/"
   python3 -I "$REPO/docker/components/build_components.py" \
     --out "$DIST/davidium-extensions" --cache "$WORK/cache"
+  # LICENSE, NOTICE and the license texts NOTICE refers to must ship with
+  # every binary (GPL-3.0 sections 4 to 6, and the BSD notice clauses).
   cp "$REPO/LICENSE" "$REPO/NOTICE" "$DIST/"
+  rm -rf "$DIST/LICENSES"
+  cp -r "$REPO/LICENSES" "$DIST/"
   # The application icons, for packagers that install the browser as a desktop app.
   mkdir -p "$DIST/share/icons"
   cp -r "$REPO/resources/branding/linux/hicolor" "$DIST/share/icons/"
@@ -551,6 +555,7 @@ def read(name):
         return handle.read().strip()
 info = {
     'name': 'davidium',
+    'source_url': 'https://github.com/tuxpepe1893/davidium',
     'source_commit': os.environ.get('SOURCE_COMMIT') or None,
     'target_os': 'linux',
     'target_cpu': cpu,

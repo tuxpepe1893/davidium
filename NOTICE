@@ -122,12 +122,12 @@ the Git tag named in the file name of the release the binary came from. A
 binary without either was not built by the davidium Authors from a release.
 
 The license texts that must accompany the binary are in LICENSES/ (the GPL
-text is LICENSES/GPL-3.0.txt). State of the packaging on 2026-12-09: the
-scripts that make the release archive (docker/build/build.sh), the macOS
-package (macos/package.sh) and the Flatpak copy LICENSE and NOTICE but do
-not yet copy LICENSES/ into the package. The texts are in this repository at
-the tag in (a) until they do, and a package that leaves them out is not
-complete. A browser built from this repository also lists the licenses of
+text is LICENSES/GPL-3.0.txt). The scripts that make the release archive
+(docker/build/build.sh), the macOS package (macos/package.sh) and the
+Flatpak copy LICENSE, NOTICE and LICENSES/ into the package (the Flatpak
+installs them in /app/share/licenses/io.github.tuxpepe1893.Davidium/). A
+package that leaves them out is not complete. A browser built from this
+repository also lists the licenses of
 Chromium's third-party code at chrome://credits, and a credits page for the
 bundled components is added by patches/davidium/credits.patch
 (third_party/davidium_credits).
@@ -381,9 +381,9 @@ ship with it.
       xz's liblzma (0BSD or public domain, LICENSES/0BSD-xz.txt) and zstd
       (BSD-3-Clause, LICENSES/BSD-3-Clause-zstd.txt) from the Freedesktop
       runtime, with their own license files in the runtime. The Flatpak
-      manifest does not install Tor's LICENSE file as a separate file (it
-      installs only LICENSE and NOTICE of davidium, see section 3); Tor's
-      license text is LICENSES/BSD-3-Clause-Tor.txt in this repository.
+      installs Tor's own LICENSE file as
+      /app/share/licenses/io.github.tuxpepe1893.Davidium/tor-LICENSE.txt,
+      next to LICENSES/ (section 3).
     - Docker image: the Ubuntu package "tor" (0.4.9.11-0ubuntu0.24.04.1 when
       this was checked on 2026-12-09), with tor-geoipdb. Its license is
       in /usr/share/doc/tor/copyright inside the image. That file says the

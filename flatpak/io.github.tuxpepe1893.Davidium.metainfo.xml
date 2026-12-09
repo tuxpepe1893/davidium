@@ -9,12 +9,14 @@
     <name>The davidium Authors</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
-  <!-- The browser is BSD-3-Clause, like Chromium and ungoogled-chromium. The bundled pieces
-       add: Chromium's third-party code (LGPL-2.1+, Apache-2.0, MIT, ISC, MPL-2.0 and others,
-       listed in the browser at chrome://credits), NoScript and uBlock Origin Lite
-       (GPL-3.0), Tor (BSD-3-Clause, GPL when built with the enable-gpl option, as here), libevent
-       (BSD-3-Clause), zypak (BSD-3-Clause) and the fonts (OFL-1.1). See NOTICE. -->
-  <project_license>BSD-3-Clause AND GPL-3.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND ISC AND MPL-2.0 AND OFL-1.1</project_license>
+  <!-- davidium's own files are BSD-3-Clause, like Chromium and ungoogled-chromium. The
+       browser binary is GPL-3.0-only as a whole, because patches/series includes four
+       GPL-3.0-only Bromite patches (NOTICE section 2). The bundled pieces add: Chromium's
+       third-party code (LGPL-2.1+, Apache-2.0, MIT, ISC, MPL-2.0 and others, listed in the
+       browser at chrome://credits), NoScript (GPL-3.0-or-later) and uBlock Origin Lite
+       (GPL-3.0), Tor (BSD-3-Clause, GPL when built with the enable-gpl option, as here),
+       libevent (BSD-3-Clause), zypak (BSD-3-Clause) and the fonts (OFL-1.1). See NOTICE. -->
+  <project_license>GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND ISC AND MPL-2.0 AND OFL-1.1</project_license>
   <url type="homepage">https://github.com/tuxpepe1893/davidium</url>
   <url type="bugtracker">https://github.com/tuxpepe1893/davidium/issues</url>
   <url type="vcs-browser">https://github.com/tuxpepe1893/davidium</url>
@@ -36,6 +38,10 @@
       This Flatpak runs the browser in Chromium's own sandbox inside the Flatpak sandbox. It
       has no access to your files: downloads and uploads go through the file chooser portal.
       Tor is built from source and runs inside the sandbox.
+    </p>
+    <p>
+      Tor is a trademark of The Tor Project. davidium is not endorsed or sponsored by, or
+      affiliated with, the Tor Project, Google, Mozilla or the ungoogled-chromium project.
     </p>
   </description>
   <categories>

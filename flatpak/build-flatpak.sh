@@ -230,6 +230,7 @@ if [ "$stand_in" = 1 ]; then
     echo '{}' >"$d/davidium-extensions/$extension/manifest.json"
   done
   cp "$repo/LICENSE" "$repo/NOTICE" "$d/"
+  cp -r "$repo/LICENSES" "$d/"
   cp -r "$repo/resources/branding/linux/hicolor" "$d/share/icons/"
   version=$(tr -d '[:space:]' <"$repo/chromium_version.txt")
   printf '{\n  "name": "davidium",\n  "stand_in": true,\n  "target_os": "linux",\n  "target_cpu": "%s",\n  "chromium_version": "%s"\n}\n' \
@@ -241,7 +242,7 @@ else
   dist=$(cd "$dist" && pwd)
   for required in chrome chrome_sandbox chrome_crashpad_handler icudtl.dat resources.pak mcp/davidium_mcp.py \
       davidium-extensions/noscript/.davidium-bundle-id davidium-extensions/ubol/.davidium-bundle-id \
-      share/icons/hicolor/scalable/apps/davidium.svg LICENSE NOTICE; do
+      share/icons/hicolor/scalable/apps/davidium.svg LICENSE NOTICE LICENSES/GPL-3.0.txt; do
     [ -e "$dist/$required" ] || die "$dist has no $required: it is not the output of docker/build/build.sh"
   done
   [ -x "$dist/chrome" ] || die "$dist/chrome is not executable"

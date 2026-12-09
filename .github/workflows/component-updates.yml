@@ -1,9 +1,9 @@
 name: Bundled component updates
 
-# Fails when a bundled component pinned in docker/components.env (NoScript, uBlock
-# Origin Lite) is older than its latest release. A failed run is the reminder to
-# update the pin. The script only reads; it changes nothing.
-# Tor and libevent are NOT checked yet (tracked in issue #28).
+# Fails when a bundled component is older than its latest release: NoScript and
+# uBlock Origin Lite (pinned in docker/components.env), and Tor and libevent
+# (pinned in the Flatpak manifest). A failed run is the reminder to update the
+# pin. The script only reads; it changes nothing.
 on:
   schedule:
     - cron: '17 5 * * 1'
