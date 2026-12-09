@@ -1404,3 +1404,23 @@ diff --git a/services/network/public/mojom/network_context.mojom b/services/netw
    // If |custom_proxy_config_client_receiver| is set, this context will listen
    // for updates to the custom proxy config, and use it if applicable for URL
    // requests.
+diff --git a/tools/traffic_annotation/summary/annotations.xml b/tools/traffic_annotation/summary/annotations.xml
+--- a/tools/traffic_annotation/summary/annotations.xml
++++ b/tools/traffic_annotation/summary/annotations.xml
+@@ -554,4 +554,5 @@ Refer to README.md for content description and update process.
+  <item id="cryptauth_cmtg_device_keys" added_in_milestone="157" content_hash_code="05dfe7f9" os_list="linux,windows,android,chromeos" file_path="components/webauthn/core/browser/cryptauth_cmtg_device_key_provider.cc" />
+  <item id="private_ai_cert_fetch" added_in_milestone="157" content_hash_code="06d0631f" os_list="linux,windows,chromeos,android" file_path="components/private_ai/tls_certificate_downloader.cc" />
+  <item id="private_ai_tls_client" added_in_milestone="158" content_hash_code="06ded3c7" os_list="linux,windows,chromeos,android" file_path="components/private_ai/tls_websocket_client.cc" />
++ <item id="davidium_moat" added_in_milestone="158" content_hash_code="036da0cc" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
+ </annotations>
+diff --git a/tools/traffic_annotation/summary/grouping.xml b/tools/traffic_annotation/summary/grouping.xml
+--- a/tools/traffic_annotation/summary/grouping.xml
++++ b/tools/traffic_annotation/summary/grouping.xml
+@@ -436,6 +436,7 @@ after discussions on the right group.
+       <annotation id="cryptauth_cmtg_device_keys"/>
+       <annotation id="private_ai_cert_fetch"/>
+       <annotation id="private_ai_tls_client"/>
++      <annotation id="davidium_moat"/>
+     </sender>
+   </group>
+   <group name="Admin Features">

@@ -643,7 +643,7 @@ diff --git a/chrome/browser/davidium/moat_json_unittest.cc b/chrome/browser/davi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/moat_json_unittest.cc
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,316 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -663,7 +663,11 @@ new file mode 100644
 +// "/9j/" is FF D8 FF in base64: the start of a JPEG.
 +constexpr char kJpegBase64[] = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYI";
 +
-+const std::vector<std::string> kTypes = {"obfs4", "meek", "snowflake"};
++// A function, not a global: a global vector has a destructor that runs at exit
++// (-Wexit-time-destructors).
++std::vector<std::string> Types() {
++  return {"obfs4", "meek", "snowflake"};
++}
 +
 +}  // namespace
 +
@@ -871,7 +875,7 @@ new file mode 100644
 +            {"bridges":{"type":"obfs4","source":"bridgedb","bridge_strings":["obfs4 192.0.2.1:443 A cert=B iat-mode=0"]}},
 +            {"bridges":{"type":"snowflake","source":"builtin"}}
 +          ],"country":"de"})",
-+      kTypes);
++      Types());
 +  ASSERT_EQ(MoatStatus::kOk, result.status);
 +  EXPECT_EQ("de", result.country);
 +  ASSERT_EQ(3u, result.bridges.size());
@@ -898,7 +902,7 @@ new file mode 100644
 +            {"bridges":{"type":"meek-azure","source":"builtin"}},
 +            {"bridges":{"type":"webtunnel","source":"bridgedb","bridge_strings":["webtunnel [2001:db8::1]:443 A url=https://x.invalid/y"]}}
 +          ]})",
-+      kTypes);
++      Types());
 +  ASSERT_EQ(MoatStatus::kOk, result.status);
 +  // Only the ones that are left: meek-azure read as meek, and the webtunnel
 +  // entry that has lines. The built-in webtunnel is not a type of this
@@ -913,44 +917,44 @@ new file mode 100644
 +
 +TEST(MoatJsonTest, SettingsResponseEmptyMeansNoCircumvention) {
 +  SettingsResult result = ParseSettingsResponse(R"({"settings":[],"country":"de"})",
-+                                                kTypes);
++                                                Types());
 +  EXPECT_EQ(MoatStatus::kOk, result.status);
 +  EXPECT_TRUE(result.bridges.empty());
 +  // No "settings" at all: nothing, but not an error (Moat.sys.mjs).
-+  result = ParseSettingsResponse(R"({"country":"de"})", kTypes);
++  result = ParseSettingsResponse(R"({"country":"de"})", Types());
 +  EXPECT_EQ(MoatStatus::kOk, result.status);
 +  EXPECT_TRUE(result.bridges.empty());
 +  EXPECT_EQ(MoatStatus::kMalformed,
-+            ParseSettingsResponse(R"({"settings":3})", kTypes).status);
++            ParseSettingsResponse(R"({"settings":3})", Types()).status);
 +}
 +
 +TEST(MoatJsonTest, SettingsResponseErrors) {
 +  SettingsResult result = ParseSettingsResponse(
 +      R"({"errors":[{"code":406,"detail":"Could not find country code for circumvention settings"}]})",
-+      kTypes);
++      Types());
 +  EXPECT_EQ(MoatStatus::kError, result.status);
 +  EXPECT_TRUE(result.cannot_determine_country);
 +  result = ParseSettingsResponse(
 +      R"({"errors":[{"code":404,"detail":"No provided transport is available for this country"}]})",
-+      kTypes);
++      Types());
 +  EXPECT_EQ(MoatStatus::kError, result.status);
 +  EXPECT_FALSE(result.cannot_determine_country);
 +  EXPECT_EQ(404, result.error.code);
 +  result = ParseSettingsResponse(R"({"errors":[{"code":400,"detail":"bad"}]})",
-+                                 kTypes);
++                                 Types());
 +  EXPECT_EQ(400, result.error.code);
-+  EXPECT_EQ(MoatStatus::kMalformed, ParseSettingsResponse("x", kTypes).status);
++  EXPECT_EQ(MoatStatus::kMalformed, ParseSettingsResponse("x", Types()).status);
 +}
 +
 +TEST(MoatJsonTest, DefaultsResponse) {
 +  SettingsResult result = ParseDefaultsResponse(
 +      R"({"settings":[{"bridges":{"type":"obfs4","source":"builtin"}}]})",
-+      kTypes);
++      Types());
 +  ASSERT_EQ(MoatStatus::kOk, result.status);
 +  EXPECT_EQ(1u, result.bridges.size());
 +  // A 406 means nothing special here.
 +  result = ParseDefaultsResponse(R"({"errors":[{"code":406,"detail":"x"}]})",
-+                                 kTypes);
++                                 Types());
 +  EXPECT_EQ(MoatStatus::kError, result.status);
 +  EXPECT_FALSE(result.cannot_determine_country);
 +}

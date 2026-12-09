@@ -79,7 +79,7 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -4026,6 +4026,31 @@
+@@ -4027,6 +4027,31 @@
        <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS" desc="Error: the list of allowed ports is empty or has something that is not a port number.">
          Enter port numbers from 1 to 65535, separated by commas.
        </message>
