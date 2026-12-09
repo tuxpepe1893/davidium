@@ -20,7 +20,7 @@ These are defined in `chrome/browser/davidium/davidium.h` (created by `patches/d
 | `--davidium-lock-proxy` | Internal. In Tor mode the browser adds it to its own command line. It makes the proxy on the command line the only one: a managed policy, an extension (`chrome.proxy`), the user's own proxy setting and the proxy override rules cannot change it. If that proxy could not be used, every connection is refused instead of going direct. Giving it by hand has no effect in Tor mode (it is set anyway), and in direct mode the browser removes it. It is not a way to turn Tor off. |
 | `--davidium-security-level=N` | Internal. The browser sets it on every renderer process (`0` Standard, `1` Safer, `2` Safest) from the security level in Settings. It is not a way to change the level. |
 
-The Tor exit country (`random`, the default, or a country) and the security level (Standard, Safer, Safest) are set in `chrome://settings/system`. A change of the security level applies after a restart.
+The Tor exit country (`random`, the default, or a country), the security level (Standard, Safer, Safest) and the Tor connection settings (bridges, an upstream proxy, a firewall) are set in `chrome://settings/system`. A change of the security level applies after a restart. A change of the exit country or of a connection setting restarts Tor. None of these settings has a switch.
 
 The container image and the MCP launcher read more variables (`DAVIDIUM_MCP`, `DAVIDIUM_SANDBOX`, `DAVIDIUM_URL`, `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`). They belong to `docker/runtime/entrypoint.sh`, not to the browser. `docker/runtime/entrypoint.sh --help` lists them. The MCP server is not part of the browser process: `docker/mcp/davidium_mcp.py` starts the browser, and `--help` of that script lists its options.
 
@@ -34,7 +34,7 @@ At start-up the browser changes its own command line (`davidium::ApplyEarlyStart
 * adds `--disable-quic` and `--disable-gpu-shader-disk-cache`,
 * adds the `--disable-blink-features` and `--enable-features=RemoveClientHints` values that hide web APIs (see [design.md](design.md#fingerprinting)).
 
-The bypass list `<-loopback>` removes Chromium's implicit rules that send `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16` and `fe80::/10` direct. In Tor mode those addresses go through Tor like any other, so local services are not reachable from web pages, as in Tor Browser. So `--proxy-server` and `--proxy-bypass-list` have no effect in Tor mode. In direct mode the browser adds `--no-proxy-server`, removes `--davidium-lock-proxy` and leaves the other proxy switches as given, and loopback is reachable as usual. `--disable-quic` and `--disable-gpu-shader-disk-cache` are added in direct mode too.
+The bypass list `<-loopback>` removes Chromium's implicit rules that send `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16` and `fe80::/10` direct. In Tor mode those addresses go through Tor like any other, so local services are not reachable from web pages, as in Tor Browser. So `--proxy-server` and `--proxy-bypass-list` have no effect in Tor mode. In direct mode the browser adds `--no-proxy-server`, removes `--davidium-lock-proxy` and leaves the other proxy switches as given, and loopback is reachable as usual. `--disable-quic` and `--disable-gpu-shader-disk-cache` are added in direct mode too. In direct mode it also adds `OnionPotentiallyTrustworthy` to `--disable-features` (see below).
 
 The ungoogled-chromium default for `--webrtc-ip-handling-policy` is `disable_non_proxied_udp`.
 
@@ -44,10 +44,10 @@ None of these has a `chrome://flags` entry: no patch in `patches/davidium` touch
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `DavidiumExposeWebCodecs`, `DavidiumExposePerformanceMemory` | Off | Blink runtime features (`runtime_enabled_features.json5`). Off means the API is hidden from script: WebCodecs and `MediaStreamTrackProcessor`/`MediaStreamTrackGenerator`, and `performance.memory`. `--enable-blink-features=<name>` is Chromium's way to turn one on. This was not tried in a running browser. |
+| `DavidiumExposeWebCodecs`, `DavidiumExposePerformanceMemory` | Off | Blink runtime features (`runtime_enabled_features.json5`). Off means the API is hidden from script: WebCodecs and `MediaStreamTrackProcessor`/`MediaStreamTrackGenerator`, and `performance.memory` and `console.memory`. `--enable-blink-features=<name>` is Chromium's way to turn one on. This was not tried in a running browser. |
 | `DavidiumExposeDeviceMemory`, `DavidiumExposeWebGPU` and the other `DavidiumExpose*` features | Off | The same kind of feature for `navigator.deviceMemory`, WebGPU, WebGL2, geolocation and the other APIs that davidium hides (see [design.md](design.md#fingerprinting)). |
 | `DavidiumWebGLProtection`, `DavidiumCanvasExtractionProtection` | On | Blink runtime features that report Tor Browser's WebGL strings and limits, and return placeholder data for canvas read-backs unless the site is allowed (see [design.md](design.md#fingerprinting)). |
-| `net::kOnionPotentiallyTrustworthy` (`net/base/is_potentially_trustworthy.cc`) | On | Makes `http://` and `ws://` origins on `.onion` hosts potentially trustworthy and exempts `.onion` hosts from HTTPS upgrades. `--disable-features=OnionPotentiallyTrustworthy` turns it off (the name is the constant without its leading `k`). Direct mode does not turn it off ([issue 38](https://github.com/tuxpepe1893/davidium/issues/38)). See [design.md](design.md#onion-services). |
+| `net::kOnionPotentiallyTrustworthy` (`net/base/is_potentially_trustworthy.cc`) | On | Makes `http://` and `ws://` origins on `.onion` hosts potentially trustworthy and exempts `.onion` hosts from HTTPS upgrades. `--disable-features=OnionPotentiallyTrustworthy` turns it off (the name is the constant without its leading `k`). Direct mode turns it off: `davidium::ApplyEarlyStartupSwitches` adds it to `--disable-features`, so a `.onion` host is then an ordinary `http` host. See [design.md](design.md#onion-services). |
 
 ## ungoogled-chromium switches
 

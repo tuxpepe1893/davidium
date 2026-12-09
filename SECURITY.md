@@ -19,7 +19,7 @@ davidium is maintained by one person in their own time. There is no guaranteed r
 
 * Anything that lets traffic leave this machine outside Tor in the default mode: direct connections, DNS lookups, WebRTC or UDP, QUIC, DoH, prefetch, update checks, or a request made before Tor is ready.
 * Anything that turns on direct (no-Tor) mode without `--davidium-no-tor` or `DAVIDIUM_TOR=0`, or makes it easier to turn on by accident.
-* Deanonymisation: leaking your IP address, linking your activity across sites or across a New Identity, or keeping state after the session reset on exit (browsing data outside the in-memory profile, crash dumps, Tor's log file).
+* Deanonymisation: leaking your IP address, linking your activity across sites or across a New Identity, or keeping state after the session reset on exit (browsing data outside the in-memory profile, crash dumps, Tor's log file). Two kinds of state stay between runs on purpose, as in Tor Browser: the Tor connection settings in `Local State` (bridge lines and a proxy password are stored in plain text) and the onion service keys that you chose to remember, in Tor's data directory.
 * Fingerprinting regressions: a documented protection that does not work, for example letterboxing, the pinned screen, locale and time zone values, the canvas placeholder, or a web API that is meant to be hidden but is exposed. Differences from Tor Browser that are not documented are bugs, not vulnerabilities; open a normal issue for those.
 * Sandbox escapes of the Flatpak or Docker setup: ways to get out of Chromium's sandbox because of how davidium starts it, or out of the Flatpak or container because of how davidium configures it (finish-args, the seccomp profile, the launch scripts).
 * The MCP server (`docker/mcp/davidium_mcp.py`) and its bearer token: bypassing the token, reaching the server from a non-loopback origin, DNS rebinding, a DevTools port that is reachable, or reading the token file from outside.
@@ -36,7 +36,7 @@ Report problems that are not caused by davidium's patches or tooling to the proj
 
 If you are not sure, report it here and say so. If the problem turns out to be upstream, it will be passed on or fixed here with a patch.
 
-Many Chromium fixes arrive only when davidium moves to a newer Chromium version. A browser that was built from an old Chromium version has known vulnerabilities. Rebuild from the latest commit.
+Many Chromium fixes arrive only when davidium moves to a newer Chromium version. A browser that was built from an old Chromium version has known vulnerabilities. Rebuild from the latest commit. The same holds for the bundled NoScript, uBlock Origin Lite, Tor and pluggable transports: they are pinned versions that change only with a new build, and they never update themselves. A weekly job flags new upstream versions.
 
 ## Supported versions
 

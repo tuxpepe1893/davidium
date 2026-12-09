@@ -142,7 +142,7 @@ python3 docker/components/check_updates.py --help
 * CI runs the MCP tests with `python -m pytest docker/mcp -q`. The plain `unittest` command above runs the same tests without pytest.
 * `check_build_pins.py` compares the pinned Node.js, Go, TypeScript, libclang and esbuild versions in `Dockerfile` and `docker/build/build.sh` with what the Chromium source expects.
 * `docker/build/test-*.sh` and `test_source_state.py` test the build script's decisions, without Docker and without Chromium, on a small fake tree. `docker/build/test-ccache.sh` tests the ccache settings and needs the build image (its header says how to run it).
-* `docker/runtime/smoke-test.sh` checks a running davidium container end to end through its MCP server: Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls, the browser sandbox, and that the browser makes no direct connections. It needs a built image, and `docker`, `curl` and `python3` on the host. Use `--direct` after starting the container with `DAVIDIUM_TOR=0` to check the direct mode.
+* `docker/runtime/smoke-test.sh` checks a running davidium container end to end through its MCP server: Tor routing, that the first tab is the local home page (`chrome://davidium-home/`), the bundled extensions, HTTPS-Only mode, the settings controls, the browser sandbox, and that the browser makes no direct connections. It needs a built image, and `docker`, `curl` and `python3` on the host. Use `--direct` after starting the container with `DAVIDIUM_TOR=0` to check the direct mode.
 
 For Python code in `utils/` and `devutils/`, CI also runs yapf, pylint and pytest:
 
@@ -156,7 +156,11 @@ python -m yapf --style .style.yapf -e '*/third_party/*' -rpd utils devutils   # 
 
 CI uses Python 3.10 (`.python-version`) and the packages pinned in `.requirements.txt`. The development container has none of them, so install them in a virtual environment if you want to run these checks yourself.
 
-No workflow compiles Chromium. The C++ unit tests (`davidium_unittests`, for the exit-country code in `chrome/browser/davidium/exit_country_unittest.cc`) run only in a full source tree. The comment in `chrome/browser/davidium/BUILD.gn` gives the command: `ninja -C out/Default davidium_unittests && out/Default/davidium_unittests`.
+No workflow compiles Chromium. The C++ unit tests run only in a full source tree. There are three targets, and the comment in each `BUILD.gn` gives the command:
+
+* `davidium_unittests` (`chrome/browser/davidium`): the exit-country code, the Tor connection settings and the transport config, the control-port parser and the circuit table. `ninja -C out/Default davidium_unittests && out/Default/davidium_unittests`.
+* `davidium_clean_link_unittests` (`chrome/browser/davidium/clean_link`): Copy Clean Link. It needs only `//base` and `//url`. `ninja -C out/Default davidium_clean_link_unittests && out/Default/davidium_clean_link_unittests`.
+* `davidium_home_unittests` (`chrome/browser/ui/webui/davidium_home`): the home page (its assets, its Tor status text and that every `$i18n{}` key in the page is defined). `ninja -C out/Default davidium_home_unittests && out/Default/davidium_home_unittests`. The list of defined keys in that test is a copy of the strings in `davidium_home_ui.cc`, and has to be kept in step by hand.
 
 ## Adding a command-line switch or `chrome://flags` entry
 
@@ -197,7 +201,7 @@ Do this in the development container.
 7. Build the browser (`docker compose --profile build run --rm build`) and run it. A new Chromium version is not done until it builds and starts.
 8. Submit the result as a pull request.
 
-The bundled components have their own pins. `docker/components/check_updates.py` (run weekly by `.github/workflows/component-updates.yml`) tells you when NoScript, uBlock Origin Lite, Tor or libevent has a newer release. To update one, follow the header of that script and `docker/components.env`, and update `NOTICE`. Tor and libevent are pinned twice, in the Flatpak manifest and in the `tor-build` stage of the `Dockerfile`; change both together and keep the versions and checksums the same. The fonts have one list, the `fonts` module of the Flatpak manifest, which `docker/runtime/fetch-fonts.py` reads for the Docker image.
+The bundled components have their own pins. `docker/components/check_updates.py` (run weekly by `.github/workflows/component-updates.yml`) tells you when NoScript, uBlock Origin Lite, Tor, libevent, the Tor pluggable transports or the spell-check dictionary has a newer release. To update one, follow the header of that script and `docker/components.env`, and update `NOTICE`. Tor, libevent, the transports (the tor expert bundle, `TOR_EXPERT_BUNDLE_VERSION` and one SHA-256 per architecture) and the dictionary (the revision, the file name and the SHA-256) are pinned twice, in the Flatpak manifest and in the `Dockerfile` (stages `tor-build` and `dictionary`); change both together and keep the versions and checksums the same. The script stops with an error when they disagree. The fonts have one list, the `fonts` module of the Flatpak manifest, which `docker/runtime/fetch-fonts.py` reads for the Docker image.
 
 ### Domain substitution and the lists
 

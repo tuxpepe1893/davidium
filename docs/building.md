@@ -86,13 +86,13 @@ build/work/dist/davidium/                 x64 browser (davidium-linux-arm64 for 
 build/work/dist/davidium.report.json      how the tree was prepared, compile time, ccache statistics
 ```
 
-`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor or fonts. The Docker runtime image and the Flatpak both build Tor from source and add the Tor Browser font set. A browser started straight from this directory, outside the Flatpak and Docker, uses the fonts of the system it runs on and has no tmpfs for its profile.
+`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor, the pluggable transports, fonts or the spell-check dictionary, so a browser started from it has no Tor, no bridges and no spell checking. The Docker runtime image and the Flatpak both build Tor from source and add the transports (from Tor Browser's tor expert bundle), the Tor Browser font set and the en-US dictionary (`Dictionaries/` next to the browser). A browser started straight from this directory, outside the Flatpak and Docker, uses the fonts of the system it runs on and has no tmpfs for its profile.
 
 NoScript and uBlock Origin Lite are downloaded in the `package` step at the versions pinned in `docker/components.env`, checked against their SHA-256 hashes, and patched by the files in `docker/components/patches`.
 
 ## Run the browser in Docker
 
-The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC. Tor 0.4.9.18 and libevent 2.1.13 are built from source in a `tor-build` stage (the versions, checksums and configure options of the Flatpak manifest, except that Docker links libevent statically; keep them in step), and the fonts are downloaded in a `fonts` stage by `docker/runtime/fetch-fonts.py`, which reads the list and the SHA-256 values from the Flatpak manifest. Both stages need network access during `docker compose build`. The image uses no Ubuntu `tor` package and installs no `fonts-*` package itself. Ubuntu's dependencies pull in a few font packages (`fonts-dejavu-core`, `fonts-dejavu-mono`, `fonts-urw-base35`; a package-resolution check, the image was not inspected), but the browser sees only the Tor Browser set, see [design.md](design.md#packaging).
+The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC. Tor 0.4.9.18 and libevent 2.1.13 are built from source in a `tor-build` stage (the versions, checksums and configure options of the Flatpak manifest, except that Docker links libevent statically; keep them in step), and the fonts are downloaded in a `fonts` stage by `docker/runtime/fetch-fonts.py`, which reads the list and the SHA-256 values from the Flatpak manifest. The same `tor-build` stage takes the pluggable transports (`lyrebird`, `conjure-client` and `pt_config.json`) from the tor expert bundle of Tor Browser 16.0.4, checked against a SHA-256 per architecture (`TOR_EXPERT_BUNDLE_*` in the `Dockerfile`, which must match the Flatpak manifest), and a `dictionary` stage downloads the en-US spell-check dictionary at a pinned revision and checks its SHA-256. All these stages need network access during `docker compose build`. The image uses no Ubuntu `tor` package and installs no `fonts-*` package itself. Ubuntu's dependencies pull in a few font packages (`fonts-dejavu-core`, `fonts-dejavu-mono`, `fonts-urw-base35`; a package-resolution check, the image was not inspected), but the browser sees only the Tor Browser set, see [design.md](design.md#packaging).
 
 ```sh
 docker compose up --build browser
@@ -102,7 +102,7 @@ Then open http://localhost:6080/vnc.html. `docker-compose.yml` mounts a 2 GiB tm
 
 ## Build the Flatpak
 
-The Flatpak is built by `flatpak/build-flatpak.sh`, inside a Docker container. It does not compile the browser. It packages the output of the browser build and builds Tor (from source), libevent, zypak and the font package around it.
+The Flatpak is built by `flatpak/build-flatpak.sh`, inside a Docker container. It does not compile the browser. It packages the output of the browser build and builds Tor (from source), libevent, zypak and the font package around it, and adds the pluggable transports (from the tor expert bundle) and the en-US spell-check dictionary.
 
 ```sh
 docker compose --profile build run --rm build   # the browser, if you have not built it yet

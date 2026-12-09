@@ -46,7 +46,7 @@ diff --git a/chrome/browser/preloading/preloading_prefs.cc b/chrome/browser/prel
  void RegisterPredictionOptionsProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterIntegerPref(
-@@ -21,6 +37,21 @@ void RegisterPredictionOptionsProfilePrefs(
+@@ -21,6 +37,24 @@ void RegisterPredictionOptionsProfilePrefs(
  }
  
  PreloadPagesState GetPreloadPagesState(const PrefService& prefs) {
@@ -59,9 +59,12 @@ diff --git a/chrome/browser/preloading/preloading_prefs.cc b/chrome/browser/prel
 +  // dom.prefetch_dns_for_anchor_http(s)_document = false,
 +  // browser.places.speculativeConnect.enabled = false and
 +  // browser.urlbar.speculativeConnect.enabled = false.
-+  // Every Chromium consumer (preconnect, prefetch, prerender, search
-+  // prefetch, WebPreferences::preloading_disabled) goes through this
-+  // function or IsSomePreloadingEnabled(), so this one check covers them.
++  // The consumers checked (preconnect through PreconnectManagerImpl and
++  // LoadingPredictor::IsPreconnectEnabled, no-state prefetch, prefetch,
++  // search prefetch, prerender, WebPreferences::preloading_disabled) go
++  // through this function or IsSomePreloadingEnabled(). Not covered: the
++  // Early Hints preconnect in NavigationEarlyHintsManager::MaybePreconnect,
++  // which does not look at this setting.
 +  if (!g_honor_pref_for_testing) {
 +    return PreloadPagesState::kNoPreloading;
 +  }
@@ -134,6 +137,18 @@ diff --git a/chrome/browser/preloading/preloading_prefs_unittest.cc b/chrome/bro
  };
  
  TEST_F(PreloadingPrefsPreloadingTest, IsSomePreloadingEnabled) {
+@@ -159,6 +181,11 @@ TEST_F(PreloadingPrefsWithDataSaverTest, IsSomePreloadingEnabled) {
+   prefs.registry()->RegisterIntegerPref(
+       prefs::kNetworkPredictionOptions,
+       static_cast<int>(prefetch::NetworkPredictionOptions::kDefault));
++  // The registered default is kDisabled in davidium (Inox patch), so turn the
++  // pref on first.
++  prefs.SetInteger(
++      prefs::kNetworkPredictionOptions,
++      static_cast<int>(prefetch::NetworkPredictionOptions::kStandard));
+   data_saver::OverrideIsDataSaverEnabledForTesting(false);
+   EXPECT_EQ(prefetch::IsSomePreloadingEnabled(prefs),
+             content::PreloadingEligibility::kEligible);
 diff --git a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
 --- a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
 +++ b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts

@@ -37,7 +37,7 @@ Run them yourself first, as described in [developing.md](developing.md#checks).
 
 `.github/workflows/flatpak.yml` runs when `flatpak/`, its workflow or `docker/mcp/davidium_mcp.py` changes. It checks the shell scripts (shellcheck), the desktop file, the AppStream metadata, the fontconfig file and the manifest, then builds a bundle with a stand-in browser (see [building.md](building.md#build-the-flatpak)).
 
-`.github/workflows/component-updates.yml` runs weekly and fails when a bundled component (NoScript, uBlock Origin Lite, Tor, libevent) is older than its latest release. It is a reminder to update a pin, not a check on your change.
+`.github/workflows/component-updates.yml` runs weekly and fails when a bundled component (NoScript, uBlock Origin Lite, Tor, libevent, the Tor pluggable transports, the spell-check dictionary) is older than its latest release. It is a reminder to update a pin, not a check on your change.
 
 No workflow compiles Chromium. Whether the browser builds and starts is checked by the people who run the build.
 
