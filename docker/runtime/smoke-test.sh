@@ -141,6 +141,12 @@ if [ "$MODE" = tor ]; then
   call davidium_new_identity '{}' >/dev/null; sleep 12; wait_tor
   after=$(docker exec "$C" pgrep -x tor | head -1)
   [ -n "$after" ] && [ "$before" != "$after" ] && ok "Change relays restarted Tor (pid $before -> $after)" || bad "Tor was not restarted"
+  # The SocksPort has Tor Browser's flags, ExtendedErrors included (onion service errors), and the
+  # pluggable transports of the Tor Browser tor expert bundle sit next to tor (bridges need them).
+  tor_args | grep -q 'ExtendedErrors IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth' \
+    && ok "Tor's SocksPort has Tor Browser's flags (ExtendedErrors)" || bad "Tor's SocksPort lacks ExtendedErrors"
+  docker exec "$C" sh -c 'test -x /opt/davidium/tor/pluggable_transports/lyrebird && test -x /opt/davidium/tor/pluggable_transports/conjure-client && test -f /opt/davidium/tor/pluggable_transports/pt_config.json' \
+    && ok "the pluggable transports are next to tor" || bad "the pluggable transports are missing from tor/pluggable_transports"
   call davidium_set_exit_country '{"mode":"random"}' >/dev/null; sleep 12; wait_tor
   tor_args | grep -q ExitNodes && bad "random exit still has an ExitNodes constraint" || ok "exit country 'random' removes the constraint"
   call davidium_set_exit_country '{"mode":"zz"}' >/dev/null; sleep 12; wait_tor

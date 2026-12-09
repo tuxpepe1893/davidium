@@ -82,6 +82,15 @@ ARG LIBEVENT_VERSION=2.1.13-stable
 ARG LIBEVENT_SHA256=f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
 ARG TOR_VERSION=0.4.9.18
 ARG TOR_SHA256=d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59
+# The pluggable transport clients (lyrebird for obfs4, meek and webtunnel, and Snowflake;
+# conjure-client) and their pt_config.json come from the tor expert bundle of Tor Browser
+# 16.0.4, the way Tor Browser ships them next to tor. Only those files are taken from it:
+# tor itself is built above. The SHA-256 sums are the ones in sha256sums-signed-build.txt in
+# https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/ and were checked
+# against the downloaded files. Keep them in step with flatpak/*.yml (same version, same sums).
+ARG TOR_EXPERT_BUNDLE_VERSION=16.0.4
+ARG TOR_EXPERT_BUNDLE_SHA256_X86_64=a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7
+ARG TOR_EXPERT_BUNDLE_SHA256_AARCH64=e0d3c391e5e94a9052e2a88c3d37548923b6f4a1b6011645d399a0ee7932ce98
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -113,6 +122,25 @@ RUN curl -fsSL "https://dist.torproject.org/tor-${TOR_VERSION}.tar.gz" -o /tmp/t
  && install -Dm644 src/config/geoip6 /out/tor/geoip6 \
  && install -Dm644 LICENSE /out/licenses/tor-LICENSE.txt \
  && rm -rf /tmp/tor /tmp/tor.tar.gz
+
+# The browser looks for the transports at tor/pluggable_transports/ next to tor/tor, and starts
+# tor with that tor/ directory as its working directory (chrome/browser/davidium/tor_service.cc).
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) bundle_arch=x86_64; bundle_sha256="${TOR_EXPERT_BUNDLE_SHA256_X86_64}" ;; \
+      arm64) bundle_arch=aarch64; bundle_sha256="${TOR_EXPERT_BUNDLE_SHA256_AARCH64}" ;; \
+      *) echo "no pluggable transports are pinned for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_EXPERT_BUNDLE_VERSION}/tor-expert-bundle-linux-${bundle_arch}-${TOR_EXPERT_BUNDLE_VERSION}.tar.gz" \
+      -o /tmp/tor-expert-bundle.tar.gz \
+ && echo "${bundle_sha256}  /tmp/tor-expert-bundle.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/tor-expert-bundle && tar -xzf /tmp/tor-expert-bundle.tar.gz -C /tmp/tor-expert-bundle \
+ && cd /tmp/tor-expert-bundle \
+ && install -Dm755 tor/pluggable_transports/lyrebird /out/tor/pluggable_transports/lyrebird \
+ && install -Dm755 tor/pluggable_transports/conjure-client /out/tor/pluggable_transports/conjure-client \
+ && install -Dm644 tor/pluggable_transports/pt_config.json /out/tor/pluggable_transports/pt_config.json \
+ && install -Dm644 docs/lyrebird.txt /out/licenses/lyrebird-LICENSES.txt \
+ && install -Dm644 docs/conjure.txt /out/licenses/conjure-client-LICENSES.txt \
+ && rm -rf /tmp/tor-expert-bundle /tmp/tor-expert-bundle.tar.gz
 
 # ---------------------------------------------------------------------------
 # The font set of Tor Browser 16.0 (fonts only; the browser sees nothing else, see
