@@ -12,6 +12,7 @@ tools, both transports and the start and stop of the browser. The browser test
 drives a real Chromium-based browser and only runs if DAVIDIUM_TEST_BROWSER
 points at its executable.
 """
+# pylint: disable=too-many-lines,too-many-public-methods
 
 import http.client
 import http.server
@@ -28,7 +29,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import davidium_mcp as mcp  # pylint: disable=wrong-import-position
+import davidium_mcp as mcp # pylint: disable=wrong-import-position
 
 
 class FakeCdp:
@@ -38,11 +39,23 @@ class FakeCdp:
         self.calls = []
         self._sessions = {}
 
+    def forget(self, target_id):
+        self._sessions.pop(target_id, None)
+
     def call(self, method, params=None, session=None, timeout=30):
         self.calls.append((method, params))
         if method == 'Target.getTargets':
-            return {'targetInfos': [{'targetId': 'T1', 'type': 'page', 'title': 'A', 'url': 'u'},
-                                    {'targetId': 'W1', 'type': 'service_worker'}]}
+            return {
+                'targetInfos': [{
+                    'targetId': 'T1',
+                    'type': 'page',
+                    'title': 'A',
+                    'url': 'u'
+                }, {
+                    'targetId': 'W1',
+                    'type': 'service_worker'
+                }]
+            }
         return {}
 
 
@@ -103,59 +116,75 @@ class ProtocolTest(unittest.TestCase):
 
     def test_tool_argument_validation(self):
         server = make_server()
-        result = server.handle(request('tools/call', {
-            'name': 'browser_navigate',
-            'arguments': {'tab_id': 'T1'}
-        }))['result']
+        result = server.handle(
+            request('tools/call', {
+                'name': 'browser_navigate',
+                'arguments': {
+                    'tab_id': 'T1'
+                }
+            }))['result']
         self.assertTrue(result['isError'])
-        result = server.handle(request('tools/call', {
-            'name': 'browser_list_tabs',
-            'arguments': {'bogus': 1}
-        }))['result']
+        result = server.handle(
+            request('tools/call', {
+                'name': 'browser_list_tabs',
+                'arguments': {
+                    'bogus': 1
+                }
+            }))['result']
         self.assertTrue(result['isError'])
 
     def test_list_tabs_only_returns_pages(self):
-        result = make_server().handle(request('tools/call', {
-            'name': 'browser_list_tabs',
-            'arguments': {}
-        }))['result']
+        result = make_server().handle(
+            request('tools/call', {
+                'name': 'browser_list_tabs',
+                'arguments': {}
+            }))['result']
         tabs = json.loads(result['content'][0]['text'])
         self.assertEqual(['T1'], [t['tab_id'] for t in tabs])
 
     def test_navigate_refuses_local_schemes(self):
         for url in ('file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,hi', 'ftp://x'):
-            result = make_server().handle(request('tools/call', {
-                'name': 'browser_navigate',
-                'arguments': {'tab_id': 'T1', 'url': url}
-            }))['result']
+            result = make_server().handle(
+                request('tools/call', {
+                    'name': 'browser_navigate',
+                    'arguments': {
+                        'tab_id': 'T1',
+                        'url': url
+                    }
+                }))['result']
             self.assertTrue(result['isError'], url)
 
     def test_set_exit_country_validates_before_touching_the_browser(self):
         cdp = FakeCdp()
         server = mcp.McpServer(mcp.Tools(cdp))
         for bad in ('USA', '1x', "us'); alert(1); ('", ''):
-            result = server.handle(request('tools/call', {
-                'name': 'davidium_set_exit_country',
-                'arguments': {'mode': bad}
-            }))['result']
+            result = server.handle(
+                request('tools/call', {
+                    'name': 'davidium_set_exit_country',
+                    'arguments': {
+                        'mode': bad
+                    }
+                }))['result']
             self.assertTrue(result['isError'], bad)
         self.assertEqual([], cdp.calls)
 
     def test_security_level_validates(self):
-        result = make_server().handle(request('tools/call', {
-            'name': 'davidium_set_security_level',
-            'arguments': {'level': 'paranoid'}
-        }))['result']
+        result = make_server().handle(
+            request('tools/call', {
+                'name': 'davidium_set_security_level',
+                'arguments': {
+                    'level': 'paranoid'
+                }
+            }))['result']
         self.assertTrue(result['isError'])
 
     def test_locator_requires_ref_or_selector(self):
         with self.assertRaises(mcp.McpError):
-            mcp._locator_js(None, None)  # pylint: disable=protected-access
+            mcp._locator_js(None, None) # pylint: disable=protected-access
         # The selector is JSON-escaped inside the script, so the quotes are escaped.
-        locator = mcp._locator_js(7, None)  # pylint: disable=protected-access
+        locator = mcp._locator_js(7, None) # pylint: disable=protected-access
         self.assertIn('data-davidium-ref=\\"7\\"', locator)
-        self.assertEqual('document.querySelector("a b")',
-                         mcp._locator_js(None, 'a b'))  # pylint: disable=protected-access
+        self.assertEqual('document.querySelector("a b")', mcp._locator_js(None, 'a b')) # pylint: disable=protected-access
 
 
 class RecordingCdp(FakeCdp):
@@ -169,7 +198,7 @@ class RecordingCdp(FakeCdp):
             return {'targetInfo': {'title': 't', 'url': 'u'}}
         return super().call(method, params, session, timeout)
 
-    def on_target(self, target_id, method, params=None, timeout=30):  # pylint: disable=unused-argument
+    def on_target(self, target_id, method, params=None, timeout=30): # pylint: disable=unused-argument
         return self.call(method, params)
 
 
@@ -201,8 +230,10 @@ class UrlSchemeTest(unittest.TestCase):
     def test_navigate_refuses_other_schemes_before_any_cdp_call(self):
         for url in REFUSED_URLS:
             cdp = RecordingCdp()
-            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate',
-                               {'tab_id': 'T1', 'url': url})
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate', {
+                'tab_id': 'T1',
+                'url': url
+            })
             self.assertTrue(result['isError'], url)
             self.assertEqual([], cdp.calls, url)
 
@@ -218,8 +249,10 @@ class UrlSchemeTest(unittest.TestCase):
     def test_new_tab_still_opens_allowed_urls(self):
         for url in ('https://example.com', 'http://example.com', 'about:blank'):
             cdp = RecordingCdp()
-            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_new_tab',
-                               {'url': url, 'timeout': 0})
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_new_tab', {
+                'url': url,
+                'timeout': 0
+            })
             self.assertNotIn('isError', result, url)
             self.assertIn(('Target.createTarget', {'url': url}), cdp.calls)
 
@@ -232,11 +265,13 @@ class UrlSchemeTest(unittest.TestCase):
 
     def test_navigate_keeps_accepting_what_it_accepted_before(self):
         # chrome: and about: stay allowed for browser_navigate; neither tool was widened.
-        for url in ('https://example.com', 'http://example.com', 'about:blank',
-                    'chrome://version'):
+        for url in ('https://example.com', 'http://example.com', 'about:blank', 'chrome://version'):
             cdp = RecordingCdp()
-            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate',
-                               {'tab_id': 'T1', 'url': url, 'timeout': 0})
+            result = call_tool(mcp.McpServer(mcp.Tools(cdp)), 'browser_navigate', {
+                'tab_id': 'T1',
+                'url': url,
+                'timeout': 0
+            })
             self.assertNotIn('isError', result, url)
             self.assertIn(('Page.navigate', {'url': url}), cdp.calls)
 
@@ -265,8 +300,9 @@ class NetworkModeTest(unittest.TestCase):
     def test_direct_refuses_tor_tools_without_touching_the_browser(self):
         cdp = RecordingCdp()
         server = mcp.McpServer(mcp.Tools(cdp, direct=True))
-        for name, arguments in (('davidium_new_identity', {}),
-                                ('davidium_set_exit_country', {'mode': 'us'})):
+        for name, arguments in (('davidium_new_identity', {}), ('davidium_set_exit_country', {
+                'mode': 'us'
+        })):
             result = call_tool(server, name, arguments)
             self.assertTrue(result['isError'], name)
             self.assertIn('direct (no-Tor) mode', result['content'][0]['text'])
@@ -275,7 +311,7 @@ class NetworkModeTest(unittest.TestCase):
     def test_tor_tools_work_by_default(self):
         tools = mcp.Tools(RecordingCdp())
         sent = []
-        tools._settings_call = sent.append  # pylint: disable=protected-access
+        tools._settings_call = sent.append # pylint: disable=protected-access
         server = mcp.McpServer(tools)
         self.assertNotIn('isError', call_tool(server, 'davidium_new_identity', {}))
         self.assertNotIn('isError', call_tool(server, 'davidium_set_exit_country', {'mode': 'us'}))
@@ -284,12 +320,13 @@ class NetworkModeTest(unittest.TestCase):
     def test_security_level_tool_is_not_a_tor_tool(self):
         tools = mcp.Tools(RecordingCdp(), direct=True)
         sent = []
-        tools._settings_call = sent.append  # pylint: disable=protected-access
+        tools._settings_call = sent.append # pylint: disable=protected-access
         result = call_tool(mcp.McpServer(tools), 'davidium_set_security_level', {'level': 'safer'})
         self.assertNotIn('isError', result)
         self.assertEqual(1, len(sent))
 
     def test_instructions_and_descriptions_follow_the_mode(self):
+
         def init(tools):
             return mcp.McpServer(tools).handle(request('initialize', {}))['result']['instructions']
 
@@ -316,8 +353,10 @@ class NetworkModeTest(unittest.TestCase):
         self.assertFalse(mcp.is_direct_mode(['--davidium-no-tor-x', 'davidium-no-tor'], {}))
 
     def test_there_is_no_flag_that_turns_direct_mode_on(self):
-        output = subprocess.run([sys.executable, mcp.__file__, '--help'], capture_output=True,
-                                text=True, check=True).stdout
+        output = subprocess.run([sys.executable, mcp.__file__, '--help'],
+                                capture_output=True,
+                                text=True,
+                                check=True).stdout
         self.assertNotIn('--direct', output)
         self.assertNotIn('--cdp-port', output)
         self.assertNotIn('DevToolsActivePort', output)
@@ -413,7 +452,6 @@ class TokenTest(unittest.TestCase):
                 self.assertEqual(0, stat.S_IMODE(os.stat(path).st_mode) & 0o077)
         finally:
             shutil.rmtree(directory)
-
 
 
 FAKE_BROWSER = r"""#!__PYTHON__
@@ -603,8 +641,13 @@ class PipeCdpTest(unittest.TestCase):
             target=lambda: outcome.update(self.cdp.call('Browser.getVersion', {'a': 1})))
         thread.start()
         message = self.read_message()
-        self.assertEqual({'id': message['id'], 'method': 'Browser.getVersion', 'params': {'a': 1}},
-                         message)
+        self.assertEqual({
+            'id': message['id'],
+            'method': 'Browser.getVersion',
+            'params': {
+                'a': 1
+            }
+        }, message)
         self.reply({'id': message['id'], 'result': {'product': 'x'}})
         thread.join(5)
         self.assertEqual({'product': 'x'}, outcome)
@@ -640,15 +683,21 @@ class PipeCdpTest(unittest.TestCase):
         self.reply({'id': attach['id'], 'result': {'sessionId': 'S1'}})
         command = self.read_message()
         self.assertEqual('S1', command['sessionId'])
-        self.reply({'id': command['id'], 'sessionId': 'S1', 'error': {'message': 'Session not found'}})
+        self.reply({
+            'id': command['id'],
+            'sessionId': 'S1',
+            'error': {
+                'message': 'Session not found'
+            }
+        })
         thread.join(5)
         self.assertEqual(['Page.navigate: Session not found'], results)
-        self.assertNotIn('T1', self.cdp._sessions)  # pylint: disable=protected-access
+        self.assertNotIn('T1', self.cdp._sessions) # pylint: disable=protected-access
 
     def test_detached_session_is_forgotten(self):
-        self.cdp._sessions['T1'] = 'S1'  # pylint: disable=protected-access
+        self.cdp._sessions['T1'] = 'S1' # pylint: disable=protected-access
         self.reply({'method': 'Target.detachedFromTarget', 'params': {'sessionId': 'S1'}})
-        self.assertTrue(wait_for(lambda: 'T1' not in self.cdp._sessions))  # pylint: disable=protected-access
+        self.assertTrue(wait_for(lambda: 'T1' not in self.cdp._sessions)) # pylint: disable=protected-access
 
     def test_timeout_and_loss_of_the_browser(self):
         with self.assertRaises(mcp.McpError) as caught:
@@ -658,7 +707,7 @@ class PipeCdpTest(unittest.TestCase):
         thread = threading.Thread(target=lambda: errors.append(self._lost_call()))
         thread.start()
         self.read_message()
-        os.close(self.browser_write)  # The browser closes its end: end of file.
+        os.close(self.browser_write) # The browser closes its end: end of file.
         thread.join(5)
         self.assertIn('browser connection lost', errors[0])
         self.assertTrue(self.closed.wait(5))
@@ -674,6 +723,7 @@ class PipeCdpTest(unittest.TestCase):
 
 
 class BrowserArgumentsTest(unittest.TestCase):
+    """What the launcher accepts after --, and what it adds."""
 
     def test_ports_and_second_pipes_are_refused(self):
         for argument in ('--remote-debugging-port=0', '--remote-debugging-port=9222',
@@ -684,8 +734,10 @@ class BrowserArgumentsTest(unittest.TestCase):
                 mcp.check_browser_args(['--no-first-run', argument])
 
     def test_other_arguments_pass(self):
-        mcp.check_browser_args(['--no-first-run', '--user-data-dir=/x', 'https://example.com/',
-                                '--', '--remote-debugging-port=0'])
+        mcp.check_browser_args([
+            '--no-first-run', '--user-data-dir=/x', 'https://example.com/', '--',
+            '--remote-debugging-port=0'
+        ])
         mcp.check_browser_args([])
 
     def test_navigator_webdriver_stays_false(self):
@@ -695,11 +747,14 @@ class BrowserArgumentsTest(unittest.TestCase):
         self.assertEqual(['--disable-blink-features=Foo,AutomationControlled'],
                          mcp.browser_command_line(['--disable-blink-features=Foo']))
         self.assertEqual(['--disable-blink-features=AutomationControlled,Foo'],
-                         mcp.browser_command_line(['--disable-blink-features=AutomationControlled,Foo']))
-        self.assertEqual(['--disable-blink-features=A', '--disable-blink-features=B,AutomationControlled'],
-                         mcp.browser_command_line(['--disable-blink-features=A', '--disable-blink-features=B']))
-        self.assertEqual(['--disable-blink-features=AutomationControlled', '--', '--disable-blink-features=X'],
-                         mcp.browser_command_line(['--', '--disable-blink-features=X']))
+                         mcp.browser_command_line(
+                             ['--disable-blink-features=AutomationControlled,Foo']))
+        self.assertEqual(
+            ['--disable-blink-features=A', '--disable-blink-features=B,AutomationControlled'],
+            mcp.browser_command_line(['--disable-blink-features=A', '--disable-blink-features=B']))
+        self.assertEqual(
+            ['--disable-blink-features=AutomationControlled', '--', '--disable-blink-features=X'],
+            mcp.browser_command_line(['--', '--disable-blink-features=X']))
 
     def test_split_at_the_first_double_dash(self):
         self.assertEqual((['--a', 'b'], ['--c', '--', 'd']),
@@ -707,7 +762,8 @@ class BrowserArgumentsTest(unittest.TestCase):
         self.assertEqual((['--a'], []), mcp.split_arguments(['--a']))
 
     def test_user_data_dir_from_arguments(self):
-        self.assertEqual('/p', mcp.user_data_dir_from_args(['--no-first-run', '--user-data-dir=/p']))
+        self.assertEqual('/p', mcp.user_data_dir_from_args(['--no-first-run',
+                                                            '--user-data-dir=/p']))
         self.assertIsNone(mcp.user_data_dir_from_args(['--user-data-dir', '/p']))
         self.assertIsNone(mcp.user_data_dir_from_args([]))
 
@@ -739,10 +795,13 @@ class LauncherTest(unittest.TestCase):
         environment = dict(os.environ, FAKE_BROWSER_LOG=self.log)
         environment.pop('DAVIDIUM_TOR', None)
         environment.update(env or {})
-        process = subprocess.Popen([sys.executable, mcp.__file__, '--browser', self.browser] +
-                                   list(arguments),
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, env=environment)
+        process = subprocess.Popen( # pylint: disable=consider-using-with
+            [sys.executable, mcp.__file__, '--browser', self.browser] + list(arguments),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=environment)
         self.processes.append(process)
         return process
 
@@ -775,9 +834,10 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual([3, 4], start['fds'])
         # The browser is in its own process group, so it can be stopped with its helpers.
         self.assertEqual(start['pid'], start['pgid'])
-        self.assertEqual('2024-11-05',
-                         self.rpc(process, 'initialize', {'protocolVersion': '2024-11-05'})
-                         ['result']['protocolVersion'])
+        self.assertEqual(
+            '2024-11-05',
+            self.rpc(process, 'initialize',
+                     {'protocolVersion': '2024-11-05'})['result']['protocolVersion'])
 
     def test_the_browsers_stdout_does_not_reach_the_mcp_client(self):
         process = self.launch('--transport', 'stdio')
@@ -795,8 +855,12 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual('title of about:blank <about:blank>', opened['page'])
         tabs = json.loads(self.text(self.tool(process, 'browser_list_tabs')))
         self.assertEqual([tab], [t['tab_id'] for t in tabs])
-        navigated = self.text(self.tool(process, 'browser_navigate', tab_id=tab,
-                                        url='https://example.com/', timeout=5))
+        navigated = self.text(
+            self.tool(process,
+                      'browser_navigate',
+                      tab_id=tab,
+                      url='https://example.com/',
+                      timeout=5))
         self.assertEqual('title of https://example.com/ <https://example.com/>', navigated)
         self.assertEqual('text of https://example.com/',
                          self.text(self.tool(process, 'browser_get_text', tab_id=tab)))
@@ -810,8 +874,12 @@ class LauncherTest(unittest.TestCase):
     def test_scheme_checks_still_apply(self):
         process = self.launch('--transport', 'stdio')
         self.started()
-        for tool, arguments in (('browser_new_tab', {'url': 'file:///etc/hostname'}),
-                                ('browser_navigate', {'tab_id': 'T1', 'url': 'javascript:1'})):
+        for tool, arguments in (('browser_new_tab', {
+                'url': 'file:///etc/hostname'
+        }), ('browser_navigate', {
+                'tab_id': 'T1',
+                'url': 'javascript:1'
+        })):
             result = self.tool(process, tool, **arguments)
             self.assertTrue(result['isError'])
             self.assertIn('refusing to navigate to a', result['content'][0]['text'])
@@ -823,10 +891,11 @@ class LauncherTest(unittest.TestCase):
         self.text(self.tool(process, 'davidium_set_exit_country', mode='de'))
         self.text(self.tool(process, 'davidium_new_identity'))
         sent = [e for e in read_log(self.log) if e['event'] == 'chrome_send']
-        self.assertEqual(
-            ["chrome.send('davidiumSetSecurityLevel', [1]); true",
-             "chrome.send('davidiumSetExitMode', [\"de\"]); true",
-             "chrome.send('davidiumNewCircuit'); true"], [e['expression'] for e in sent])
+        self.assertEqual([
+            "chrome.send('davidiumSetSecurityLevel', [1]); true",
+            "chrome.send('davidiumSetExitMode', [\"de\"]); true",
+            "chrome.send('davidiumNewCircuit'); true"
+        ], [e['expression'] for e in sent])
         self.assertEqual({'chrome://settings/system'}, {e['url'] for e in sent})
         self.assertEqual([], json.loads(self.text(self.tool(process, 'browser_list_tabs'))))
 
@@ -839,6 +908,7 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn('davidium_new_identity', names)
 
     def test_status_is_tor_by_default_and_direct_only_when_asked_for(self):
+
         def status(*extra, env=None):
             before = len(read_log(self.log))
             process = self.launch('--transport', 'stdio', '--', *extra, env=env)
@@ -852,15 +922,16 @@ class LauncherTest(unittest.TestCase):
         result, instructions = status()
         self.assertEqual('tor', result['network'])
         self.assertNotIn('DIRECT', instructions)
-        for extra, env in ((('--davidium-no-tor',), None), ((), {'DAVIDIUM_TOR': '0'})):
+        for extra, env in ((('--davidium-no-tor', ), None), ((), {'DAVIDIUM_TOR': '0'})):
             result, instructions = status(*extra, env=env)
             self.assertEqual('direct', result['network'])
             self.assertIn('DIRECT', instructions)
         result, _ = status(env={'DAVIDIUM_TOR': '1'})
         self.assertEqual('tor', result['network'])
         # The launcher never turns the mode on: the browser sees what the caller gave it.
-        self.assertEqual({None, '0', '1'}, {e['tor'] for e in read_log(self.log)
-                                            if e['event'] == 'start'})
+        self.assertEqual({None, '0', '1'},
+                         {e['tor']
+                          for e in read_log(self.log) if e['event'] == 'start'})
 
     def test_status_reads_local_state_and_the_tor_log_of_the_profile(self):
         profile = os.path.join(self.directory, 'profile')
@@ -897,16 +968,22 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(401, post({})[0])
         self.assertEqual(401, post({'Authorization': 'Bearer wrong'})[0])
         self.assertEqual(403, post({'Authorization': f'Bearer {token}', 'Host': 'evil.example'})[0])
-        self.assertEqual(200, post({'Authorization': f'Bearer {token}', 'Host': 'davidium:9251'})[0])
+        self.assertEqual(200,
+                         post({
+                             'Authorization': f'Bearer {token}',
+                             'Host': 'davidium:9251'
+                         })[0])
         status, body = post({'Authorization': f'Bearer {token}'})
         self.assertEqual(200, status)
         self.assertIn('browser_snapshot', {t['name'] for t in json.loads(body)['result']['tools']})
         # Nothing but the pipe: the browser has no DevTools port, so nothing listens besides MCP.
-        self.assertNotIn('remote-debugging-port', ' '.join(read_log(self.log)[0]['argv']))
+        self.assertNotIn('remote-debugging-port', ' '.join(self.started()['argv']))
 
     def test_http_transport_requires_a_token_file(self):
         result = subprocess.run([sys.executable, mcp.__file__, '--browser', self.browser],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True,
+                                text=True,
+                                check=False)
         self.assertEqual(2, result.returncode)
         self.assertIn('--token-file', result.stderr)
         self.assertEqual([], read_log(self.log))
@@ -915,17 +992,23 @@ class LauncherTest(unittest.TestCase):
         for arguments, message in (
             (['--transport', 'stdio', '--', '--remote-debugging-port=0'], 'owns the DevTools pipe'),
             (['--transport', 'stdio', '--', '--remote-debugging-pipe'], 'owns the DevTools pipe'),
-            (['--transport', 'stdio', '--user-data-dir', '/a', '--', '--user-data-dir=/b'],
-             'differ'),
+            (['--transport', 'stdio', '--user-data-dir', '/a', '--',
+              '--user-data-dir=/b'], 'differ'),
         ):
             result = subprocess.run([sys.executable, mcp.__file__, '--browser', self.browser] +
-                                    arguments, capture_output=True, text=True, check=False)
+                                    arguments,
+                                    capture_output=True,
+                                    text=True,
+                                    check=False)
             self.assertEqual(2, result.returncode, arguments)
             self.assertIn(message, result.stderr)
-        for command in ([], ['--browser', os.path.join(self.directory, 'missing')],
-                        ['--browser', self.directory]):
+        for command in ([], ['--browser', os.path.join(self.directory,
+                                                       'missing')], ['--browser', self.directory]):
             result = subprocess.run([sys.executable, mcp.__file__, '--transport', 'stdio'] +
-                                    command, capture_output=True, text=True, check=False)
+                                    command,
+                                    capture_output=True,
+                                    text=True,
+                                    check=False)
             self.assertEqual(2, result.returncode, command)
         self.assertEqual([], read_log(self.log))
 
@@ -933,7 +1016,7 @@ class LauncherTest(unittest.TestCase):
         process = self.launch('--transport', 'stdio')
         pid = self.started()['pid']
         self.text(self.tool(process, 'browser_list_tabs'))
-        os.kill(pid, signal.SIGTERM)  # The browser quits by itself, as if the user closed it.
+        os.kill(pid, signal.SIGTERM) # The browser quits by itself, as if the user closed it.
         self.assertEqual(0, process.wait(timeout=20))
         self.assertIn('the browser exited with status 0', process.stderr.read())
 
@@ -948,7 +1031,8 @@ class LauncherTest(unittest.TestCase):
     def test_the_browser_is_stopped_when_the_server_stops(self):
         for how in ('stdin', 'sigterm', 'sigint'):
             with self.subTest(how):
-                os.remove(self.log) if os.path.exists(self.log) else None
+                if os.path.exists(self.log):
+                    os.remove(self.log)
                 process = self.launch('--transport', 'stdio')
                 pid = self.started()['pid']
                 self.assertTrue(process_exists(pid))
@@ -988,8 +1072,11 @@ class LauncherTest(unittest.TestCase):
         with open(broken, 'w', encoding='utf-8') as handle:
             handle.write('#!/nonexistent/interpreter\n')
         os.chmod(broken, 0o755)
-        result = subprocess.run([sys.executable, mcp.__file__, '--browser', broken, '--transport',
-                                 'stdio'], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            [sys.executable, mcp.__file__, '--browser', broken, '--transport', 'stdio'],
+            capture_output=True,
+            text=True,
+            check=False)
         self.assertEqual(1, result.returncode)
         self.assertIn('could not start', result.stderr)
 
@@ -1007,10 +1094,10 @@ class BrowserTest(unittest.TestCase):
 
         class Page(http.server.BaseHTTPRequestHandler):
 
-            def do_GET(self):  # pylint: disable=invalid-name
+            def do_GET(self): # pylint: disable=invalid-name
                 body = BrowserTest.PAGE
                 if self.path == '/slow':
-                    time.sleep(1.5)  # Longer than the polling interval.
+                    time.sleep(1.5) # Longer than the polling interval.
                     body = b'<!doctype html><title>Slow</title><p id=done>slow page loaded</p>'
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html')
@@ -1027,16 +1114,20 @@ class BrowserTest(unittest.TestCase):
         # The launcher starts the browser itself. DAVIDIUM_TEST_BROWSER_ARGS adds arguments
         # for the environment, for example --no-sandbox in a container without user namespaces.
         extra = os.environ.get('DAVIDIUM_TEST_BROWSER_ARGS', '').split()
-        cls.server = subprocess.Popen([
-            sys.executable, mcp.__file__, '--transport', 'stdio', '--browser',
-            os.environ['DAVIDIUM_TEST_BROWSER'], '--', '--headless=new',
-            f'--user-data-dir={cls.directory}', '--no-first-run', '--disable-gpu'
-        ] + extra + ['about:blank'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        cls.server = subprocess.Popen( # pylint: disable=consider-using-with
+            [
+                sys.executable, mcp.__file__, '--transport', 'stdio', '--browser',
+                os.environ['DAVIDIUM_TEST_BROWSER'], '--', '--headless=new',
+                f'--user-data-dir={cls.directory}', '--no-first-run', '--disable-gpu'
+            ] + extra + ['about:blank'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True)
         cls.next_id = 0
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.stdin.close()  # The launcher stops the browser and exits.
+        cls.server.stdin.close() # The launcher stops the browser and exits.
         cls.server.wait(timeout=30)
         cls.server.stdout.close()
         cls.web.shutdown()
@@ -1060,15 +1151,16 @@ class BrowserTest(unittest.TestCase):
         self.tool('browser_type', tab_id=tab, ref=field, text='abc')
         self.tool('browser_type', tab_id=tab, ref=field, text='hello')
         self.tool('browser_click', tab_id=tab, ref=button)
-        self.assertEqual('hello', self.tool('browser_get_text', tab_id=tab, selector='#out')['text'])
+        self.assertEqual('hello',
+                         self.tool('browser_get_text', tab_id=tab, selector='#out')['text'])
         self.assertEqual('image', self.tool('browser_screenshot', tab_id=tab)['type'])
         self.tool('browser_close_tab', tab_id=tab)
 
-
     def test_the_page_does_not_see_an_automated_browser(self):
         tab = json.loads(self.tool('browser_new_tab', url=self.url)['text'])['tab_id']
-        self.assertEqual('false', self.tool('browser_evaluate', tab_id=tab,
-                                            expression='navigator.webdriver')['text'])
+        self.assertEqual(
+            'false',
+            self.tool('browser_evaluate', tab_id=tab, expression='navigator.webdriver')['text'])
         self.tool('browser_close_tab', tab_id=tab)
 
     def test_navigation_waits_for_the_new_page(self):

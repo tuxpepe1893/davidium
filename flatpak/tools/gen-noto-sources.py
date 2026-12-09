@@ -133,6 +133,7 @@ def main():
     parser.add_argument('--check', action='store_true', help='compare with the file instead of writing it')
     args = parser.parse_args()
     text = build()
+    count = len(json.loads(text))
     if args.check:
         if OUTPUT.read_text(encoding='utf-8') != text:
             print(f'{OUTPUT} is out of date', file=sys.stderr)
@@ -141,7 +142,7 @@ def main():
         return 0
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(text, encoding='utf-8')
-    print(f'wrote {OUTPUT} ({text.count(chr(10)) // 7} fonts)')
+    print(f'wrote {OUTPUT} ({count} fonts)')
     return 0
 
 
