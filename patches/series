@@ -123,6 +123,7 @@ davidium/circuit-isolation.patch
 davidium/fingerprinting-renderer.patch
 davidium/security-levels.patch
 davidium/fingerprinting-web-apis.patch
+davidium/web-apis-tor-browser-2.patch
 davidium/tor-browser-defaults.patch
 davidium/settings-polish.patch
 davidium/disable-ai-features.patch
