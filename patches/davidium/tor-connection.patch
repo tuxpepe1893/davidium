@@ -155,15 +155,15 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -28,6 +28,7 @@
- #include "build/build_config.h"
+@@ -27,6 +27,7 @@
+ #include "base/time/time.h"
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/fingerprinting.h"
 +#include "chrome/browser/davidium/tor_connection_config.h"
  #include "chrome/browser/davidium/tor_service.h"
  #include "chrome/common/chrome_paths.h"
  #include "components/prefs/pref_registry_simple.h"
-@@ -58,6 +59,12 @@ constexpr char kLevelFileName[] = "davidium-level.json";
+@@ -57,6 +58,12 @@ constexpr char kLevelFileName[] = "davidium-level.json";
  constexpr char kProcessTypeSwitch[] = "type";
  constexpr char kLoadExtensionSwitch[] = "load-extension";
  constexpr char kJsFlagsSwitch[] = "js-flags";
@@ -176,7 +176,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  // Switch that makes the proxy of the command line the only one (see
  // components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
-@@ -263,6 +270,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -262,6 +269,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
    // Tor Browser picks exits at random, so that is the default.
    registry->RegisterStringPref(kExitModePref, kExitModeRandom);
@@ -262,7 +262,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -276,6 +362,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -275,6 +361,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitch("no-proxy-server");
      // The lock below only makes sense with the Tor proxy.
      command_line->RemoveSwitch(kLockProxySwitch);
@@ -279,7 +279,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -377,6 +473,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -376,6 +472,7 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -287,7 +287,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    const bool direct = IsDirectMode(*command_line);
    if (direct) {
      // The one line that says so. Logged at WARNING so it is not filtered out.
-@@ -406,9 +503,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+@@ -405,9 +502,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
            : kSecurityLevelSafest;
    if (level >= kSecurityLevelSafer) {
      // Tor Browser turns off the JIT and native regexps at Safer and Safest

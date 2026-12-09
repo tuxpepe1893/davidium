@@ -14,7 +14,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include <vector>
  
  #include "base/base_paths.h"
-@@ -14,18 +17,15 @@
+@@ -14,17 +17,14 @@
  #include "base/files/file_util.h"
  #include "base/logging.h"
  #include "base/path_service.h"
@@ -26,7 +26,6 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "base/strings/stringprintf.h"
 -#include "base/task/thread_pool.h"
  #include "base/time/time.h"
- #include "build/build_config.h"
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/fingerprinting.h"
  #include "chrome/browser/davidium/tor_service.h"
@@ -34,7 +33,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "components/prefs/pref_registry_simple.h"
  #include "components/prefs/pref_service.h"
  
-@@ -73,7 +73,6 @@ bool GetBundledDir(base::FilePath* dir) {
+@@ -72,7 +72,6 @@ bool GetBundledDir(base::FilePath* dir) {
  }
  
  int g_startup_security_level = kSecurityLevelSafe;
@@ -42,7 +41,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  int ClampSecurityLevel(int level) {
    if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
-@@ -128,31 +127,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+@@ -127,31 +126,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
  
  }  // namespace
  
@@ -127,7 +126,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  int GetStartupSecurityLevel() {
-@@ -174,9 +209,8 @@ int GetSocksPort(const base::CommandLine& command_line) {
+@@ -173,9 +208,8 @@ int GetSocksPort(const base::CommandLine& command_line) {
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
@@ -139,7 +138,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -188,6 +222,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -187,6 +221,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
      // switches already given are left alone; --no-proxy-server overrides them.
      command_line->AppendSwitch("no-proxy-server");
@@ -158,7 +157,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    } else {
      // Replace any proxy settings given on the command line. These are the only
      // ones that could send traffic around Tor.
-@@ -210,150 +256,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -209,150 +255,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
  
@@ -315,7 +314,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
-@@ -386,21 +299,6 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -385,21 +298,6 @@ void OnBrowserStartup(PrefService* local_state,
      command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
    }
  
@@ -337,7 +336,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    TorService::Config config;
    const base::FilePath tor_dir = exe_dir.AppendASCII(kTorDirName);
    config.tor_binary = tor_dir.AppendASCII(kTorBinaryName);
-@@ -409,27 +307,22 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -408,27 +306,22 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);

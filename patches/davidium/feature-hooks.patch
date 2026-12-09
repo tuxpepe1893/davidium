@@ -113,15 +113,15 @@ new file mode 100644
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -23,6 +23,7 @@
+@@ -22,6 +22,7 @@
+ #include "base/task/thread_pool.h"
  #include "base/time/time.h"
- #include "build/build_config.h"
  #include "chrome/browser/davidium/exit_country.h"
 +#include "chrome/browser/davidium/fingerprinting.h"
  #include "chrome/browser/davidium/tor_service.h"
  #include "base/functional/bind.h"
  #include "components/prefs/pref_registry_simple.h"
-@@ -225,6 +226,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -224,6 +225,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    if (!command_line->HasSwitch("custom-ntp")) {
      command_line->AppendSwitchASCII("custom-ntp", kDefaultHomepage);
    }
@@ -130,7 +130,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  namespace {
-@@ -432,18 +435,17 @@ void OnBrowserShutdown() {
+@@ -431,18 +434,17 @@ void OnBrowserShutdown() {
  
  void AppendRendererSwitches(base::CommandLine* command_line,
                              PrefService* local_state) {

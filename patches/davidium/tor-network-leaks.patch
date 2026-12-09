@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -14,18 +14,22 @@
+@@ -14,17 +14,21 @@
  #include "base/base_paths.h"
  #include "base/command_line.h"
  #include "base/environment.h"
@@ -17,7 +17,6 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "base/strings/stringprintf.h"
 +#include "base/task/thread_pool.h"
  #include "base/time/time.h"
- #include "build/build_config.h"
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/fingerprinting.h"
  #include "chrome/browser/davidium/tor_service.h"
@@ -25,7 +24,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "components/prefs/pref_registry_simple.h"
  #include "components/prefs/pref_service.h"
  
-@@ -55,6 +59,14 @@ constexpr char kProcessTypeSwitch[] = "type";
+@@ -54,6 +58,14 @@ constexpr char kProcessTypeSwitch[] = "type";
  constexpr char kLoadExtensionSwitch[] = "load-extension";
  constexpr char kJsFlagsSwitch[] = "js-flags";
  
@@ -40,7 +39,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  // Appends `value` to a comma-separated switch, keeping what is already there.
  void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
                                    const char* switch_name,
-@@ -82,6 +94,46 @@ int ClampSecurityLevel(int level) {
+@@ -81,6 +93,46 @@ int ClampSecurityLevel(int level) {
    return level;
  }
  
@@ -87,7 +86,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  // Copies the installed extension into the profile (if needed) and writes the
  // current security level next to it. Returns the profile directory to load,
  // or an empty path if the extension is not part of this build.
-@@ -222,6 +274,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -221,6 +273,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
      // switches already given are left alone; --no-proxy-server overrides them.
      command_line->AppendSwitch("no-proxy-server");
@@ -96,7 +95,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -245,6 +299,19 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -244,6 +298,19 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitchASCII(
          "proxy-server",
          "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
@@ -116,7 +115,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
      // Belt and braces: if anything still tries a local lookup, make it fail
      // instead of leaking the name.
-@@ -270,6 +337,9 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -269,6 +336,9 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
@@ -126,7 +125,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    base::FilePath exe_dir;
    GetBundledDir(&exe_dir);
    const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
-@@ -324,6 +394,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -323,6 +393,7 @@ void OnBrowserStartup(PrefService* local_state,
  
  void OnBrowserShutdown() {
    TorService::Get().Stop();
@@ -134,7 +133,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void AppendRendererSwitches(base::CommandLine* command_line,
-@@ -334,8 +405,10 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+@@ -333,8 +404,10 @@ void AppendRendererSwitches(base::CommandLine* command_line,
            ? ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref))
            : kSecurityLevelSafest;
    if (level >= kSecurityLevelSafer) {
