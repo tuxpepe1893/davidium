@@ -46,7 +46,7 @@ Canvas image data (reading pixels back from a canvas) | Ask: web pages get place
 Proxy | Fixed to Tor, including `localhost` and other loopback addresses | `--proxy-bypass-list=<-loopback>`, and a policy, an extension or a setting cannot change the proxy (`--davidium-lock-proxy`). Tor mode only. See [flags.md](flags.md#switches-that-davidium-sets-itself).
 TLS session resumption | Off while Tor carries the connection | Not in the settings. New Identity also clears the session cache.
 Certificate trust | Chrome Root Store only; static key pins enforced for every chain | The NSS user database and the system NSS trust settings are ignored, so a locally installed CA does not validate. Tor mode and direct mode.
-Storage quota | `navigator.storage.estimate()` reports usage plus 10 GiB | The pool is 50 GiB and a site may use 10 GiB, capped at half of the volume that holds the profile. Not in the settings.
+Storage quota | `navigator.storage.estimate()` reports usage plus 10 GiB | The pool is 50 GiB, capped at half of the volume that holds the profile. A site may use a fifth of the pool, at most 10 GiB. Not in the settings.
 Service workers | Not available to web content | Extensions and browser pages keep them. Not in the settings.
 External applications (`mailto:`, `tel:` and every other scheme) | Never launched | No "Open app?" prompt. Typing such a scheme in the address bar searches for it. Direct mode too.
 Cast (Media Router) | Removed | No toolbar button, menu entry or local-network discovery. Policies and flags cannot turn it on.
