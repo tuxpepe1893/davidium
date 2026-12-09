@@ -169,6 +169,8 @@ browser_pids() {
 }
 
 browser_child=
+# Called from the traps below.
+# shellcheck disable=SC2329
 forward_signal() {
   local pid
   if [ -n "$browser_child" ]; then
