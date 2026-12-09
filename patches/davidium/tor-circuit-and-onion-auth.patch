@@ -2,17 +2,7 @@
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -289,6 +289,9 @@ are declared in tools/grit/grit_args.gni.
-       <!-- Bookmarks specific strings -->
-       <part file="bookmarks_strings.grdp" />
- 
-+      <!-- davidium home page strings -->
-+      <part file="davidium_home_strings.grdp" />
-+
-       <!-- Glic specific strings -->
-       <part file="glic_strings.grdp" />
- 
-@@ -706,6 +709,73 @@ are declared in tools/grit/grit_args.gni.
+@@ -706,6 +706,73 @@ are declared in tools/grit/grit_args.gni.
            All windows and tabs will be closed, all browsing data will be deleted and new Tor circuits will be used. Websites will not know that you were here before. Any unsaved work and downloads in progress will be lost.
          </message>
  
@@ -89,7 +79,7 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -4026,6 +4026,34 @@
+@@ -4026,6 +4026,31 @@
        <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS" desc="Error: the list of allowed ports is empty or has something that is not a port number.">
          Enter port numbers from 1 to 65535, separated by commas.
        </message>
@@ -117,9 +107,6 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +      </message>
 +      <message name="IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ERROR" desc="Error shown when the saved keys of onion sites cannot be listed or removed, because Tor did not answer.">
 +        Tor did not answer. Try again once Tor is running.
-+      </message>
-+      <message name="IDS_SETTINGS_DAVIDIUM_ONION_KEYS_DIRECT" desc="Shown in the saved onion site keys section when the browser runs without Tor, where keys are not used.">
-+        Keys are not used while the browser runs without Tor.
 +      </message>
      </if>
      <if expr="_google_chrome">
@@ -681,7 +668,7 @@ diff --git a/chrome/browser/davidium/onion_auth_throttle.cc b/chrome/browser/dav
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_auth_throttle.cc
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,124 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -703,12 +690,67 @@ new file mode 100644
 +#include "content/public/browser/navigation_throttle.h"
 +#include "content/public/browser/navigation_throttle_registry.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
 +#include "net/base/net_errors.h"
 +#include "url/gurl.h"
 +
 +namespace davidium {
 +
 +namespace {
++
++// Shows the key prompt once the error page of a failed navigation has
++// committed. A tab-modal dialog (web_modal::WebContentsModalDialogManager) is
++// closed when a primary main-frame navigation commits to another site, and
++// the error page commits after WillFailRequest, with IPCs in between, so a
++// prompt shown from WillFailRequest would be closed again at once. This
++// observer remembers the failing navigation and shows the prompt from
++// DidFinishNavigation of that navigation; the prompt is posted, so it runs
++// after every other observer, the dialog manager included, has seen the
++// commit.
++class OnionAuthObserver : public content::WebContentsObserver,
++                          public content::WebContentsUserData<OnionAuthObserver> {
++ public:
++  ~OnionAuthObserver() override = default;
++
++  void Expect(int64_t navigation_id, const std::string& service_id) {
++    navigation_id_ = navigation_id;
++    service_id_ = service_id;
++  }
++
++  // content::WebContentsObserver:
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (!navigation_id_ || handle->GetNavigationId() != *navigation_id_) {
++      return;
++    }
++    navigation_id_.reset();
++    std::string service_id = std::move(service_id_);
++    service_id_.clear();
++    // Cancel leaves the error page as it is, so only the committed error page
++    // of this navigation gets the prompt.
++    if (!handle->HasCommitted() || !handle->IsErrorPage()) {
++      return;
++    }
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&ShowOnionAuthPrompt, web_contents()->GetWeakPtr(),
++                       std::move(service_id)));
++  }
++
++ private:
++  friend class content::WebContentsUserData<OnionAuthObserver>;
++
++  explicit OnionAuthObserver(content::WebContents* web_contents)
++      : content::WebContentsObserver(web_contents),
++        content::WebContentsUserData<OnionAuthObserver>(*web_contents) {}
++
++  std::optional<int64_t> navigation_id_;
++  std::string service_id_;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(OnionAuthObserver);
 +
 +class OnionAuthThrottle : public content::NavigationThrottle {
 + public:
@@ -727,11 +769,9 @@ new file mode 100644
 +        OnionServiceIdFromHost(navigation_handle()->GetURL().host());
 +    content::WebContents* web_contents = navigation_handle()->GetWebContents();
 +    if (service_id && web_contents) {
-+      // Let the error page commit first; the prompt is shown over it, and
-+      // "Cancel" leaves it as it is.
-+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-+          FROM_HERE, base::BindOnce(&ShowOnionAuthPrompt,
-+                                    web_contents->GetWeakPtr(), *service_id));
++      OnionAuthObserver::CreateForWebContents(web_contents);
++      OnionAuthObserver::FromWebContents(web_contents)
++          ->Expect(navigation_handle()->GetNavigationId(), *service_id);
 +    }
 +    return PROCEED;
 +  }
@@ -757,7 +797,7 @@ diff --git a/chrome/browser/davidium/onion_auth_throttle.h b/chrome/browser/davi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_auth_throttle.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -775,9 +815,11 @@ new file mode 100644
 +// frame navigation to a .onion host fails because the service needs client
 +// authorization and the browser has no key, or the key is wrong
 +// (net::ERR_ONION_SERVICE_MISSING_CLIENT_AUTH and _BAD_CLIENT_AUTH), the tab
-+// shows the key prompt (onion_auth_prompt.h) over the error page. Tor Browser
-+// does the same from the tor-onion-service-client-auth-missing and
-+// -bad notifications (authPrompt.js).
++// shows the key prompt (onion_auth_prompt.h) over the error page, once that
++// page has committed (the prompt is a tab-modal dialog, which a commit would
++// close, so it is not shown before). Tor Browser does the same from the
++// tor-onion-service-client-auth-missing and -bad notifications
++// (authPrompt.js).
 +//
 +// Does nothing for other navigations and in direct (no-Tor) mode, where there
 +// is no Tor to give a key to.
@@ -1081,7 +1123,7 @@ diff --git a/chrome/browser/davidium/tor_circuits.cc b/chrome/browser/davidium/t
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_circuits.cc
-@@ -0,0 +1,435 @@
+@@ -0,0 +1,437 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1440,10 +1482,12 @@ new file mode 100644
 +  }
 +  const int generation = ++generation_;
 +  stop_ = std::make_shared<std::atomic<bool>>(false);
-+  // The reads block, so they get a thread of their own.
++  // The reads block, so they get a thread of their own. CONTINUE_ON_SHUTDOWN:
++  // the listener loops until told to stop, and a running SKIP_ON_SHUTDOWN task
++  // would block thread pool shutdown on a path that never calls Stop().
 +  listener_runner_ = base::ThreadPool::CreateSingleThreadTaskRunner(
 +      {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
-+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
 +      base::SingleThreadTaskRunnerThreadMode::DEDICATED);
 +  MatchCallback on_match = base::BindRepeating(
 +      &TorCircuitTracker::OnStreamCircuit, weak_factory_.GetWeakPtr(),
@@ -3755,18 +3799,19 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
  
        hardwareAccelerationModeEnabledPref_: {type: Object},
        // <if expr="is_win">
-@@ -104,6 +106,10 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -104,6 +106,11 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
    private davidiumConnectionErrorLines_: number[] = [];
    protected accessor davidiumConnectionSaved_: boolean = false;
    protected accessor davidiumConnectionBusy_: boolean = false;
-+  // The keys saved for onion sites. Loaded when the page opens and after each
-+  // removal, not by the timer.
++  // The keys saved for onion sites. Loaded when the page opens, after each
++  // removal, and by the timer only to retry a failed load once Tor runs.
 +  protected accessor davidiumOnionKeys_: DavidiumOnionKeys|null = null;
 +  protected accessor davidiumOnionKeysBusy_: boolean = false;
++  private davidiumOnionKeysLoading_: boolean = false;
    private davidiumRefreshTimer_: number|null = null;
  
    protected accessor hardwareAccelerationModeEnabledPref_:
-@@ -121,6 +127,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -121,6 +128,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
          connection => {
            this.davidiumConnection_ = connection;
          });
@@ -3774,7 +3819,22 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
      this.davidiumRefreshTimer_ =
          window.setInterval(() => this.refreshDavidiumState_(), 2000);
  
-@@ -443,6 +450,45 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -153,6 +161,14 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   private async refreshDavidiumState_() {
+     this.davidiumState_ =
+         await SystemPageBrowserProxyImpl.getInstance().getDavidiumState();
++    // The saved onion keys come from Tor. If the page opened before Tor was
++    // ready and the list failed, load it again once Tor runs.
++    if (this.davidiumState_.torState === 'running' &&
++        this.davidiumOnionKeys_ && !this.davidiumOnionKeys_.directMode &&
++        !this.davidiumOnionKeys_.ok && !this.davidiumOnionKeysLoading_ &&
++        !this.davidiumOnionKeysBusy_) {
++      this.loadDavidiumOnionKeys_();
++    }
+   }
+ 
+   protected davidiumSecurityLevelDescription_(): string {
+@@ -443,6 +459,50 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      return texts;
    }
  
@@ -3782,8 +3842,13 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  // them: the page asks it each time, and a removal asks it to remove the key
 +  // and its file.
 +  private async loadDavidiumOnionKeys_() {
-+    this.davidiumOnionKeys_ =
-+        await SystemPageBrowserProxyImpl.getInstance().getDavidiumOnionKeys();
++    this.davidiumOnionKeysLoading_ = true;
++    try {
++      this.davidiumOnionKeys_ =
++          await SystemPageBrowserProxyImpl.getInstance().getDavidiumOnionKeys();
++    } finally {
++      this.davidiumOnionKeysLoading_ = false;
++    }
 +  }
 +
 +  protected davidiumOnionKeysShown_(): boolean {
@@ -4221,7 +4286,7 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.h b/chrome/br
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4401,6 +4401,15 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4401,6 +4401,14 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumConnectionErrorProxyPort", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT},
        {"davidiumConnectionErrorProxyCredentials", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS},
        {"davidiumConnectionErrorFirewallPorts", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS},
@@ -4233,7 +4298,6 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 +      {"davidiumOnionKeysRemove", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE},
 +      {"davidiumOnionKeysRemoveAll", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE_ALL},
 +      {"davidiumOnionKeysError", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ERROR},
-+      {"davidiumOnionKeysDirect", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_DIRECT},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);
  
@@ -4336,18 +4400,21 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
 diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
 --- a/chrome/browser/ui/webui/settings/system_handler.h
 +++ b/chrome/browser/ui/webui/settings/system_handler.h
-@@ -5,7 +5,10 @@
+@@ -5,8 +5,12 @@
  #ifndef CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
  #define CHROME_BROWSER_UI_WEBUI_SETTINGS_SYSTEM_HANDLER_H_
  
 +#include <vector>
 +
  #include "base/memory/weak_ptr.h"
-+#include "chrome/browser/davidium/onion_auth.h"
- #include "chrome/browser/davidium/tor_service.h"
+-#include "chrome/browser/davidium/tor_service.h"
++// These are in //chrome/browser:core, which depends on this target.
++#include "chrome/browser/davidium/onion_auth.h"   // nogncheck
++#include "chrome/browser/davidium/tor_service.h"  // nogncheck
  #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
  
-@@ -55,6 +58,18 @@ class SystemHandler : public SettingsPageUIHandler {
+ namespace content {
+@@ -55,6 +59,18 @@ class SystemHandler : public SettingsPageUIHandler {
    // way Tor Browser does (tor_connection_config.h), stores them in Local State
    // and restarts Tor. Resolves with {ok, errors, bridgeErrorLines, settings}.
    void HandleDavidiumSetConnection(const base::ListValue& args);

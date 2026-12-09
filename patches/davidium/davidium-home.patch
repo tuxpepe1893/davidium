@@ -49,6 +49,19 @@ new file mode 100644
 +    Every session starts empty and is erased when you quit.
 +  </message>
 +</grit-part>
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -289,6 +289,9 @@ are declared in tools/grit/grit_args.gni.
+       <!-- Bookmarks specific strings -->
+       <part file="bookmarks_strings.grdp" />
+ 
++      <!-- davidium home page strings -->
++      <part file="davidium_home_strings.grdp" />
++
+       <!-- Glic specific strings -->
+       <part file="glic_strings.grdp" />
+ 
 diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_resources.grd.gritdeps
 --- a/chrome/app/generated_resources.grd.gritdeps
 +++ b/chrome/app/generated_resources.grd.gritdeps

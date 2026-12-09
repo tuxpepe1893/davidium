@@ -103,11 +103,12 @@ else
   echo "$text" | grep -q '"IsTor":false' && ok "direct mode: traffic does not exit through Tor ($text)" || bad "direct mode, but the page was not loaded directly: $text"
 fi
 
-# 2b. The start-up tab is the local new tab page (as in Tor Browser, nothing is loaded from Google).
+# 2b. The start-up tab is davidium's local home page, chrome://davidium-home/ (Tor Browser's
+# about:tor): nothing is loaded from Google.
 tabs=$(call browser_list_tabs '{}')
 if echo "$tabs" | grep -qi 'google\.'; then bad "a Google tab is open at start-up: $tabs"
-elif echo "$tabs" | grep -qi -E 'chrome://newtab|chrome://new-tab-page|"title": "New Tab"'; then ok "the start-up tab is the local new tab page"
-else bad "no new tab page at start-up: $tabs"; fi
+elif echo "$tabs" | grep -qi -E 'chrome://davidium-home|chrome://newtab|"title": "New Tab"'; then ok "the start-up tab is the local home page"
+else bad "no home page at start-up: $tabs"; fi
 
 # 3. HTTPS-Only mode upgrades plain http.
 call browser_navigate "{\"tab_id\":\"$tab\",\"url\":\"http://example.com/\",\"timeout\":90}" | grep -q 'https://example.com' \
