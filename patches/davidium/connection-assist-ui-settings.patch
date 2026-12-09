@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -4060,6 +4060,127 @@
+@@ -4025,6 +4025,127 @@
        <message name="IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED" desc="Shown when the bridges that were requested could not be saved.">
          The requested bridges could not be saved.
        </message>
@@ -184,7 +184,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
    <div class="cr-row">
      <div class="flex cr-row-text">
        <div id="davidiumBridgesLabel">$i18n{davidiumBridgesLabel}</div>
-@@ -495,6 +514,133 @@ export function getHtml(this: SettingsSystemPageElement) {
+@@ -493,6 +512,133 @@ export function getHtml(this: SettingsSystemPageElement) {
        ` : ''}
      </div>
    </cr-dialog>
@@ -317,7 +317,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +  </cr-dialog>
  </settings-section>
  <!--_html_template_end_-->`;
-   // clang-format on
+ }
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
@@ -420,7 +420,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  private davidiumAssistBeginStage_: DavidiumAssistStage|'' = '';
 +  private davidiumAssistUrlHandled_: boolean = false;
 +
-   protected accessor hardwareAccelerationModeEnabledPref_:
+   private accessor hardwareAccelerationModeEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
    // <if expr="is_win">
 @@ -162,6 +224,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
@@ -1181,7 +1181,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -196,6 +196,7 @@ source_set("impl") {
+@@ -209,6 +209,7 @@ source_set("impl") {
      "//chrome/browser:browser_process",
      "//chrome/browser/davidium:exit_country",
      "//chrome/browser/davidium:tor_connection_config",
@@ -1192,7 +1192,7 @@ diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4425,6 +4425,60 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4454,6 +4454,60 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumMoatTryAgain", IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN},
        {"davidiumMoatBusy", IDS_SETTINGS_DAVIDIUM_MOAT_BUSY},
        {"davidiumMoatSaveFailed", IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED},
@@ -1253,7 +1253,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
        {"davidiumProxyLabel", IDS_SETTINGS_DAVIDIUM_PROXY_LABEL},
        {"davidiumProxyDesc", IDS_SETTINGS_DAVIDIUM_PROXY_DESC},
        {"davidiumProxyTypeLabel", IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL},
-@@ -4455,6 +4509,49 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4484,6 +4538,49 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);
  
