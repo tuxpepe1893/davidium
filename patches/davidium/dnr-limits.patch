@@ -1,16 +1,17 @@
-# Raise the enabled static ruleset limit from 50 to 100 so every uBlock Origin Lite ruleset (56) can be on at once.
+# Raise the enabled static ruleset limit from 50 to 90 so every uBlock Origin Lite ruleset (56) can be on at once.
 diff --git a/extensions/common/api/declarative_net_request.webidl b/extensions/common/api/declarative_net_request.webidl
 --- a/extensions/common/api/declarative_net_request.webidl
 +++ b/extensions/common/api/declarative_net_request.webidl
-@@ -930,7 +930,10 @@ interface DeclarativeNetRequest {
+@@ -930,7 +930,11 @@ interface DeclarativeNetRequest {
  
    // The maximum number of static <code>Rulesets</code> an extension can
    // enable at any one time.
 -  const long MAX_NUMBER_OF_ENABLED_STATIC_RULESETS = 50;
-+  // davidium: raised from 50 to MAX_NUMBER_OF_STATIC_RULESETS so that every
-+  // ruleset of the bundled uBlock Origin Lite (56 in 2026.1204.2038) can be
-+  // enabled at once.
-+  const long MAX_NUMBER_OF_ENABLED_STATIC_RULESETS = 100;
++  // davidium: raised from 50 so that every ruleset of the bundled uBlock
++  // Origin Lite (56 in 2026.1204.2038) can be enabled at once. Kept below
++  // MAX_NUMBER_OF_STATIC_RULESETS (100) so the "too many enabled rulesets"
++  // check stays reachable.
++  const long MAX_NUMBER_OF_ENABLED_STATIC_RULESETS = 90;
  
    // Ruleset ID for the dynamic rules added by the extension.
    [StringValue="_dynamic"]
