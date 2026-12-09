@@ -1,0 +1,1747 @@
+# Connection Assist rules: pure stage machine, bridge-list walk and ICU region list, with unit tests (Tor Browser TorConnect.sys.mjs, aboutTorConnect.js).
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -55,6 +55,35 @@ source_set("moat_pt_parse") {
+   deps = [ ":tor_pt_config" ]
+ }
+ 
++# The rules of Connection Assist (stages, how a failed bootstrap or an attempt
++# moves them on, how the list of bridges from Moat is walked). Plain C++; needs
++# base only, through moat_json and tor_pt_config.
++source_set("connection_assist") {
++  sources = [
++    "connection_assist.cc",
++    "connection_assist.h",
++  ]
++  public_deps = [
++    ":moat_json",
++    ":tor_connection_config",
++    ":tor_pt_config",
++  ]
++}
++
++# The location list of Connection Assist: region codes and their names in the
++# language of the user interface, from ICU.
++source_set("connection_assist_regions") {
++  sources = [
++    "connection_assist_regions.cc",
++    "connection_assist_regions.h",
++  ]
++  deps = [
++    ":moat_json",
++    "//base",
++    "//third_party/icu",
++  ]
++}
++
+ # Parsers and command builders for Tor's control protocol (circuits, streams,
+ # bridges, onion service client authorization). Plain C++ with no dependencies
+ # at all, so it can be tested without building the browser.
+@@ -117,6 +146,8 @@ source_set("crypto_address_matcher") {
+ #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
+ test("davidium_unittests") {
+   sources = [
++    "connection_assist_regions_unittest.cc",
++    "connection_assist_unittest.cc",
+     "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
+     "moat_json_unittest.cc",
+@@ -129,6 +160,8 @@ test("davidium_unittests") {
+     "tor_pt_config_unittest.cc",
+   ]
+   deps = [
++    ":connection_assist",
++    ":connection_assist_regions",
+     ":crypto_address_matcher",
+     ":exit_country",
+     ":moat_json",
+@@ -139,6 +172,7 @@ test("davidium_unittests") {
+     ":tor_connection_config",
+     ":tor_control_parse",
+     ":tor_pt_config",
++    "//base:i18n",
+     "//testing/gtest",
+ 
+     # Not //base/test:run_all_unittests: it needs the test fonts, which the
+diff --git a/chrome/browser/davidium/connection_assist.cc b/chrome/browser/davidium/connection_assist.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist.cc
+@@ -0,0 +1,416 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/connection_assist.h"
++
++#include <algorithm>
++#include <utility>
++
++namespace davidium {
++
++namespace {
++
++bool IsAsciiLower(char c) {
++  return c >= 'a' && c <= 'z';
++}
++
++char ToAsciiLower(char c) {
++  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
++}
++
++bool Contains(const std::vector<std::string>& list, const std::string& value) {
++  return std::find(list.begin(), list.end(), value) != list.end();
++}
++
++// The attempt is over: the begin stage and region mean nothing any more.
++void EndAttempt(AssistState* state) {
++  state->begin_stage = AssistStage::kStart;
++  state->attempt_region.clear();
++}
++
++// TorConnect.sys.mjs :1486-1488: the region Moat found is the default of the
++// next try, whatever the attempt came to.
++void RememberDetectedRegion(AssistState* state, const std::string& detected) {
++  state->detected_region = detected;
++  if (!detected.empty()) {
++    state->default_region = detected;
++  }
++}
++
++bool IsRegionError(AssistError error) {
++  return error == AssistError::kAllSettingsFailed ||
++         error == AssistError::kCannotDetermineCountry ||
++         error == AssistError::kNoSettingsForCountry;
++}
++
++AssistState OnTorStatus(const AssistState& state, const AssistEvent& event) {
++  AssistState next = state;
++  if (event.tor_done) {
++    next.stage = AssistStage::kBootstrapped;
++    next.error = AssistError::kNone;
++    next.potentially_blocked = false;
++    EndAttempt(&next);
++    return next;
++  }
++  if (next.stage == AssistStage::kBootstrapped) {
++    // A new Tor process that has not got anywhere yet.
++    next.stage = AssistStage::kStart;
++  }
++  if (next.stage == AssistStage::kBootstrapping) {
++    return state;
++  }
++  if (event.tor_failed && (next.stage == AssistStage::kStart ||
++                           next.stage == AssistStage::kOffline)) {
++    if (event.offline) {
++      next.stage = AssistStage::kOffline;
++      next.error = AssistError::kOffline;
++    } else {
++      next.stage = AssistStage::kChooseRegion;
++      next.error = AssistError::kBootstrapError;
++      next.potentially_blocked = true;
++    }
++  }
++  return next;
++}
++
++}  // namespace
++
++const char* AssistStageName(AssistStage stage) {
++  switch (stage) {
++    case AssistStage::kStart:
++      return "Start";
++    case AssistStage::kBootstrapping:
++      return "Bootstrapping";
++    case AssistStage::kOffline:
++      return "Offline";
++    case AssistStage::kChooseRegion:
++      return "ChooseRegion";
++    case AssistStage::kRegionNotFound:
++      return "RegionNotFound";
++    case AssistStage::kConfirmRegion:
++      return "ConfirmRegion";
++    case AssistStage::kFinalError:
++      return "FinalError";
++    case AssistStage::kBootstrapped:
++      return "Bootstrapped";
++  }
++  return "Start";
++}
++
++const char* AssistErrorName(AssistError error) {
++  switch (error) {
++    case AssistError::kNone:
++      return "";
++    case AssistError::kOffline:
++      return "Offline";
++    case AssistError::kBootstrapError:
++      return "BootstrapError";
++    case AssistError::kCannotDetermineCountry:
++      return "CannotDetermineCountry";
++    case AssistError::kNoSettingsForCountry:
++      return "NoSettingsForCountry";
++    case AssistError::kAllSettingsFailed:
++      return "AllSettingsFailed";
++    case AssistError::kExternalError:
++      return "ExternalError";
++  }
++  return "ExternalError";
++}
++
++std::optional<std::string> NormalizeAssistRegion(std::string_view region) {
++  std::string lower;
++  lower.reserve(region.size());
++  for (char c : region) {
++    lower.push_back(ToAsciiLower(c));
++  }
++  if (lower == kAssistRegionAutomatic) {
++    return lower;
++  }
++  if (lower.size() == 2 && IsAsciiLower(lower[0]) && IsAsciiLower(lower[1])) {
++    return lower;
++  }
++  return std::nullopt;
++}
++
++// ---- Events ------------------------------------------------------------
++
++AssistEvent AssistEvent::TorStatus(bool tor_done,
++                                   bool tor_failed,
++                                   bool offline) {
++  AssistEvent event;
++  event.type = Type::kTorStatus;
++  event.tor_done = tor_done;
++  event.tor_failed = tor_failed;
++  event.offline = offline;
++  return event;
++}
++
++AssistEvent AssistEvent::BeginAssist(std::string region) {
++  AssistEvent event;
++  event.type = Type::kBeginAssist;
++  event.region = std::move(region);
++  return event;
++}
++
++AssistEvent AssistEvent::AssistSucceeded(std::string detected_region) {
++  AssistEvent event;
++  event.type = Type::kAssistSucceeded;
++  event.detected_region = std::move(detected_region);
++  return event;
++}
++
++AssistEvent AssistEvent::AssistFailed(AssistError error,
++                                      std::string detected_region) {
++  AssistEvent event;
++  event.type = Type::kAssistFailed;
++  event.error = error;
++  event.detected_region = std::move(detected_region);
++  return event;
++}
++
++AssistEvent AssistEvent::AssistCancelled(std::string detected_region) {
++  AssistEvent event;
++  event.type = Type::kAssistCancelled;
++  event.detected_region = std::move(detected_region);
++  return event;
++}
++
++AssistEvent AssistEvent::ChooseRegion() {
++  AssistEvent event;
++  event.type = Type::kChooseRegion;
++  return event;
++}
++
++AssistEvent AssistEvent::SettingsChanged() {
++  AssistEvent event;
++  event.type = Type::kSettingsChanged;
++  return event;
++}
++
++// ---- The stage machine ---------------------------------------------------
++
++bool CanBeginAssist(const AssistState& state, std::string_view region) {
++  const std::optional<std::string> normalized = NormalizeAssistRegion(region);
++  if (!normalized) {
++    return false;
++  }
++  switch (state.stage) {
++    case AssistStage::kChooseRegion:
++      return true;
++    case AssistStage::kRegionNotFound:
++    case AssistStage::kConfirmRegion:
++      return *normalized != kAssistRegionAutomatic;
++    case AssistStage::kStart:
++    case AssistStage::kBootstrapping:
++    case AssistStage::kOffline:
++    case AssistStage::kFinalError:
++    case AssistStage::kBootstrapped:
++      return false;
++  }
++  return false;
++}
++
++bool AssistStageOffersAutomatic(AssistStage stage) {
++  return stage == AssistStage::kChooseRegion;
++}
++
++AssistState Transition(const AssistState& state, const AssistEvent& event) {
++  AssistState next = state;
++  switch (event.type) {
++    case AssistEvent::Type::kTorStatus:
++      return OnTorStatus(state, event);
++
++    case AssistEvent::Type::kBeginAssist: {
++      if (!CanBeginAssist(state, event.region)) {
++        return state;
++      }
++      next.begin_stage = state.stage;
++      next.attempt_region = event.region;
++      next.default_region = event.region;
++      next.detected_region.clear();
++      next.stage = AssistStage::kBootstrapping;
++      return next;
++    }
++
++    case AssistEvent::Type::kAssistSucceeded:
++      if (state.stage != AssistStage::kBootstrapping) {
++        return state;
++      }
++      RememberDetectedRegion(&next, event.detected_region);
++      next.stage = AssistStage::kBootstrapped;
++      next.error = AssistError::kNone;
++      next.potentially_blocked = false;
++      EndAttempt(&next);
++      return next;
++
++    case AssistEvent::Type::kAssistFailed: {
++      if (state.stage != AssistStage::kBootstrapping) {
++        return state;
++      }
++      RememberDetectedRegion(&next, event.detected_region);
++      next.potentially_blocked = true;
++      next.error = event.error;
++      if (state.begin_stage == AssistStage::kChooseRegion &&
++          state.attempt_region == kAssistRegionAutomatic &&
++          IsRegionError(event.error)) {
++        next.stage = event.detected_region.empty()
++                         ? AssistStage::kRegionNotFound
++                         : AssistStage::kConfirmRegion;
++      } else {
++        next.stage = AssistStage::kFinalError;
++      }
++      EndAttempt(&next);
++      return next;
++    }
++
++    case AssistEvent::Type::kAssistCancelled:
++      if (state.stage != AssistStage::kBootstrapping) {
++        return state;
++      }
++      RememberDetectedRegion(&next, event.detected_region);
++      next.stage = state.begin_stage;
++      EndAttempt(&next);
++      return next;
++
++    case AssistEvent::Type::kChooseRegion:
++      if (!state.potentially_blocked ||
++          state.stage == AssistStage::kBootstrapped ||
++          state.stage == AssistStage::kBootstrapping) {
++        return state;
++      }
++      next.stage = AssistStage::kChooseRegion;
++      if (next.error == AssistError::kNone ||
++          next.error == AssistError::kOffline) {
++        next.error = AssistError::kBootstrapError;
++      }
++      return next;
++
++    case AssistEvent::Type::kSettingsChanged:
++      if (state.stage == AssistStage::kBootstrapped ||
++          state.stage == AssistStage::kStart) {
++        return state;
++      }
++      next.stage = AssistStage::kStart;
++      next.error = AssistError::kNone;
++      EndAttempt(&next);
++      return next;
++  }
++  return state;
++}
++
++// ---- The list of bridges ---------------------------------------------------
++
++std::vector<std::string> AssistBuiltinTypes(const PtConfig& config) {
++  auto has_lines = [&config](const std::string& type) {
++    const auto found = config.bridges.find(type);
++    return found != config.bridges.end() && !found->second.empty();
++  };
++  std::vector<std::string> types;
++  // The recommended type first (TorSettings.sys.mjs :1505-1514), then the
++  // others in the order davidium knows them. Types davidium does not know are
++  // never offered: NormalizeConnectionSettings() would refuse them.
++  for (const char* known : kBuiltinBridgeTypes) {
++    const std::string type = known;
++    if (type == config.recommended_default && has_lines(type)) {
++      types.push_back(type);
++    }
++  }
++  for (const char* known : kBuiltinBridgeTypes) {
++    const std::string type = known;
++    if (type != config.recommended_default && has_lines(type)) {
++      types.push_back(type);
++    }
++  }
++  return types;
++}
++
++std::vector<std::string> AssistMoatTransports(
++    const std::vector<std::string>& types) {
++  std::vector<std::string> transports = types;
++  transports.push_back("vanilla");
++  return transports;
++}
++
++std::vector<BridgeSettings> PlanAssistEntries(
++    const std::vector<MoatBridges>& entries,
++    const std::vector<std::string>& available_types,
++    size_t* skipped) {
++  std::vector<BridgeSettings> plan;
++  size_t left_out = 0;
++  for (const MoatBridges& entry : entries) {
++    TorConnectionSettings candidate;
++    candidate.bridges.enabled = true;
++    if (entry.source == MoatBridges::Source::kBuiltin) {
++      if (entry.type.empty() || !Contains(available_types, entry.type)) {
++        ++left_out;
++        continue;
++      }
++      candidate.bridges.source = kBridgeSourceBuiltin;
++      candidate.bridges.builtin_type = entry.type;
++    } else {
++      if (entry.bridge_strings.empty()) {
++        ++left_out;
++        continue;
++      }
++      candidate.bridges.source = kBridgeSourceRequested;
++      std::string lines;
++      for (const std::string& line : entry.bridge_strings) {
++        if (!lines.empty()) {
++          lines += "\n";
++        }
++        lines += line;
++      }
++      candidate.bridges.custom_lines = std::move(lines);
++    }
++    if (!NormalizeConnectionSettings(&candidate).ok()) {
++      ++left_out;
++      continue;
++    }
++    plan.push_back(std::move(candidate.bridges));
++  }
++  if (skipped) {
++    *skipped = left_out;
++  }
++  return plan;
++}
++
++AssistEntryDecision DecideAfterEntry(size_t index,
++                                     size_t count,
++                                     AssistEntryOutcome outcome) {
++  using Action = AssistEntryDecision::Action;
++  AssistEntryDecision decision;
++  switch (outcome) {
++    case AssistEntryOutcome::kBootstrapped:
++      decision.action = Action::kSucceeded;
++      return decision;
++    case AssistEntryOutcome::kBootstrapFailed:
++    case AssistEntryOutcome::kNotTried:
++      if (index + 1 < count) {
++        decision.action = Action::kNextEntry;
++      } else {
++        decision.action = Action::kEnd;
++        decision.error = AssistError::kAllSettingsFailed;
++      }
++      return decision;
++    case AssistEntryOutcome::kOtherError:
++      decision.action = Action::kEnd;
++      decision.error = AssistError::kExternalError;
++      return decision;
++    case AssistEntryOutcome::kCancelled:
++      decision.action = Action::kStop;
++      return decision;
++  }
++  decision.action = Action::kEnd;
++  decision.error = AssistError::kExternalError;
++  return decision;
++}
++
++AssistError ErrorForEmptyList(std::string_view region,
++                              std::string_view detected_region) {
++  return region == kAssistRegionAutomatic && detected_region.empty()
++             ? AssistError::kCannotDetermineCountry
++             : AssistError::kNoSettingsForCountry;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/connection_assist.h b/chrome/browser/davidium/connection_assist.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist.h
+@@ -0,0 +1,317 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_H_
++#define CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_H_
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "chrome/browser/davidium/moat_json.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
++#include "chrome/browser/davidium/tor_pt_config.h"
++
++// The rules of Connection Assist: which stage the user is in, how a failed
++// bootstrap or a finished attempt moves it on, and how the list of bridges that
++// Moat sends is walked. No process, no network and no UI, so everything here
++// can be tested without building the browser (it needs //base, through
++// moat_json and tor_pt_config, for the JSON parser). The browser side that
++// drives Moat and Tor with these rules is connection_assist_controller.h.
++//
++// Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1), re-implemented here:
++//   toolkit/modules/TorConnect.sys.mjs
++//     TorConnectStage (:712-724) and TorConnectError (:52-77);
++//     beginBootstrapping() and the handling of its result (:1366-1614);
++//     _confirmBootstrapping() (:1366-1415), which says where an attempt may
++//     begin; chooseRegion() (:1811-1820); the reset when the bridge settings
++//     change (:1103-1130);
++//     AutoBootstrapAttempt (:341-703), which walks the list.
++// The differences that come from davidium's Tor starting to bootstrap at once
++// (Tor Browser's waits for the user's click) are said where they matter.
++//
++// "Connection Assist" is the stages kChooseRegion, kRegionNotFound and
++// kConfirmRegion, and a kBootstrapping that was started with a region
++// (TorConnect.sys.mjs, inConnectionAssistStage, :1249-1255).
++
++namespace davidium {
++
++// TorConnectStage without Disabled, Loading and ProviderStopped, which
++// davidium does not need: direct mode has no Tor to connect to, and the
++// browser has its own handling of a Tor that cannot be started.
++enum class AssistStage {
++  // Tor is bootstrapping the normal way with the stored settings, or the user
++  // has just changed them. Nothing to show, and no assist yet.
++  kStart,
++  // An assist attempt is running: Moat is asked for bridges, or one of them is
++  // being tried. (Tor Browser's Bootstrapping also covers a normal bootstrap;
++  // in davidium that is kStart, since Tor needs no click to begin.)
++  kBootstrapping,
++  // Tor failed to bootstrap and the operating system says there is no network.
++  kOffline,
++  // Tor failed to bootstrap: "Tor could not connect", with a location to pick
++  // and "Try a Bridge". The first stage of Connection Assist.
++  kChooseRegion,
++  // An automatic attempt could not tell where the user is.
++  kRegionNotFound,
++  // An automatic attempt found no working bridge for the country that Moat
++  // detected: "Are these location settings correct?"
++  kConfirmRegion,
++  // An attempt ended with an error that picking another region cannot fix.
++  kFinalError,
++  // Tor reached 100%.
++  kBootstrapped,
++};
++
++// TorConnectError.
++enum class AssistError {
++  kNone,
++  kOffline,
++  // The normal bootstrap failed (Tor reported a failure; see
++  // TorService::BootstrapInfo::failed).
++  kBootstrapError,
++  // Moat did not know where the user is (circumvention/settings answered 406),
++  // and had no defaults to offer either.
++  kCannotDetermineCountry,
++  // Moat had no bridges for the region (an empty list, also from defaults).
++  kNoSettingsForCountry,
++  // Every bridge of the list failed.
++  kAllSettingsFailed,
++  // Anything else: Moat could not be reached or answered something that is not
++  // usable, Tor could not be started with a bridge, pt_config.json could not
++  // be read. Ends the attempt at once (TorConnect.sys.mjs :645-661).
++  kExternalError,
++};
++
++// The names Tor Browser gives them ("ChooseRegion", "AllSettingsFailed"), for
++// the WebUI and for logs. Never null.
++const char* AssistStageName(AssistStage stage);
++const char* AssistErrorName(AssistError error);
++
++// The region that means "let Moat find out where I am". It is the value of the
++// first option of the location list (aboutTorConnect.js, showLocationForm()).
++inline constexpr char kAssistRegionAutomatic[] = "automatic";
++
++// "automatic", or a two-letter region code in lower case, as Moat's "country"
++// field wants it. `region` may be in any case. Returns nullopt for the empty
++// string (the "Select Country or Region" option, whose button Tor Browser
++// disables, aboutTorConnect.js validateRegion()) and for anything else.
++std::optional<std::string> NormalizeAssistRegion(std::string_view region);
++
++// ---------------------------------------------------------------------------
++// The stage machine
++// ---------------------------------------------------------------------------
++
++struct AssistState {
++  AssistStage stage = AssistStage::kStart;
++  // Why the stage is an error stage (kOffline, kChooseRegion and after) and
++  // kNone otherwise.
++  AssistError error = AssistError::kNone;
++  // Tor Browser's potentiallyBlocked: a bootstrap has failed (not counting
++  // being offline or cancelled) and Tor has not connected since. The settings
++  // banner is shown while it is true (connection.mjs:248-268).
++  bool potentially_blocked = false;
++  // The region the location list starts on: "automatic", the last region the
++  // user chose, or the region Moat detected in the last attempt
++  // (TorConnect.sys.mjs :1454-1459 and :1486-1488). A lower-case region code.
++  std::string default_region = kAssistRegionAutomatic;
++  // The region Moat said the user is in, in the last attempt. Empty if it did
++  // not say, and while an attempt runs.
++  std::string detected_region;
++  // While kBootstrapping: the stage the attempt began in (where Cancel goes
++  // back to) and the region it was started with. Empty otherwise.
++  AssistStage begin_stage = AssistStage::kStart;
++  std::string attempt_region;
++
++  bool operator==(const AssistState&) const = default;
++};
++
++struct AssistEvent {
++  enum class Type {
++    // What Tor and the operating system say now (the fields below). Sent
++    // whenever either changes, and once when the controller starts.
++    kTorStatus,
++    // The user asks for an attempt (`region`). Ignored where
++    // CanBeginAssist() is false.
++    kBeginAssist,
++    // The attempt ended with a Tor that is at 100% (`detected_region`).
++    kAssistSucceeded,
++    // The attempt ended with `error` (`detected_region`).
++    kAssistFailed,
++    // The user, or the browser, ended the attempt (`detected_region`).
++    kAssistCancelled,
++    // The user opens Connection Assist from the banner, whatever stage Tor
++    // failed in (chooseRegion()).
++    kChooseRegion,
++    // The user has changed the bridge settings (they are about to be saved).
++    kSettingsChanged,
++  };
++
++  Type type = Type::kTorStatus;
++  // kTorStatus: Tor reported 100%.
++  bool tor_done = false;
++  // kTorStatus: the current Tor process reported its first failure
++  // (TorService::BootstrapInfo::failed).
++  bool tor_failed = false;
++  // kTorStatus: the operating system says there is no network
++  // (net::NetworkChangeNotifier::IsOffline()).
++  bool offline = false;
++  // kBeginAssist: a value of NormalizeAssistRegion().
++  std::string region;
++  // kAssistFailed.
++  AssistError error = AssistError::kExternalError;
++  // kAssistSucceeded, kAssistFailed, kAssistCancelled: what Moat said, if it
++  // did. A lower-case region code or empty.
++  std::string detected_region;
++
++  static AssistEvent TorStatus(bool tor_done, bool tor_failed, bool offline);
++  static AssistEvent BeginAssist(std::string region);
++  static AssistEvent AssistSucceeded(std::string detected_region);
++  static AssistEvent AssistFailed(AssistError error,
++                                  std::string detected_region);
++  static AssistEvent AssistCancelled(std::string detected_region);
++  static AssistEvent ChooseRegion();
++  static AssistEvent SettingsChanged();
++};
++
++// Where an attempt may begin (TorConnect.sys.mjs, _confirmBootstrapping(),
++// :1384-1396): from kChooseRegion with any region, and from kRegionNotFound
++// and kConfirmRegion with an explicit region only ("automatic" is refused
++// there). `region` is a value of NormalizeAssistRegion().
++bool CanBeginAssist(const AssistState& state, std::string_view region);
++
++// Whether the location list of `stage` has "Automatic" as its first option
++// (kChooseRegion) or the empty "Select Country or Region" option
++// (kRegionNotFound and kConfirmRegion, which only take an explicit region;
++// aboutTorConnect.js, showLocationForm()). False for the other stages, which
++// show no list.
++bool AssistStageOffersAutomatic(AssistStage stage);
++
++// The transitions Tor Browser makes. Returns `state` unchanged for an event
++// that does not apply in its stage.
++//
++//   kTorStatus
++//     tor_done: kBootstrapped from every stage, which resets error and
++//       potentially_blocked (:1490-1512). A Tor that is not at 100% while the
++//       stage is kBootstrapped is a new process (davidium restarts Tor for
++//       other reasons too): kStart, and the rest of this list applies.
++//     Ignored while kBootstrapping: the attempt reports its own end.
++//     tor_failed in kStart or kOffline: kOffline (error kOffline, and
++//       potentially_blocked unchanged) if `offline`, else kChooseRegion with
++//       kBootstrapError and potentially_blocked (:1533-1578). Tor Browser
++//       decides this when its first, normal attempt fails; davidium's Tor
++//       tries at once, so the first failure of the process is that failure.
++//       A kOffline that finds the network back is read the same way: Tor
++//       Browser leaves kOffline on the user's "Try Again", which davidium has
++//       no equivalent of, as Tor keeps trying by itself.
++//     Other stages keep their stage.
++//   kBeginAssist: kBootstrapping, remembering the begin stage and region;
++//     default_region becomes the region (:1454-1459). `error` is kept, so
++//     Cancel shows the same page again.
++//   kAssistSucceeded: kBootstrapped (:1490-1512).
++//   kAssistFailed: potentially_blocked, error set. The stage is
++//     kConfirmRegion (a region was detected) or kRegionNotFound (not) when the
++//     attempt began in kChooseRegion with "automatic" and ended in
++//     kAllSettingsFailed, kCannotDetermineCountry or kNoSettingsForCountry;
++//     in every other case kFinalError: an explicit region is unlikely to do
++//     better a second time, and the other errors are not about the region
++//     (:1579-1601, tor-browser#42550, #43488).
++//   kAssistCancelled: back to the begin stage (:1613-1618).
++//   kAssistSucceeded, kAssistFailed and kAssistCancelled also make a detected
++//     region the default (:1486-1488).
++//   kChooseRegion: kChooseRegion, if potentially_blocked and the stage is
++//     neither kBootstrapped nor kBootstrapping (chooseRegion(), :1811-1820;
++//     Tor Browser would cancel a running attempt first, davidium asks the user
++//     to cancel it).
++//   kSettingsChanged: kStart, and the error cleared, from every stage but
++//     kBootstrapped and kStart (:1103-1130). The caller cancels the running
++//     attempt. potentially_blocked and default_region stay.
++AssistState Transition(const AssistState& state, const AssistEvent& event);
++
++// ---------------------------------------------------------------------------
++// The list of bridges
++// ---------------------------------------------------------------------------
++
++// The built-in bridge types that pt_config.json has lines for, the
++// recommended one first: Moat is asked for these and "vanilla" and nothing
++// else (TorSettings.sys.mjs builtinBridgeTypes :1505-1514, and
++// TorConnect.sys.mjs :553-561). A type with no lines would end in a Tor that
++// cannot start (TorService::TryTemporaryBridges() cannot check).
++std::vector<std::string> AssistBuiltinTypes(const PtConfig& config);
++
++// `types` and "vanilla": the "transports" of circumvention/settings and
++// circumvention/defaults.
++std::vector<std::string> AssistMoatTransports(
++    const std::vector<std::string>& types);
++
++// What the entries of Moat's answer become, in order, as the bridge settings
++// for TorService::TryTemporaryBridges(): a built-in entry is the built-in
++// source with its type; a BridgeDB entry is the "requested" source with its
++// lines. An entry is left out, not an error, when
++//   * its built-in type is not in `available_types` (TorSettings.sys.mjs
++//     :1165-1169 ends the whole attempt as an ExternalError there, which is
++//     not copied: the server's own "transports" filter is what normally keeps
++//     such an entry out, and one that slips through is simply skipped), or
++//   * its lines are missing or do not pass NormalizeConnectionSettings()
++//     (the lines are the ones of the "requested" bridges; they must not stop
++//     the other entries from being tried).
++// `skipped` (optional) gets the number of entries left out.
++std::vector<BridgeSettings> PlanAssistEntries(
++    const std::vector<MoatBridges>& entries,
++    const std::vector<std::string>& available_types,
++    size_t* skipped = nullptr);
++
++// What became of one entry.
++enum class AssistEntryOutcome {
++  // Tor reached 100% with it.
++  kBootstrapped,
++  // Tor reported its first failure with it, or did not finish in time: "try the
++  // next entry" (TorConnect.sys.mjs :645-661, a TorBootstrapError).
++  kBootstrapFailed,
++  // The entry was not tried and nothing changed (TryTemporaryBridges() answered
++  // kInvalidSettings). Same as a failure; no restart happened.
++  kNotTried,
++  // Any other error: Tor could not start with the entry, or died, or the
++  // browser could not run the attempt. Ends the attempt: the next entry would
++  // meet the same problem, and Tor Browser ends it too.
++  kOtherError,
++  // The attempt was cancelled.
++  kCancelled,
++};
++
++struct AssistEntryDecision {
++  enum class Action {
++    // Try entry index + 1.
++    kNextEntry,
++    // The attempt worked: keep the bridges.
++    kSucceeded,
++    // End the attempt with `error` (kAllSettingsFailed or kExternalError).
++    kEnd,
++    // Stop quietly: the cancel that caused this has its own handling.
++    kStop,
++  };
++  Action action = Action::kEnd;
++  AssistError error = AssistError::kNone;
++};
++
++// Walks the list (AutoBootstrapAttempt.#runInternal, :495-511): only a
++// bootstrap failure or a timeout advances to the next entry; after the last
++// one the attempt ends with kAllSettingsFailed. `index` is the entry that was
++// just tried and `count` the number of entries (more than index).
++AssistEntryDecision DecideAfterEntry(size_t index,
++                                     size_t count,
++                                     AssistEntryOutcome outcome);
++
++// The error of a list with no entry: kCannotDetermineCountry when the request
++// was "automatic" and Moat did not say where the user is, else
++// kNoSettingsForCountry (:483-492). `region` is a value of
++// NormalizeAssistRegion().
++AssistError ErrorForEmptyList(std::string_view region,
++                              std::string_view detected_region);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_H_
+diff --git a/chrome/browser/davidium/connection_assist_regions.cc b/chrome/browser/davidium/connection_assist_regions.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_regions.cc
+@@ -0,0 +1,124 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/connection_assist_regions.h"
++
++#include <algorithm>
++#include <memory>
++#include <utility>
++
++#include "chrome/browser/davidium/moat_json.h"
++#include "third_party/icu/source/common/unicode/locid.h"
++#include "third_party/icu/source/common/unicode/unistr.h"
++#include "third_party/icu/source/i18n/unicode/coll.h"
++
++namespace davidium {
++
++namespace {
++
++icu::Locale MakeLocale(std::string_view locale) {
++  // createCanonical() takes "en-US" and "en_US" alike.
++  return icu::Locale::createCanonical(std::string(locale).c_str());
++}
++
++std::string ToUtf8(const icu::UnicodeString& text) {
++  std::string utf8;
++  text.toUTF8String(utf8);
++  return utf8;
++}
++
++// Codes in ICU's ISO country table that are not countries (Sark, Ceuta and
++// Melilla, the Canary Islands) and that Moat has no bridges for. Tor Browser's
++// region table (mozIntl.sys.mjs) does not have them either.
++bool IsNotARegion(const char* code) {
++  for (const char* skipped : {"CQ", "EA", "IC"}) {
++    if (std::string_view(code) == skipped) {
++      return true;
++    }
++  }
++  return false;
++}
++
++std::string Lower(const char* code) {
++  std::string lower;
++  for (; *code; ++code) {
++    lower.push_back((*code >= 'A' && *code <= 'Z')
++                        ? static_cast<char>(*code - 'A' + 'a')
++                        : *code);
++  }
++  return lower;
++}
++
++}  // namespace
++
++AssistRegionList::AssistRegionList() = default;
++AssistRegionList::AssistRegionList(const AssistRegionList&) = default;
++AssistRegionList& AssistRegionList::operator=(const AssistRegionList&) =
++    default;
++AssistRegionList::AssistRegionList(AssistRegionList&&) = default;
++AssistRegionList& AssistRegionList::operator=(AssistRegionList&&) = default;
++AssistRegionList::~AssistRegionList() = default;
++
++AssistRegionList GetAssistRegions(std::string_view locale) {
++  const icu::Locale display_locale = MakeLocale(locale);
++
++  UErrorCode status = U_ZERO_ERROR;
++  std::unique_ptr<icu::Collator> collator(
++      icu::Collator::createInstance(display_locale, status));
++  if (U_FAILURE(status)) {
++    collator.reset();
++  }
++
++  struct Named {
++    AssistRegion region;
++    icu::UnicodeString name;
++  };
++  std::vector<Named> named;
++  const char* const* countries = icu::Locale::getISOCountries();
++  for (; countries && *countries; ++countries) {
++    if (IsNotARegion(*countries)) {
++      continue;
++    }
++    // An empty language gives a locale that is only a region; its display
++    // country does not depend on a language.
++    const icu::Locale region_locale("", *countries);
++    icu::UnicodeString name;
++    region_locale.getDisplayCountry(display_locale, name);
++    // ICU answers with the code when it has no name. Tor Browser lists such a
++    // region by its code too (aboutTorConnect.js, setRegionOptions()).
++    if (name.isEmpty()) {
++      name = icu::UnicodeString(*countries, -1, US_INV);
++    }
++    named.push_back({{Lower(*countries), ToUtf8(name)}, std::move(name)});
++  }
++
++  auto less = [&collator](const Named& a, const Named& b) -> bool {
++    if (collator) {
++      UErrorCode compare_status = U_ZERO_ERROR;
++      const UCollationResult result =
++          collator->compare(a.name, b.name, compare_status);
++      if (U_SUCCESS(compare_status) && result != UCOL_EQUAL) {
++        return result == UCOL_LESS;
++      }
++    } else if (a.name != b.name) {
++      return static_cast<bool>(a.name < b.name);
++    }
++    return a.region.code < b.region.code;
++  };
++  std::sort(named.begin(), named.end(), less);
++
++  AssistRegionList list;
++  list.all.reserve(named.size());
++  for (const Named& entry : named) {
++    list.all.push_back(entry.region);
++    for (const char* frequent : kMoatCountries) {
++      if (entry.region.code == frequent) {
++        list.frequent.push_back(entry.region);
++      }
++    }
++  }
++  return list;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/connection_assist_regions.h b/chrome/browser/davidium/connection_assist_regions.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_regions.h
+@@ -0,0 +1,60 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_REGIONS_H_
++#define CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_REGIONS_H_
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++// The regions of the location list of Connection Assist, with their names in
++// the language of the user interface. Needs ICU (it must have been initialized:
++// base::i18n::InitializeICU() in a test, the browser does it at start-up) and
++// nothing else, so it can be tested without building the browser.
++//
++// Tor Browser 16.0: browser/components/torconnect/content/aboutTorConnect.js
++// (:838-941, populateDelayedRegionOptions() and setRegionOptions()) and
++// TorConnectParent.sys.mjs ("torconnect:get-regions"): the "Frequently selected
++// locations" group is moat_countries.json, the "Other locations" group has
++// every region of the locale data, and both are sorted by their localized
++// name. Tor Browser lists the frequent regions in the second group as well; so
++// does this. The second group is ICU's ISO 3166 table, not Tor Browser's own
++// table: it leaves out the three codes that are no country (CQ, EA, IC), but it
++// still has a few regions (AX, PS, SJ, UM) that Tor Browser does not offer.
++// Moat answers NoSettingsForCountry for a region without bridges.
++
++namespace davidium {
++
++struct AssistRegion {
++  // A lower-case ISO 3166-1 alpha-2 code, as Moat's "country" wants it.
++  std::string code;
++  // The name in the requested language (UTF-8); the code if ICU has no name.
++  std::string name;
++};
++
++struct AssistRegionList {
++  AssistRegionList();
++  AssistRegionList(const AssistRegionList&);
++  AssistRegionList& operator=(const AssistRegionList&);
++  AssistRegionList(AssistRegionList&&);
++  AssistRegionList& operator=(AssistRegionList&&);
++  ~AssistRegionList();
++
++  // "Frequently selected locations": kMoatCountries (moat_json.h).
++  std::vector<AssistRegion> frequent;
++  // "Other locations": every ISO 3166-1 region ICU knows with a name (not CQ,
++  // EA, IC), the frequent ones included.
++  std::vector<AssistRegion> all;
++};
++
++// `locale` is a BCP 47 or ICU locale name ("en-US", "de", "pt_BR"). An unknown
++// locale gets ICU's fallback names, then English. Both lists are sorted by
++// name with the collator of `locale`; regions whose name is the same keep the
++// order of their codes.
++AssistRegionList GetAssistRegions(std::string_view locale);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CONNECTION_ASSIST_REGIONS_H_
+diff --git a/chrome/browser/davidium/connection_assist_regions_unittest.cc b/chrome/browser/davidium/connection_assist_regions_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_regions_unittest.cc
+@@ -0,0 +1,133 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/connection_assist_regions.h"
++
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/i18n/icu_util.h"
++#include "chrome/browser/davidium/moat_json.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++class ConnectionAssistRegionsTest : public testing::Test {
++ protected:
++  static void SetUpTestSuite() {
++    // icudtl.dat sits next to the test binary.
++    ASSERT_TRUE(base::i18n::InitializeICU());
++  }
++
++  static const AssistRegion* Find(const std::vector<AssistRegion>& list,
++                                  const std::string& code) {
++    for (const AssistRegion& region : list) {
++      if (region.code == code) {
++        return &region;
++      }
++    }
++    return nullptr;
++  }
++};
++
++}  // namespace
++
++TEST_F(ConnectionAssistRegionsTest, FrequentRegionsAreTheMoatCountries) {
++  const AssistRegionList list = GetAssistRegions("en-US");
++  std::set<std::string> codes;
++  for (const AssistRegion& region : list.frequent) {
++    codes.insert(region.code);
++  }
++  EXPECT_EQ(
++      (std::set<std::string>{"by", "cn", "eg", "hk", "ir", "mm", "ru", "tm"}),
++      codes);
++  EXPECT_EQ(std::size(kMoatCountries), list.frequent.size());
++}
++
++TEST_F(ConnectionAssistRegionsTest, FrequentRegionsAreSortedByName) {
++  const AssistRegionList list = GetAssistRegions("en-US");
++  std::vector<std::string> names;
++  for (const AssistRegion& region : list.frequent) {
++    names.push_back(region.name);
++  }
++  // Belarus, China, Egypt, Hong Kong, Iran, Myanmar, Russia, Turkmenistan.
++  ASSERT_EQ(8u, names.size());
++  EXPECT_EQ("Belarus", names.front());
++  EXPECT_EQ("Turkmenistan", names.back());
++  EXPECT_EQ("Russia", names[6]);
++}
++
++TEST_F(ConnectionAssistRegionsTest, EveryRegionIsListedWithALowerCaseCode) {
++  const AssistRegionList list = GetAssistRegions("en-US");
++  EXPECT_GT(list.all.size(), 200u);
++  std::set<std::string> seen;
++  for (const AssistRegion& region : list.all) {
++    ASSERT_EQ(2u, region.code.size());
++    EXPECT_TRUE(region.code[0] >= 'a' && region.code[0] <= 'z') << region.code;
++    EXPECT_TRUE(region.code[1] >= 'a' && region.code[1] <= 'z') << region.code;
++    EXPECT_FALSE(region.name.empty()) << region.code;
++    EXPECT_TRUE(seen.insert(region.code).second) << region.code;
++  }
++  // The frequent regions are in the full list too, as in Tor Browser.
++  for (const AssistRegion& region : list.frequent) {
++    EXPECT_TRUE(Find(list.all, region.code)) << region.code;
++  }
++}
++
++TEST_F(ConnectionAssistRegionsTest, CodesThatAreNoCountryAreLeftOut) {
++  const AssistRegionList list = GetAssistRegions("en-US");
++  for (const char* code : {"cq", "ea", "ic"}) {
++    EXPECT_FALSE(Find(list.all, code)) << code;
++  }
++  EXPECT_TRUE(Find(list.all, "de"));
++}
++
++TEST_F(ConnectionAssistRegionsTest, NamesAreInTheLanguageRequested) {
++  const AssistRegionList english = GetAssistRegions("en-US");
++  const AssistRegionList german = GetAssistRegions("de");
++  ASSERT_TRUE(Find(english.all, "de"));
++  ASSERT_TRUE(Find(german.all, "de"));
++  EXPECT_EQ("Germany", Find(english.all, "de")->name);
++  EXPECT_EQ("Deutschland", Find(german.all, "de")->name);
++  EXPECT_EQ("Russland", Find(german.all, "ru")->name);
++  // An ICU style name works as well.
++  const AssistRegionList portuguese = GetAssistRegions("pt_BR");
++  ASSERT_TRUE(Find(portuguese.all, "de"));
++  EXPECT_EQ("Alemanha", Find(portuguese.all, "de")->name);
++}
++
++TEST_F(ConnectionAssistRegionsTest, ListsAreSortedByLocalizedName) {
++  // "Åland Islands" comes before "Albania" in English with a collator, which a
++  // comparison of the bytes would not do (U+00C5 sorts after "Z").
++  const AssistRegionList list = GetAssistRegions("en-US");
++  size_t aland = list.all.size();
++  size_t zimbabwe = list.all.size();
++  size_t albania = list.all.size();
++  for (size_t i = 0; i < list.all.size(); ++i) {
++    if (list.all[i].code == "ax") {
++      aland = i;
++    } else if (list.all[i].code == "zw") {
++      zimbabwe = i;
++    } else if (list.all[i].code == "al") {
++      albania = i;
++    }
++  }
++  ASSERT_LT(aland, list.all.size());
++  ASSERT_LT(zimbabwe, list.all.size());
++  ASSERT_LT(albania, list.all.size());
++  EXPECT_LT(aland, albania);
++  EXPECT_LT(albania, zimbabwe);
++}
++
++TEST_F(ConnectionAssistRegionsTest, UnknownLocaleFallsBackToEnglishNames) {
++  const AssistRegionList list = GetAssistRegions("xx-YY");
++  ASSERT_TRUE(Find(list.all, "de"));
++  EXPECT_EQ("Germany", Find(list.all, "de")->name);
++  EXPECT_GT(list.all.size(), 200u);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/connection_assist_unittest.cc b/chrome/browser/davidium/connection_assist_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/connection_assist_unittest.cc
+@@ -0,0 +1,601 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/connection_assist.h"
++
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++using Action = AssistEntryDecision::Action;
++
++AssistState In(AssistStage stage) {
++  AssistState state;
++  state.stage = stage;
++  return state;
++}
++
++// A state that has had Tor fail: the one a Connection Assist starts in.
++AssistState Blocked() {
++  return Transition(AssistState(), AssistEvent::TorStatus(false, true, false));
++}
++
++AssistState Begin(AssistState state, const std::string& region) {
++  return Transition(state, AssistEvent::BeginAssist(region));
++}
++
++PtConfig MakePtConfig() {
++  PtConfig config;
++  config.recommended_default = "obfs4";
++  config.bridges["obfs4"] = {"obfs4 192.0.2.1:443 AAAA cert=x iat-mode=0"};
++  config.bridges["snowflake"] = {"snowflake 192.0.2.3:80 BBBB"};
++  config.bridges["meek"] = {"meek_lite 192.0.2.2:80 CCCC url=https://a/"};
++  return config;
++}
++
++MoatBridges BuiltinEntry(const std::string& type) {
++  MoatBridges entry;
++  entry.source = MoatBridges::Source::kBuiltin;
++  entry.type = type;
++  return entry;
++}
++
++MoatBridges BridgeDbEntry(const std::string& type,
++                          std::vector<std::string> lines) {
++  MoatBridges entry;
++  entry.source = MoatBridges::Source::kBridgeDb;
++  entry.type = type;
++  entry.bridge_strings = std::move(lines);
++  return entry;
++}
++
++}  // namespace
++
++// ---- Names and regions -------------------------------------------------
++
++TEST(ConnectionAssistTest, NamesAreTorBrowsers) {
++  EXPECT_STREQ("Start", AssistStageName(AssistStage::kStart));
++  EXPECT_STREQ("Bootstrapping", AssistStageName(AssistStage::kBootstrapping));
++  EXPECT_STREQ("Offline", AssistStageName(AssistStage::kOffline));
++  EXPECT_STREQ("ChooseRegion", AssistStageName(AssistStage::kChooseRegion));
++  EXPECT_STREQ("RegionNotFound", AssistStageName(AssistStage::kRegionNotFound));
++  EXPECT_STREQ("ConfirmRegion", AssistStageName(AssistStage::kConfirmRegion));
++  EXPECT_STREQ("FinalError", AssistStageName(AssistStage::kFinalError));
++  EXPECT_STREQ("Bootstrapped", AssistStageName(AssistStage::kBootstrapped));
++  EXPECT_STREQ("", AssistErrorName(AssistError::kNone));
++  EXPECT_STREQ("Offline", AssistErrorName(AssistError::kOffline));
++  EXPECT_STREQ("BootstrapError", AssistErrorName(AssistError::kBootstrapError));
++  EXPECT_STREQ("CannotDetermineCountry",
++               AssistErrorName(AssistError::kCannotDetermineCountry));
++  EXPECT_STREQ("NoSettingsForCountry",
++               AssistErrorName(AssistError::kNoSettingsForCountry));
++  EXPECT_STREQ("AllSettingsFailed",
++               AssistErrorName(AssistError::kAllSettingsFailed));
++  EXPECT_STREQ("ExternalError", AssistErrorName(AssistError::kExternalError));
++}
++
++TEST(ConnectionAssistTest, NormalizeRegion) {
++  EXPECT_EQ("automatic", NormalizeAssistRegion("automatic"));
++  EXPECT_EQ("automatic", NormalizeAssistRegion("Automatic"));
++  EXPECT_EQ("cn", NormalizeAssistRegion("cn"));
++  EXPECT_EQ("cn", NormalizeAssistRegion("CN"));
++  // The "Select Country or Region" option has no value.
++  EXPECT_FALSE(NormalizeAssistRegion(""));
++  EXPECT_FALSE(NormalizeAssistRegion("c"));
++  EXPECT_FALSE(NormalizeAssistRegion("chn"));
++  EXPECT_FALSE(NormalizeAssistRegion("c1"));
++  EXPECT_FALSE(NormalizeAssistRegion("c n"));
++  EXPECT_FALSE(NormalizeAssistRegion("\xc3\xa9\xc3\xa9"));
++  EXPECT_FALSE(NormalizeAssistRegion("auto"));
++  EXPECT_FALSE(NormalizeAssistRegion("automatic "));
++}
++
++// ---- A normal bootstrap ---------------------------------------------------
++
++TEST(ConnectionAssistTest, StartsInStartWithTheAutomaticDefault) {
++  const AssistState state;
++  EXPECT_EQ(AssistStage::kStart, state.stage);
++  EXPECT_EQ(AssistError::kNone, state.error);
++  EXPECT_FALSE(state.potentially_blocked);
++  EXPECT_EQ("automatic", state.default_region);
++  EXPECT_TRUE(state.detected_region.empty());
++}
++
++TEST(ConnectionAssistTest, TorProgressWithoutFailureChangesNothing) {
++  const AssistState state;
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::TorStatus(false, false, false)));
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::TorStatus(false, false, true)));
++}
++
++TEST(ConnectionAssistTest, FailedBootstrapGoesToChooseRegion) {
++  const AssistState state = Blocked();
++  EXPECT_EQ(AssistStage::kChooseRegion, state.stage);
++  EXPECT_EQ(AssistError::kBootstrapError, state.error);
++  EXPECT_TRUE(state.potentially_blocked);
++}
++
++TEST(ConnectionAssistTest, FailedBootstrapWhileOfflineGoesToOffline) {
++  const AssistState state = Transition(
++      AssistState(), AssistEvent::TorStatus(false, true, /*offline=*/true));
++  EXPECT_EQ(AssistStage::kOffline, state.stage);
++  EXPECT_EQ(AssistError::kOffline, state.error);
++  // Being offline is not a sign of a block.
++  EXPECT_FALSE(state.potentially_blocked);
++}
++
++TEST(ConnectionAssistTest, OfflineStageReadsTheFailureAgainWhenOnline) {
++  AssistState state = Transition(
++      AssistState(), AssistEvent::TorStatus(false, true, /*offline=*/true));
++  // Still offline: nothing changes.
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::TorStatus(false, true, true)));
++  // The network is back and Tor has still not connected.
++  state = Transition(state, AssistEvent::TorStatus(false, true, false));
++  EXPECT_EQ(AssistStage::kChooseRegion, state.stage);
++  EXPECT_EQ(AssistError::kBootstrapError, state.error);
++  EXPECT_TRUE(state.potentially_blocked);
++}
++
++TEST(ConnectionAssistTest, TorReachingFullGoesToBootstrappedFromAnyStage) {
++  for (AssistStage stage :
++       {AssistStage::kStart, AssistStage::kBootstrapping, AssistStage::kOffline,
++        AssistStage::kChooseRegion, AssistStage::kRegionNotFound,
++        AssistStage::kConfirmRegion, AssistStage::kFinalError,
++        AssistStage::kBootstrapped}) {
++    AssistState state = In(stage);
++    state.error = AssistError::kBootstrapError;
++    state.potentially_blocked = true;
++    state.begin_stage = AssistStage::kChooseRegion;
++    state.attempt_region = "cn";
++    const AssistState done =
++        Transition(state, AssistEvent::TorStatus(true, false, false));
++    EXPECT_EQ(AssistStage::kBootstrapped, done.stage) << int(stage);
++    EXPECT_EQ(AssistError::kNone, done.error);
++    EXPECT_FALSE(done.potentially_blocked);
++    EXPECT_TRUE(done.attempt_region.empty());
++  }
++}
++
++TEST(ConnectionAssistTest, ABootstrappedTorThatRestartsStartsOver) {
++  AssistState state = In(AssistStage::kBootstrapped);
++  state = Transition(state, AssistEvent::TorStatus(false, false, false));
++  EXPECT_EQ(AssistStage::kStart, state.stage);
++  // And a failure of the new process is handled like any other.
++  state = Transition(state, AssistEvent::TorStatus(false, true, false));
++  EXPECT_EQ(AssistStage::kChooseRegion, state.stage);
++}
++
++TEST(ConnectionAssistTest, TorStatusIsIgnoredWhileAnAttemptRuns) {
++  AssistState state = Begin(Blocked(), "automatic");
++  ASSERT_EQ(AssistStage::kBootstrapping, state.stage);
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::TorStatus(false, true, false)));
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::TorStatus(false, false, true)));
++}
++
++TEST(ConnectionAssistTest, FailuresAreIgnoredInTheErrorStages) {
++  for (AssistStage stage :
++       {AssistStage::kChooseRegion, AssistStage::kRegionNotFound,
++        AssistStage::kConfirmRegion, AssistStage::kFinalError}) {
++    const AssistState state = In(stage);
++    EXPECT_EQ(state,
++              Transition(state, AssistEvent::TorStatus(false, true, false)));
++    EXPECT_EQ(state,
++              Transition(state, AssistEvent::TorStatus(false, true, true)));
++  }
++}
++
++// ---- Beginning an attempt
++// -----------------------------------------------------
++
++TEST(ConnectionAssistTest, WhereAnAttemptMayBegin) {
++  EXPECT_TRUE(CanBeginAssist(In(AssistStage::kChooseRegion), "automatic"));
++  EXPECT_TRUE(CanBeginAssist(In(AssistStage::kChooseRegion), "ru"));
++  EXPECT_FALSE(CanBeginAssist(In(AssistStage::kRegionNotFound), "automatic"));
++  EXPECT_FALSE(CanBeginAssist(In(AssistStage::kConfirmRegion), "automatic"));
++  EXPECT_FALSE(CanBeginAssist(In(AssistStage::kConfirmRegion), "AUTOMATIC"));
++  EXPECT_TRUE(CanBeginAssist(In(AssistStage::kRegionNotFound), "ru"));
++  EXPECT_TRUE(CanBeginAssist(In(AssistStage::kConfirmRegion), "ru"));
++  for (AssistStage stage :
++       {AssistStage::kStart, AssistStage::kBootstrapping, AssistStage::kOffline,
++        AssistStage::kFinalError, AssistStage::kBootstrapped}) {
++    EXPECT_FALSE(CanBeginAssist(In(stage), "automatic"));
++    EXPECT_FALSE(CanBeginAssist(In(stage), "ru"));
++  }
++  // The empty option is not a region.
++  EXPECT_FALSE(CanBeginAssist(In(AssistStage::kChooseRegion), ""));
++  EXPECT_FALSE(CanBeginAssist(In(AssistStage::kChooseRegion), "xyz"));
++}
++
++TEST(ConnectionAssistTest, LocationListOptions) {
++  EXPECT_TRUE(AssistStageOffersAutomatic(AssistStage::kChooseRegion));
++  EXPECT_FALSE(AssistStageOffersAutomatic(AssistStage::kRegionNotFound));
++  EXPECT_FALSE(AssistStageOffersAutomatic(AssistStage::kConfirmRegion));
++  EXPECT_FALSE(AssistStageOffersAutomatic(AssistStage::kStart));
++}
++
++TEST(ConnectionAssistTest, BeginMovesToBootstrappingAndRemembersTheRegion) {
++  const AssistState blocked = Blocked();
++  const AssistState state = Begin(blocked, "ru");
++  EXPECT_EQ(AssistStage::kBootstrapping, state.stage);
++  EXPECT_EQ(AssistStage::kChooseRegion, state.begin_stage);
++  EXPECT_EQ("ru", state.attempt_region);
++  EXPECT_EQ("ru", state.default_region);
++  // The error of the page is kept for the page the user returns to.
++  EXPECT_EQ(AssistError::kBootstrapError, state.error);
++  EXPECT_TRUE(state.potentially_blocked);
++}
++
++TEST(ConnectionAssistTest, BeginIsIgnoredWhereItIsNotAllowed) {
++  const AssistState state = In(AssistStage::kStart);
++  EXPECT_EQ(state, Begin(state, "automatic"));
++  const AssistState not_found = In(AssistStage::kRegionNotFound);
++  EXPECT_EQ(not_found, Begin(not_found, "automatic"));
++  // A second Begin while an attempt runs.
++  const AssistState running = Begin(Blocked(), "ru");
++  EXPECT_EQ(running, Begin(running, "cn"));
++}
++
++TEST(ConnectionAssistTest, BeginClearsTheDetectedRegion) {
++  AssistState state = In(AssistStage::kConfirmRegion);
++  state.detected_region = "de";
++  state = Begin(state, "ru");
++  EXPECT_TRUE(state.detected_region.empty());
++  EXPECT_EQ(AssistStage::kConfirmRegion, state.begin_stage);
++}
++
++// ---- The end of an attempt
++// -----------------------------------------------------
++
++TEST(ConnectionAssistTest, SuccessGoesToBootstrapped) {
++  const AssistState state = Transition(Begin(Blocked(), "automatic"),
++                                       AssistEvent::AssistSucceeded("ru"));
++  EXPECT_EQ(AssistStage::kBootstrapped, state.stage);
++  EXPECT_EQ(AssistError::kNone, state.error);
++  EXPECT_FALSE(state.potentially_blocked);
++  EXPECT_EQ("ru", state.default_region);
++  EXPECT_EQ("ru", state.detected_region);
++  EXPECT_TRUE(state.attempt_region.empty());
++}
++
++TEST(ConnectionAssistTest, SuccessWithoutADetectedRegionKeepsTheChosenOne) {
++  const AssistState state =
++      Transition(Begin(Blocked(), "cn"), AssistEvent::AssistSucceeded(""));
++  EXPECT_EQ("cn", state.default_region);
++}
++
++TEST(ConnectionAssistTest, AutomaticAttemptThatFindsACountryGoesToConfirm) {
++  for (AssistError error :
++       {AssistError::kAllSettingsFailed, AssistError::kCannotDetermineCountry,
++        AssistError::kNoSettingsForCountry}) {
++    const AssistState state = Transition(
++        Begin(Blocked(), "automatic"), AssistEvent::AssistFailed(error, "de"));
++    EXPECT_EQ(AssistStage::kConfirmRegion, state.stage);
++    EXPECT_EQ(error, state.error);
++    EXPECT_TRUE(state.potentially_blocked);
++    // The detected country is the default of the next try.
++    EXPECT_EQ("de", state.default_region);
++    EXPECT_EQ("de", state.detected_region);
++  }
++}
++
++TEST(ConnectionAssistTest, AutomaticAttemptThatFindsNoCountryGoesToNotFound) {
++  for (AssistError error :
++       {AssistError::kAllSettingsFailed, AssistError::kCannotDetermineCountry,
++        AssistError::kNoSettingsForCountry}) {
++    const AssistState state = Transition(Begin(Blocked(), "automatic"),
++                                         AssistEvent::AssistFailed(error, ""));
++    EXPECT_EQ(AssistStage::kRegionNotFound, state.stage);
++    EXPECT_EQ(error, state.error);
++    EXPECT_EQ("automatic", state.default_region);
++  }
++}
++
++TEST(ConnectionAssistTest, ExplicitRegionFailureIsFinal) {
++  for (AssistError error :
++       {AssistError::kAllSettingsFailed, AssistError::kCannotDetermineCountry,
++        AssistError::kNoSettingsForCountry}) {
++    const AssistState state = Transition(
++        Begin(Blocked(), "ru"), AssistEvent::AssistFailed(error, "ru"));
++    EXPECT_EQ(AssistStage::kFinalError, state.stage);
++    EXPECT_EQ(error, state.error);
++    EXPECT_TRUE(state.potentially_blocked);
++  }
++}
++
++TEST(ConnectionAssistTest, OtherErrorsAreFinalEvenWithAutomatic) {
++  const AssistState state =
++      Transition(Begin(Blocked(), "automatic"),
++                 AssistEvent::AssistFailed(AssistError::kExternalError, "de"));
++  EXPECT_EQ(AssistStage::kFinalError, state.stage);
++  EXPECT_EQ(AssistError::kExternalError, state.error);
++  EXPECT_EQ("de", state.default_region);
++}
++
++TEST(ConnectionAssistTest, AttemptFromConfirmOrNotFoundEndsInFinalError) {
++  for (AssistStage stage :
++       {AssistStage::kRegionNotFound, AssistStage::kConfirmRegion}) {
++    const AssistState state = Transition(
++        Begin(In(stage), "fr"),
++        AssistEvent::AssistFailed(AssistError::kAllSettingsFailed, "fr"));
++    EXPECT_EQ(AssistStage::kFinalError, state.stage) << int(stage);
++  }
++}
++
++TEST(ConnectionAssistTest, CancelReturnsToTheBeginStage) {
++  for (AssistStage stage :
++       {AssistStage::kChooseRegion, AssistStage::kRegionNotFound,
++        AssistStage::kConfirmRegion}) {
++    AssistState from = In(stage);
++    from.potentially_blocked = true;
++    from.error = AssistError::kBootstrapError;
++    const AssistState state =
++        Transition(Begin(from, "ru"), AssistEvent::AssistCancelled(""));
++    EXPECT_EQ(stage, state.stage);
++    EXPECT_EQ(AssistError::kBootstrapError, state.error);
++    EXPECT_TRUE(state.potentially_blocked);
++    EXPECT_TRUE(state.attempt_region.empty());
++    // The chosen region stays the default.
++    EXPECT_EQ("ru", state.default_region);
++  }
++}
++
++TEST(ConnectionAssistTest, CancelStillRemembersADetectedRegion) {
++  const AssistState state = Transition(Begin(Blocked(), "automatic"),
++                                       AssistEvent::AssistCancelled("ir"));
++  EXPECT_EQ(AssistStage::kChooseRegion, state.stage);
++  EXPECT_EQ("ir", state.default_region);
++}
++
++TEST(ConnectionAssistTest, EndEventsAreIgnoredOutsideAnAttempt) {
++  const AssistState state = Blocked();
++  EXPECT_EQ(state, Transition(state, AssistEvent::AssistSucceeded("ru")));
++  EXPECT_EQ(state,
++            Transition(state, AssistEvent::AssistFailed(
++                                  AssistError::kAllSettingsFailed, "ru")));
++  EXPECT_EQ(state, Transition(state, AssistEvent::AssistCancelled("ru")));
++}
++
++// ---- Choosing the region by hand --------------------------------------------
++
++TEST(ConnectionAssistTest, ChooseRegionNeedsAFailure) {
++  const AssistState start;
++  EXPECT_EQ(start, Transition(start, AssistEvent::ChooseRegion()));
++}
++
++TEST(ConnectionAssistTest, ChooseRegionFromTheOtherStages) {
++  for (AssistStage stage :
++       {AssistStage::kStart, AssistStage::kOffline, AssistStage::kFinalError,
++        AssistStage::kRegionNotFound, AssistStage::kConfirmRegion}) {
++    AssistState from = In(stage);
++    from.potentially_blocked = true;
++    from.error = AssistError::kAllSettingsFailed;
++    const AssistState state = Transition(from, AssistEvent::ChooseRegion());
++    EXPECT_EQ(AssistStage::kChooseRegion, state.stage) << int(stage);
++    EXPECT_EQ(AssistError::kAllSettingsFailed, state.error);
++  }
++  // From the Start stage after a reset the page needs an error to show.
++  AssistState reset = In(AssistStage::kStart);
++  reset.potentially_blocked = true;
++  EXPECT_EQ(AssistError::kBootstrapError,
++            Transition(reset, AssistEvent::ChooseRegion()).error);
++  // Offline's own error is not what the page shows.
++  AssistState offline = In(AssistStage::kOffline);
++  offline.potentially_blocked = true;
++  offline.error = AssistError::kOffline;
++  EXPECT_EQ(AssistError::kBootstrapError,
++            Transition(offline, AssistEvent::ChooseRegion()).error);
++}
++
++TEST(ConnectionAssistTest, ChooseRegionIsRefusedWhenBootstrappedOrRunning) {
++  AssistState bootstrapped = In(AssistStage::kBootstrapped);
++  bootstrapped.potentially_blocked = true;
++  EXPECT_EQ(bootstrapped,
++            Transition(bootstrapped, AssistEvent::ChooseRegion()));
++  const AssistState running = Begin(Blocked(), "ru");
++  EXPECT_EQ(running, Transition(running, AssistEvent::ChooseRegion()));
++}
++
++// ---- Changed settings
++// ---------------------------------------------------------
++
++TEST(ConnectionAssistTest, ChangedSettingsResetToStart) {
++  for (AssistStage stage :
++       {AssistStage::kBootstrapping, AssistStage::kOffline,
++        AssistStage::kChooseRegion, AssistStage::kRegionNotFound,
++        AssistStage::kConfirmRegion, AssistStage::kFinalError}) {
++    AssistState from = In(stage);
++    from.potentially_blocked = true;
++    from.error = AssistError::kAllSettingsFailed;
++    from.default_region = "ru";
++    from.begin_stage = AssistStage::kChooseRegion;
++    from.attempt_region = "ru";
++    const AssistState state = Transition(from, AssistEvent::SettingsChanged());
++    EXPECT_EQ(AssistStage::kStart, state.stage) << int(stage);
++    EXPECT_EQ(AssistError::kNone, state.error);
++    EXPECT_TRUE(state.attempt_region.empty());
++    // The region stays and so does the flag the banner needs.
++    EXPECT_EQ("ru", state.default_region);
++    EXPECT_TRUE(state.potentially_blocked);
++  }
++}
++
++TEST(ConnectionAssistTest, ChangedSettingsDoNotLeaveBootstrapped) {
++  const AssistState bootstrapped = In(AssistStage::kBootstrapped);
++  EXPECT_EQ(bootstrapped,
++            Transition(bootstrapped, AssistEvent::SettingsChanged()));
++  const AssistState start;
++  EXPECT_EQ(start, Transition(start, AssistEvent::SettingsChanged()));
++}
++
++TEST(ConnectionAssistTest, AFailureAfterAResetGoesBackToChooseRegion) {
++  AssistState state = Begin(Blocked(), "ru");
++  state = Transition(state, AssistEvent::SettingsChanged());
++  ASSERT_EQ(AssistStage::kStart, state.stage);
++  state = Transition(state, AssistEvent::TorStatus(false, true, false));
++  EXPECT_EQ(AssistStage::kChooseRegion, state.stage);
++  EXPECT_EQ("ru", state.default_region);
++}
++
++// ---- Bridge types and the list -------------------------------------------
++
++TEST(ConnectionAssistTest, BuiltinTypesComeFromPtConfigRecommendedFirst) {
++  EXPECT_EQ((std::vector<std::string>{"obfs4", "meek", "snowflake"}),
++            AssistBuiltinTypes(MakePtConfig()));
++
++  PtConfig config = MakePtConfig();
++  config.recommended_default = "snowflake";
++  EXPECT_EQ((std::vector<std::string>{"snowflake", "obfs4", "meek"}),
++            AssistBuiltinTypes(config));
++}
++
++TEST(ConnectionAssistTest, BuiltinTypesLeaveOutWhatHasNoLines) {
++  PtConfig config = MakePtConfig();
++  config.bridges["meek"].clear();
++  config.bridges["webtunnel"] = {"webtunnel 192.0.2.9:443 DDDD"};
++  EXPECT_EQ((std::vector<std::string>{"obfs4", "snowflake"}),
++            AssistBuiltinTypes(config));
++  config.bridges.erase("obfs4");
++  // The recommended one is missing: the rest keep their order.
++  EXPECT_EQ((std::vector<std::string>{"snowflake"}),
++            AssistBuiltinTypes(config));
++  EXPECT_TRUE(AssistBuiltinTypes(PtConfig()).empty());
++}
++
++TEST(ConnectionAssistTest, MoatTransportsAreTheTypesAndVanilla) {
++  EXPECT_EQ((std::vector<std::string>{"obfs4", "meek", "snowflake", "vanilla"}),
++            AssistMoatTransports({"obfs4", "meek", "snowflake"}));
++  EXPECT_EQ((std::vector<std::string>{"vanilla"}), AssistMoatTransports({}));
++}
++
++TEST(ConnectionAssistTest, PlanTurnsEntriesIntoBridgeSettings) {
++  const std::vector<std::string> types = {"obfs4", "meek", "snowflake"};
++  const std::vector<MoatBridges> entries = {
++      BuiltinEntry("snowflake"),
++      BridgeDbEntry("obfs4", {"obfs4 192.0.2.1:443 "
++                              "0123456789ABCDEF0123456789ABCDEF01234567 "
++                              "cert=abc iat-mode=0",
++                              "obfs4 192.0.2.2:443 "
++                              "0123456789ABCDEF0123456789ABCDEF01234568 "
++                              "cert=def iat-mode=0"}),
++      BridgeDbEntry("vanilla", {"192.0.2.3:9001"}),
++  };
++  size_t skipped = 99;
++  const std::vector<BridgeSettings> plan =
++      PlanAssistEntries(entries, types, &skipped);
++  ASSERT_EQ(3u, plan.size());
++  EXPECT_EQ(0u, skipped);
++
++  EXPECT_TRUE(plan[0].enabled);
++  EXPECT_EQ(kBridgeSourceBuiltin, plan[0].source);
++  EXPECT_EQ("snowflake", plan[0].builtin_type);
++  EXPECT_TRUE(plan[0].custom_lines.empty());
++
++  EXPECT_TRUE(plan[1].enabled);
++  EXPECT_EQ(kBridgeSourceRequested, plan[1].source);
++  EXPECT_EQ(
++      "obfs4 192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567 "
++      "cert=abc iat-mode=0\n"
++      "obfs4 192.0.2.2:443 0123456789ABCDEF0123456789ABCDEF01234568 "
++      "cert=def iat-mode=0",
++      plan[1].custom_lines);
++
++  // A bare line of the vanilla type is a bridge line without a transport.
++  EXPECT_EQ(kBridgeSourceRequested, plan[2].source);
++  EXPECT_EQ("192.0.2.3:9001", plan[2].custom_lines);
++}
++
++TEST(ConnectionAssistTest, PlanSkipsBuiltinTypesThatPtConfigLacks) {
++  const std::vector<MoatBridges> entries = {
++      BuiltinEntry("webtunnel"), BuiltinEntry("obfs4"), BuiltinEntry("")};
++  size_t skipped = 0;
++  const std::vector<BridgeSettings> plan =
++      PlanAssistEntries(entries, {"obfs4"}, &skipped);
++  ASSERT_EQ(1u, plan.size());
++  EXPECT_EQ("obfs4", plan[0].builtin_type);
++  EXPECT_EQ(2u, skipped);
++}
++
++TEST(ConnectionAssistTest, PlanSkipsEntriesWhoseLinesAreNotUsable) {
++  const std::vector<MoatBridges> entries = {
++      BridgeDbEntry("obfs4", {}),
++      BridgeDbEntry("obfs4", {"this is not a bridge line"}),
++      BridgeDbEntry("vanilla", {"192.0.2.3:9001"}),
++  };
++  size_t skipped = 0;
++  const std::vector<BridgeSettings> plan =
++      PlanAssistEntries(entries, {"obfs4"}, &skipped);
++  ASSERT_EQ(1u, plan.size());
++  EXPECT_EQ("192.0.2.3:9001", plan[0].custom_lines);
++  EXPECT_EQ(2u, skipped);
++}
++
++TEST(ConnectionAssistTest, PlanOfNothingIsEmpty) {
++  EXPECT_TRUE(PlanAssistEntries({}, {"obfs4"}).empty());
++  EXPECT_TRUE(PlanAssistEntries({BuiltinEntry("meek")}, {}).empty());
++}
++
++// ---- Walking the list ------------------------------------------------------
++
++TEST(ConnectionAssistTest, SuccessEndsTheWalk) {
++  const AssistEntryDecision decision =
++      DecideAfterEntry(1, 3, AssistEntryOutcome::kBootstrapped);
++  EXPECT_EQ(Action::kSucceeded, decision.action);
++}
++
++TEST(ConnectionAssistTest, OnlyAFailureOrATimeoutAdvances) {
++  for (AssistEntryOutcome outcome :
++       {AssistEntryOutcome::kBootstrapFailed, AssistEntryOutcome::kNotTried}) {
++    const AssistEntryDecision decision = DecideAfterEntry(0, 3, outcome);
++    EXPECT_EQ(Action::kNextEntry, decision.action);
++    EXPECT_EQ(AssistEntryDecision::Action::kNextEntry,
++              DecideAfterEntry(1, 3, outcome).action);
++  }
++}
++
++TEST(ConnectionAssistTest, AfterTheLastEntryAllSettingsFailed) {
++  for (AssistEntryOutcome outcome :
++       {AssistEntryOutcome::kBootstrapFailed, AssistEntryOutcome::kNotTried}) {
++    const AssistEntryDecision decision = DecideAfterEntry(2, 3, outcome);
++    EXPECT_EQ(Action::kEnd, decision.action);
++    EXPECT_EQ(AssistError::kAllSettingsFailed, decision.error);
++  }
++  EXPECT_EQ(
++      Action::kEnd,
++      DecideAfterEntry(0, 1, AssistEntryOutcome::kBootstrapFailed).action);
++}
++
++TEST(ConnectionAssistTest, AnyOtherErrorEndsTheAttempt) {
++  const AssistEntryDecision first =
++      DecideAfterEntry(0, 3, AssistEntryOutcome::kOtherError);
++  EXPECT_EQ(Action::kEnd, first.action);
++  EXPECT_EQ(AssistError::kExternalError, first.error);
++  // Also in the middle: the other entries are not tried.
++  EXPECT_EQ(Action::kEnd,
++            DecideAfterEntry(1, 3, AssistEntryOutcome::kOtherError).action);
++}
++
++TEST(ConnectionAssistTest, CancelStopsQuietly) {
++  EXPECT_EQ(Action::kStop,
++            DecideAfterEntry(0, 3, AssistEntryOutcome::kCancelled).action);
++}
++
++TEST(ConnectionAssistTest, EmptyListErrors) {
++  EXPECT_EQ(AssistError::kCannotDetermineCountry,
++            ErrorForEmptyList("automatic", ""));
++  EXPECT_EQ(AssistError::kNoSettingsForCountry,
++            ErrorForEmptyList("automatic", "de"));
++  EXPECT_EQ(AssistError::kNoSettingsForCountry, ErrorForEmptyList("ru", ""));
++  EXPECT_EQ(AssistError::kNoSettingsForCountry, ErrorForEmptyList("ru", "ru"));
++}
++
++}  // namespace davidium

@@ -31,10 +31,10 @@ At start-up the browser changes its own command line (`davidium::ApplyEarlyStart
 * removes `--no-proxy-server`, `--proxy-auto-detect`, `--proxy-pac-url` and `--proxy-bypass-list`,
 * sets `--proxy-server=socks5://127.0.0.1:<port>`, `--proxy-bypass-list=<-loopback>` and `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"`,
 * adds `--davidium-lock-proxy` (see above),
-* adds `--disable-quic` and `--disable-gpu-shader-disk-cache`,
-* adds the `--disable-blink-features` and `--enable-features=RemoveClientHints` values that hide web APIs (see [design.md](design.md#fingerprinting)).
+* adds `--disable-quic`, `--disable-gpu-shader-disk-cache` and `--disable-search-engine-collection` (see below),
+* adds the `--disable-blink-features` and `--enable-features=RemoveClientHints` values that hide web APIs (see [design.md](design.md#fingerprinting)), and `--disable-features=CompressionDictionaryTransport` (see [design.md](design.md#referrers-and-requests-that-pages-cause)).
 
-The bypass list `<-loopback>` removes Chromium's implicit rules that send `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16` and `fe80::/10` direct. In Tor mode those addresses go through Tor like any other, so local services are not reachable from web pages, as in Tor Browser. So `--proxy-server` and `--proxy-bypass-list` have no effect in Tor mode. In direct mode the browser adds `--no-proxy-server`, removes `--davidium-lock-proxy` and leaves the other proxy switches as given, and loopback is reachable as usual. `--disable-quic` and `--disable-gpu-shader-disk-cache` are added in direct mode too. In direct mode it also adds `OnionPotentiallyTrustworthy` to `--disable-features` (see below).
+The bypass list `<-loopback>` removes Chromium's implicit rules that send `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, `169.254.0.0/16` and `fe80::/10` direct. In Tor mode those addresses go through Tor like any other, so local services are not reachable from web pages, as in Tor Browser. So `--proxy-server` and `--proxy-bypass-list` have no effect in Tor mode. In direct mode the browser adds `--no-proxy-server`, removes `--davidium-lock-proxy` and leaves the other proxy switches as given, and loopback is reachable as usual. `--disable-quic`, `--disable-gpu-shader-disk-cache`, `--disable-search-engine-collection` and the fingerprinting values (including `CompressionDictionaryTransport` in `--disable-features`) are added in direct mode too. In direct mode it also adds `OnionPotentiallyTrustworthy` to `--disable-features` (see below).
 
 The ungoogled-chromium default for `--webrtc-ip-handling-policy` is `disable_non_proxied_udp`.
 
@@ -62,7 +62,7 @@ HEVC (H.265) has no switch or feature. It is off by the GN argument `enable_hevc
 |--------|-------------|
 | `--disable-beforeunload` | Disables JavaScript dialog boxes triggered by `beforeunload`. |
 | `--disable-grease-tls` | Disables GREASE for TLS. Together with `--http-accept-header` it makes the browser look more like Tor Browser. See [ungoogled-chromium issue 783](https://github.com/ungoogled-software/ungoogled-chromium/issues/783). |
-| `--disable-search-engine-collection` | Disables automatic search engine scraping from web pages. |
+| `--disable-search-engine-collection` | Disables automatic search engine scraping from web pages. davidium adds it to its own command line at every start, in Tor mode and in direct mode (`tor-browser-parity-9-opensearch.patch`): the page's OpenSearch description is then never downloaded, no add-search-engine offer appears and no keyword is made from a visit. |
 | `--extension-mime-request-handling` | Changes how extension MIME types (CRX and user scripts) are handled. Acceptable values are `download-as-regular-file` and `always-prompt-for-install`. Leave unset for the normal behavior. |
 | `--fingerprinting-canvas-image-data-noise` | (Bromite feature, flag added by ungoogled-chromium.) Fingerprinting deception for canvas image data read through JavaScript: at most 10 pixels are slightly changed. |
 | `--fingerprinting-canvas-measuretext-noise` | (Same.) Scales the output of `Canvas::measureText()` with a random factor in the range -0.0003% to 0.0003%, recomputed on every document initialization. |
@@ -104,7 +104,7 @@ Feature flags are passed as values of `--enable-features`. Several can be given 
 
 | Feature | Description |
 |---------|-------------|
-| `MinimalReferrers` | Removes all cross-origin referrers and reduces same-origin referrers to the origin. Has lower precedence than `NoCrossOriginReferrers`. |
+| `MinimalReferrers` | Removes all cross-origin referrers and reduces same-origin referrers to the origin. Has lower precedence than `NoCrossOriginReferrers`. davidium does not turn it on, but it already trims every cross-origin referrer to the origin without it (see [design.md](design.md#referrers-and-requests-that-pages-cause)). |
 | `NoCrossOriginReferrers` | Removes all cross-origin referrers. Has lower precedence than `NoReferrers`. |
 | `NoReferrers` | Removes all referrers. |
 | `ReducedSystemInfo` | Reduces the system information that headers and JavaScript give out, and makes `hardwareConcurrency` report two cores. |

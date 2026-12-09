@@ -185,3 +185,7 @@ davidium/tor-browser-parity-9-manifest.patch
 davidium/tor-browser-parity-9-opensearch.patch
 davidium/tor-browser-parity-9-api-keys.patch
 davidium/tor-browser-parity-9-link-prefetch.patch
+davidium/connection-assist-core.patch
+davidium/connection-assist-controller.patch
+davidium/connection-assist-ui-home.patch
+davidium/connection-assist-ui-settings.patch

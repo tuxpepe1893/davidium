@@ -1,0 +1,1650 @@
+# Settings: Connection Assist banner and panel, and Tor bootstrap phase in words
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -4060,6 +4060,127 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED" desc="Shown when the bridges that were requested could not be saved.">
+         The requested bridges could not be saved.
+       </message>
++      <!-- davidium: Connection Assist (the banner and dialog of the Connection settings). The English words are Tor Browser 16.0's (branch tor-browser-153.9.0esr-16.0-1; toolkit/torbutton/chrome/locale/en-US/torConnect.properties, which toolkit/modules/TorStrings.sys.mjs torConnect() reads, and toolkit/locales/en-US/toolkit/global/tor-browser.ftl; MPL-2.0) with "Tor Browser" replaced by the product name. The strings with no "Wording from Tor Browser" are davidium's own. -->
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_BANNER" desc="Banner in the Connection settings, shown when Tor could not connect to the Tor network. The characters %S stand for the link to Connection Assist and are replaced by the link text; they must stay. Wording from Tor Browser's tor-bridges-connection-assist-message (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> could not connect to the Tor network. You may want to change your bridge settings below, or use %S to find bridges for you.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_LINK" desc="Text of the link in the banner that opens Connection Assist, and title of its dialog. Connection Assist is a feature of Tor Browser that finds bridges for the user, so its name stays the same.">
++        Connection Assist
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_OFFLINE_HEADING" desc="Heading of Connection Assist when the computer has no network connection. Wording from Tor Browser's noInternet (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> couldn’t reach the Internet
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_OFFLINE_DESC" desc="Explains the heading of Connection Assist when the computer has no network connection. Wording from Tor Browser's noInternetDescription (MPL-2.0).">
++        This could be due to a connection issue rather than Tor being blocked. Check your Internet connection, proxy and firewall settings before trying again.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CHOOSE_HEADING" desc="Heading of Connection Assist when Tor could not connect. Wording from Tor Browser's couldNotConnect (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> could not connect to Tor
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CHOOSE_DESC" desc="Explains Connection Assist when Tor could not connect. The characters %S stand for the link &quot;configure your connection&quot; and are replaced by it; they must stay. Wording from Tor Browser's assistDescription (MPL-2.0).">
++        If Tor is blocked in your location, trying a bridge may help. Connection assist can choose one for you using your location, or you can %S manually instead.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIGURE_LINK" desc="Text of the link in the Connection Assist explanations that leads to the bridge settings. It fills the place of %S in the sentence. Wording from Tor Browser's configureConnection (MPL-2.0).">
++        configure your connection
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_TRYING_HEADING" desc="Heading of Connection Assist while it tries a bridge. Wording from Tor Browser's tryingBridge (MPL-2.0).">
++        Trying a bridge…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_TRYING_AGAIN_HEADING" desc="Heading of Connection Assist while it tries a bridge for the second time, after the user chose a location. Wording from Tor Browser's tryingBridgeAgain (MPL-2.0).">
++        Trying one more time…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_NOT_FOUND_HEADING" desc="Heading of Connection Assist when it could not find out where the user is. Wording from Tor Browser's errorLocation (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> couldn’t locate you
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_NOT_FOUND_DESC" desc="Explains why Connection Assist asks the user for a location. The characters %S stand for the link &quot;configure your connection&quot; and are replaced by it; they must stay. Wording from Tor Browser's errorLocationDescription (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> needs to know your location in order to choose the right bridge for you. If you’d rather not share your location, %S manually instead.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIRM_HEADING" desc="Heading of Connection Assist when no bridge worked for the location it found. Wording from Tor Browser's isLocationCorrect (MPL-2.0).">
++        Are these location settings correct?
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIRM_DESC" desc="Explains Connection Assist when no bridge worked for the location it found. The characters %S stand for the link &quot;configure your connection&quot; and are replaced by it; they must stay. Wording from Tor Browser's isLocationCorrectDescription (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> still couldn’t connect to Tor. Please check your location settings are correct and try again, or %S instead.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_FINAL_HEADING" desc="Heading of Connection Assist when it could not make Tor connect. Wording from Tor Browser's finalError (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> still cannot connect
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_FINAL_DESC" desc="Explains Connection Assist when it could not make Tor connect. Wording from Tor Browser's finalErrorDescription (MPL-2.0).">
++        Despite its best efforts, connection assist was not able to connect to Tor. Try troubleshooting your connection and adding a bridge manually instead.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONNECTED_HEADING" desc="Heading of Connection Assist when Tor has connected to the Tor network. Wording from Tor Browser's bootstrapStatus.done in torlauncher.properties and TorStrings.sys.mjs (MPL-2.0).">
++        Connected to the Tor network!
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_LOCATION_LABEL" desc="Label of the list of locations in Connection Assist. Wording from Tor Browser's unblockInternetIn (MPL-2.0).">
++        Unblock the Internet in
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_AUTOMATIC" desc="First option of the list of locations in Connection Assist: find the location automatically. Wording from Tor Browser's automatic (MPL-2.0).">
++        Automatic
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_SELECT" desc="First option of the list of locations in Connection Assist when the user must pick one. Wording from Tor Browser's selectCountryRegion (MPL-2.0).">
++        Select Country or Region
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGIONS_FREQUENT" desc="Heading of the group of locations that are chosen most often, in the list of locations of Connection Assist. Wording from Tor Browser's frequentLocations (MPL-2.0).">
++        Frequently selected locations
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_REGIONS_OTHER" desc="Heading of the group of all other locations, in the list of locations of Connection Assist. Wording from Tor Browser's otherLocations (MPL-2.0).">
++        Other locations
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_TRY" desc="Button of Connection Assist that asks for a bridge for the chosen location. Wording from Tor Browser's tryBridge (MPL-2.0).">
++        Try a Bridge
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_TRY_AGAIN" desc="Button of Connection Assist that tries again with the location the user chose. Wording from Tor Browser's tryAgain (MPL-2.0).">
++        Try Again
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_CONFIGURE" desc="Button of Connection Assist that leads to the bridge settings. Wording from Tor Browser's torConfigure (MPL-2.0).">
++        Configure Connection…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_RESTART" desc="Button of Connection Assist that restarts the browser. Wording from Tor Browser's restartTorBrowser (MPL-2.0).">
++        Restart <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph>
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_OFFLINE" desc="Reason given by Connection Assist: there is no network connection. Wording from Tor Browser's offline (MPL-2.0).">
++        Internet not reachable
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_BOOTSTRAP" desc="Reason given by Connection Assist: Tor could not connect and it is not known at which step. Wording from Tor Browser's torBootstrapFailed (MPL-2.0).">
++        Tor failed to establish a Tor network connection.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_BOOTSTRAP_DETAILS" desc="Reason given by Connection Assist: Tor could not connect. The first part is the step that failed (for example Connecting to bridge) and the second the reason (for example connection timeout). Wording from Tor Browser's tor_bootstrap_failed_details (MPL-2.0).">
++        <ph name="STEP">$1<ex>Connecting to bridge</ex></ph> failed (<ph name="REASON">$2<ex>connection timeout</ex></ph>).
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_NO_COUNTRY" desc="Reason given by Connection Assist: the Tor Project service could not tell where the user is. Wording from Tor Browser's cannotDetermineCountry (MPL-2.0).">
++        Unable to determine user country
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_NO_SETTINGS" desc="Reason given by Connection Assist: the Tor Project service has no bridges for the location. Wording from Tor Browser's noSettingsForCountry (MPL-2.0).">
++        No settings available for your location
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_ALL_FAILED" desc="Reason given by Connection Assist: Tor could not connect with any of the bridges it tried. Wording from Tor Browser's autoBootstrappingAllFailed (MPL-2.0).">
++        None of the configurations we tried worked
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_PT_CONFIG" desc="Reason given by Connection Assist: the list of bridge types of this installation could not be read.">
++        The list of bridge types that this installation can use could not be read.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_TOR_FAILED" desc="Reason given by Connection Assist: Tor could not be started with the bridge that was tried.">
++        Tor could not be started with the bridge that was tried.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_COMMIT_FAILED" desc="Reason given by Connection Assist: Tor connected with a bridge, but the bridge could not be kept.">
++        Tor connected, but the bridge that worked could not be kept.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_GENERIC" desc="Reason given by Connection Assist when something went wrong that the other messages do not describe.">
++        Something went wrong. Try again, or add a bridge manually instead.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_UNAVAILABLE" desc="Shown by Connection Assist when it cannot be started: the browser does not run its own Tor, or is shutting down.">
++        Connection Assist cannot be started now.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_LOOKING_UP" desc="Shown while Connection Assist asks the Tor Project for bridges, before Tor tries the first one.">
++        Asking the Tor Project for bridges…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_ENTRY" desc="Shown while Connection Assist tries bridges: which one of the bridges it got is tried now. For example: Bridge 2 of 5.">
++        Bridge <ph name="NUMBER">$1<ex>2</ex></ph> of <ph name="COUNT">$2<ex>5</ex></ph>
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_SAVED" desc="Shown after Connection Assist made Tor connect with a bridge and kept it. The setting named is the switch Use a bridge in the Connection settings.">
++        The bridge that worked was saved. “Use a bridge” is now on in the Connection settings.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_NOT_SAVED" desc="Shown after Connection Assist made Tor connect with a bridge, but the bridge could not be saved.">
++        The bridge that worked could not be saved. Tor keeps using it until the browser is restarted.
++      </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_PROXY_LABEL" desc="Label of the switch that makes Tor connect to the Tor network through a proxy server.">
+         Connect to Tor through a proxy
+       </message>
+diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
+--- a/chrome/browser/resources/settings/system_page/system_page.css
++++ b/chrome/browser/resources/settings/system_page/system_page.css
+@@ -54,3 +54,21 @@
+ .davidium-selectable {
+   user-select: text;
+ }
++
++/* Connection Assist: the banner of the Connection settings, and the dialog. */
++.davidium-assist-banner {
++  border-inline-start: 4px solid var(--google-yellow-700);
++}
++
++.davidium-assist-form {
++  align-items: center;
++  display: flex;
++  gap: 12px;
++  margin-top: 16px;
++}
++
++#davidiumAssistProgress {
++  display: block;
++  margin: 16px 0 8px;
++  width: 100%;
++}
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -92,6 +92,25 @@ export function getHtml(this: SettingsSystemPageElement) {
+       ` : ''}
+     </div>
+   </div>
++  ${this.davidiumAssistBannerShown_() ? html`
++    <!-- Connection Assist (Tor Browser's tor-connection-assist-banner). The
++         link opens the dialog below. -->
++    <div class="cr-row davidium-assist-banner" id="davidiumAssistBanner"
++        role="region" aria-label="$i18n{davidiumAssistLink}">
++      <div class="flex cr-row-text">
++        ${this.davidiumAssistBannerParts_()[0]}<a id="davidiumAssistLink"
++            href="#" @click="${this.onDavidiumAssistLinkClick_}">
++          $i18n{davidiumAssistLink}</a>${this.davidiumAssistBannerParts_()[1]}
++      </div>
++    </div>
++  ` : ''}
++  ${this.davidiumAssistDone_ ? html`
++    <div class="cr-row" id="davidiumAssistDone" role="status">
++      <div class="flex cr-row-text secondary">
++        ${this.davidiumAssistDoneText_()}
++      </div>
++    </div>
++  ` : ''}
+   <div class="cr-row">
+     <div class="flex cr-row-text">
+       <div id="davidiumBridgesLabel">$i18n{davidiumBridgesLabel}</div>
+@@ -495,6 +514,133 @@ export function getHtml(this: SettingsSystemPageElement) {
+       ` : ''}
+     </div>
+   </cr-dialog>
++  <!-- Connection Assist (Tor Browser's about:torconnect). One page per stage;
++       an attempt only ever starts from "Try a Bridge" / "Try Again", after the
++       notice that the request to the Tor Project goes outside Tor. -->
++  <cr-dialog id="davidiumAssistDialog" close-text="$i18n{close}"
++      @close="${this.onDavidiumAssistDialogClose_}">
++    <div slot="title" id="davidiumAssistHeading">
++      ${this.davidiumAssistHeading_()}
++    </div>
++    <div slot="body">
++      ${this.davidiumAssistNotice_ ? html`
++        <div id="davidiumAssistNotice">$i18n{davidiumMoatNotice}</div>
++      ` : html`
++        <p id="davidiumAssistDescription">
++          ${this.davidiumAssistDescription_().before}${this.davidiumAssistDescription_().link ? html`<a id="davidiumAssistConfigure" href="#"
++              @click="${this.onDavidiumAssistConfigureClick_}">$i18n{davidiumAssistConfigureLink}</a>` : ''}${this.davidiumAssistDescription_().after}
++        </p>
++        ${this.davidiumAssistLine_() ? html`
++          <div id="davidiumAssistLine" class="${this.davidiumAssist_?.stage ===
++              'Bootstrapping' ? 'secondary' : 'davidium-error'}" role="status">
++            ${this.davidiumAssistLine_()}
++          </div>
++        ` : ''}
++        ${this.davidiumAssist_?.stage === 'Bootstrapping' ? html`
++          <progress id="davidiumAssistProgress" max="100"
++              .value="${this.davidiumAssistProgress_()}"
++              aria-label="${this.davidiumAssistLine_()}"></progress>
++          ${this.davidiumAssistEntryText_() ? html`
++            <div id="davidiumAssistEntry" class="secondary">
++              ${this.davidiumAssistEntryText_()}
++            </div>
++          ` : ''}
++        ` : ''}
++        ${this.davidiumAssistFormShown_() ? html`
++          <div class="davidium-assist-form">
++            <label id="davidiumAssistLocationLabel" for="davidiumAssistRegion"
++                class="${this.davidiumAssist_?.stage === 'ChooseRegion' ?
++                    '' : 'davidium-error'}">
++              $i18n{davidiumAssistLocationLabel}
++            </label>
++            <select id="davidiumAssistRegion" class="md-select"
++                ?disabled="${this.davidiumAssistBusy_}"
++                @change="${this.onDavidiumAssistRegionChange_}">
++              <option value="${this.davidiumAssistFirstOption_().value}"
++                  .selected="${this.davidiumAssistRegionValue_() ===
++                      this.davidiumAssistFirstOption_().value}">
++                ${this.davidiumAssistFirstOption_().label}
++              </option>
++              <optgroup label="$i18n{davidiumAssistRegionsFrequent}">
++                ${this.davidiumAssistFrequent_().map(region => html`
++                  <option value="${region.code}"
++                      .selected="${this.davidiumAssistRegionValue_() ===
++                          region.code}">
++                    ${region.name}
++                  </option>
++                `)}
++              </optgroup>
++              <optgroup label="$i18n{davidiumAssistRegionsOther}">
++                ${this.davidiumAssistOther_().map(region => html`
++                  <option value="${region.code}"
++                      .selected="${this.davidiumAssistRegionValue_() ===
++                          region.code &&
++                          !this.davidiumAssistIsFrequent_(region.code)}">
++                    ${region.name}
++                  </option>
++                `)}
++              </optgroup>
++            </select>
++          </div>
++        ` : ''}
++        ${this.davidiumAssistErrorMessage_() ? html`
++          <div id="davidiumAssistStartError" class="davidium-error"
++              role="alert">
++            ${this.davidiumAssistErrorMessage_()}
++          </div>
++        ` : ''}
++      `}
++    </div>
++    <div slot="button-container">
++      ${this.davidiumAssistNotice_ ? html`
++        <cr-button id="davidiumAssistNoticeBack" class="cancel-button"
++            @click="${this.onDavidiumAssistNoticeBackClick_}">
++          $i18n{cancel}
++        </cr-button>
++        <cr-button id="davidiumAssistNoticeAccept" class="action-button"
++            ?disabled="${this.davidiumAssistBusy_ ||
++                !this.davidiumAssistNoticeReady_}"
++            @click="${this.onDavidiumAssistNoticeAcceptClick_}">
++          $i18n{davidiumMoatButtonAccept}
++        </cr-button>
++      ` : html`
++        ${this.davidiumAssist_?.stage === 'Bootstrapping' ? html`
++          <cr-button id="davidiumAssistCancel" class="cancel-button"
++              @click="${this.onDavidiumAssistCancelClick_}">
++            $i18n{cancel}
++          </cr-button>
++        ` : html`
++          <cr-button id="davidiumAssistClose" class="cancel-button"
++              @click="${this.onDavidiumAssistCloseClick_}">
++            $i18n{close}
++          </cr-button>
++        `}
++        ${this.davidiumAssistFormShown_() ? html`
++          <cr-button id="davidiumAssistTry" class="action-button"
++              ?disabled="${this.davidiumAssistTryDisabled_()}"
++              @click="${this.onDavidiumAssistTryClick_}">
++            ${this.davidiumAssistTryLabel_()}
++          </cr-button>
++        ` : ''}
++        ${this.davidiumAssist_?.stage === 'Offline' ? html`
++          <cr-button id="davidiumAssistConfigureButton" class="action-button"
++              @click="${this.onDavidiumAssistConfigureClick_}">
++            $i18n{davidiumAssistButtonConfigure}
++          </cr-button>
++        ` : ''}
++        ${this.davidiumAssist_?.stage === 'FinalError' ? html`
++          <cr-button id="davidiumAssistRestart"
++              @click="${this.onDavidiumAssistRestartClick_}">
++            $i18n{davidiumAssistButtonRestart}
++          </cr-button>
++          <cr-button id="davidiumAssistConfigureButton" class="action-button"
++              @click="${this.onDavidiumAssistConfigureClick_}">
++            $i18n{davidiumAssistButtonConfigure}
++          </cr-button>
++        ` : ''}
++      `}
++    </div>
++  </cr-dialog>
+ </settings-section>
+ <!--_html_template_end_-->`;
+   // clang-format on
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -37,17 +37,39 @@ import {loadTimeData} from '../i18n_setup.js';
+ import {MetricsBrowserProxyImpl} from '../metrics_browser_proxy.js';
+ // </if>
+ import {RelaunchMixinLit, RestartType} from '../relaunch_mixin_lit.js';
++import {Router} from '../router.js';
+ import {getSearchManager} from '../search_settings.js';
+ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+ 
+ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
+-import type {DavidiumConnection, DavidiumConnectionResult, DavidiumMoatError, DavidiumOnionKeys, DavidiumState} from './system_page_browser_proxy.js';
++import type {DavidiumAssistRegion, DavidiumAssistRegions, DavidiumAssistStage, DavidiumAssistStartResult, DavidiumAssistState, DavidiumConnection, DavidiumConnectionResult, DavidiumMoatError, DavidiumOnionKeys, DavidiumState} from './system_page_browser_proxy.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
+ type DavidiumMoatPhase =
+     'closed'|'notice'|'wait'|'solve'|'failed'|'unavailable';
+ 
++// The stages of Connection Assist whose page has the location list: ChooseRegion
++// (with "Automatic"), RegionNotFound and ConfirmRegion (an explicit location
++// only). Tor Browser: aboutTorConnect.js, showLocationForm().
++const DAVIDIUM_ASSIST_FORM_STAGES: DavidiumAssistStage[] =
++    ['ChooseRegion', 'RegionNotFound', 'ConfirmRegion'];
++
++// How long the notice about the request outside Tor stays without a working OK
++// button, in milliseconds.
++const DAVIDIUM_ASSIST_NOTICE_DELAY_MS = 600;
++
++// The stages that have a page in the Connection Assist dialog. 'Bootstrapped'
++// only has one right after an attempt made Tor connect.
++const DAVIDIUM_ASSIST_PAGE_STAGES: DavidiumAssistStage[] = [
++  'Offline',
++  'ChooseRegion',
++  'Bootstrapping',
++  'RegionNotFound',
++  'ConfirmRegion',
++  'FinalError',
++];
++
+ export interface SettingsSystemPageElement {
+   $: {
+     hardwareAcceleration: SettingsToggleButtonElement,
+@@ -93,6 +115,14 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       davidiumMoatIncorrect_: {type: Boolean},
+       davidiumMoatBusy_: {type: Boolean},
+       davidiumMoatError_: {type: String},
++      davidiumAssist_: {type: Object},
++      davidiumAssistRegions_: {type: Object},
++      davidiumAssistRegion_: {type: String},
++      davidiumAssistNotice_: {type: Boolean},
++      davidiumAssistNoticeReady_: {type: Boolean},
++      davidiumAssistBusy_: {type: Boolean},
++      davidiumAssistError_: {type: String},
++      davidiumAssistDone_: {type: String},
+ 
+       hardwareAccelerationModeEnabledPref_: {type: Object},
+       // <if expr="is_win">
+@@ -118,6 +148,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   protected accessor davidiumConnectionErrors_: string[] = [];
+   private davidiumConnectionErrorLines_: number[] = [];
+   protected accessor davidiumConnectionSaved_: boolean = false;
++  // The user has changed a row and not saved it yet.
++  private davidiumConnectionDirty_: boolean = false;
+   protected accessor davidiumConnectionBusy_: boolean = false;
+   // The keys saved for onion sites. Loaded when the page opens, after each
+   // removal, and by the timer only to retry a failed load once Tor runs.
+@@ -143,6 +175,36 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   // request of an earlier dialog is ignored.
+   private davidiumMoatSession_: number = 0;
+ 
++  // Connection Assist (Tor Browser's about:torconnect, and the banner of
++  // about:preferences#connection). `davidiumAssist_` is what the browser says
++  // about it; it comes at load and again at each change. The banner shows while
++  // Tor could not connect, and its link opens the dialog. Nothing starts an
++  // attempt but "Try a Bridge" / "Try Again", and those only after the notice
++  // that the request to the Tor Project leaves Tor has been accepted.
++  protected accessor davidiumAssist_: DavidiumAssistState|null = null;
++  protected accessor davidiumAssistRegions_: DavidiumAssistRegions|null = null;
++  // The location the user picked in the current stage, or null: the stage's
++  // own default is shown (Tor Browser resets it at each stage change).
++  protected accessor davidiumAssistRegion_: string|null = null;
++  // The notice that the request goes outside Tor is on show, after "Try a
++  // Bridge" and before the OK.
++  protected accessor davidiumAssistNotice_: boolean = false;
++  // The notice has been on show long enough to be read: its OK button works
++  // only then, so that a double click on "Try a Bridge" cannot land on the OK
++  // that takes its place and allow the request outside Tor unread.
++  protected accessor davidiumAssistNoticeReady_: boolean = false;
++  private davidiumAssistNoticeTimer_: number|null = null;
++  protected accessor davidiumAssistBusy_: boolean = false;
++  // The name of a loadTimeData string that says why "Try a Bridge" did not
++  // start an attempt, or ''.
++  protected accessor davidiumAssistError_: string = '';
++  // After an attempt made Tor connect: whether the bridge was saved.
++  protected accessor davidiumAssistDone_: ''|'saved'|'notSaved' = '';
++  // The stage an attempt began in, for its heading ("Trying one more time…"
++  // after the user chose a location). '' when the page did not see it begin.
++  private davidiumAssistBeginStage_: DavidiumAssistStage|'' = '';
++  private davidiumAssistUrlHandled_: boolean = false;
++
+   protected accessor hardwareAccelerationModeEnabledPref_:
+       chrome.settingsPrivate.PrefObject<boolean>|undefined;
+   // <if expr="is_win">
+@@ -162,6 +224,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     this.davidiumRefreshTimer_ =
+         window.setInterval(() => this.refreshDavidiumState_(), 2000);
+ 
++    this.addWebUiListener(
++        'davidium-assist-changed',
++        (state: DavidiumAssistState) =>
++            this.applyDavidiumAssistState_(state));
++    SystemPageBrowserProxyImpl.getInstance().getDavidiumAssistState().then(
++        state => {
++          this.applyDavidiumAssistState_(state);
++          this.maybeOpenDavidiumAssistFromUrl_();
++        });
++
+     this.mirrorPrefs({
+       'hardware_acceleration_mode.enabled':
+           'hardwareAccelerationModeEnabledPref_',
+@@ -225,10 +297,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     }
+     switch (state.torState) {
+       case 'running':
++        // Tor Browser's words for the phase Tor is in, when it said one.
+         return state.bootstrapPercent >= 100 ?
+             loadTimeData.getString('davidiumTorRunning') :
+             `${loadTimeData.getString('davidiumTorStarting')} ` +
+-                `(${state.bootstrapPercent}%)`;
++                `(${state.bootstrapPercent}%)` +
++                (state.bootstrapPhase ? `: ${state.bootstrapPhase}` : '');
+       case 'starting':
+         return loadTimeData.getString('davidiumTorStarting');
+       case 'failed':
+@@ -298,6 +372,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+         structuredClone(this.davidiumConnection_);
+     change(connection);
+     this.davidiumConnection_ = connection;
++    this.davidiumConnectionDirty_ = true;
+     this.davidiumConnectionErrors_ = [];
+     this.davidiumConnectionSaved_ = false;
+   }
+@@ -442,6 +517,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+         ...this.davidiumConnection_,
+         ...result.settings,
+       };
++      this.davidiumConnectionDirty_ = false;
+       this.davidiumConnectionSaved_ = true;
+       this.refreshDavidiumState_();
+     }
+@@ -719,14 +795,530 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       return;
+     }
+     const savedBridges = result.settings.bridges;
++    const wasDirty = this.davidiumConnectionDirty_;
+     this.updateDavidiumConnection_(c => {
+       c.bridges = savedBridges;
+     });
++    this.davidiumConnectionDirty_ = wasDirty;
+     this.davidiumConnectionSaved_ = true;
+     this.refreshDavidiumState_();
+     this.davidiumMoatDialog_().close();
+   }
+ 
++  // ---- Connection Assist -------------------------------------------------
++  // Tor Browser: browser/components/torconnect/content/aboutTorConnect.js (the
++  // pages of the stages), browser/components/torpreferences/widgets/
++  // tor-connection-assist-banner.mjs (the banner). The strings are theirs, with
++  // the product name for "Tor Browser" (see settings_strings.grdp).
++
++  private davidiumAssistDialog_(): CrDialogElement|null {
++    return this.shadowRoot.querySelector<CrDialogElement>(
++        '#davidiumAssistDialog');
++  }
++
++  // What the browser says about Connection Assist now. Called for the first
++  // answer and for each change.
++  private applyDavidiumAssistState_(next: DavidiumAssistState) {
++    const prev = this.davidiumAssist_;
++    this.davidiumAssist_ = next;
++    if (next.directMode) {
++      return;
++    }
++    if (prev && !prev.directMode && prev.stage === next.stage) {
++      // Same page: its text (progress, entry) is redrawn, the rest stays.
++      return;
++    }
++    this.davidiumAssistRegion_ = null;
++    this.davidiumAssistNotice_ = false;
++    this.davidiumAssistError_ = '';
++    if (next.stage === 'Bootstrapping') {
++      this.davidiumAssistBeginStage_ =
++          prev && !prev.directMode && prev.stage &&
++              DAVIDIUM_ASSIST_FORM_STAGES.includes(prev.stage) ?
++          prev.stage :
++          '';
++    }
++    if (prev?.stage === 'Bootstrapping' && next.stage === 'Bootstrapped') {
++      // The attempt made Tor connect, and Connection Assist wrote the bridge to
++      // the settings (or could not): show the settings as they are now.
++      this.davidiumAssistDone_ = next.bridgesSaved ? 'saved' : 'notSaved';
++      this.reloadDavidiumConnection_();
++    } else if (next.stage !== 'Bootstrapped') {
++      this.davidiumAssistDone_ = '';
++    }
++    this.refreshDavidiumState_();
++    const dialog = this.davidiumAssistDialog_();
++    if (dialog?.open && !this.davidiumAssistHasPage_()) {
++      dialog.close();
++    }
++  }
++
++  // Connection Assist wrote the bridge that worked to the stored settings. The
++  // rows show what is stored now, but a row the user changed and has not saved
++  // is not thrown away: only the bridge rows (the part Connection Assist
++  // changed) are taken from the stored settings, so that "Apply" cannot put the
++  // old bridges back over the one that worked.
++  private reloadDavidiumConnection_() {
++    SystemPageBrowserProxyImpl.getInstance().getDavidiumConnection().then(
++        connection => {
++          if (this.davidiumConnectionDirty_ && this.davidiumConnection_ &&
++              !this.davidiumConnection_.directMode) {
++            this.davidiumConnection_ = {
++              ...this.davidiumConnection_,
++              bridges: connection.bridges,
++            };
++          } else {
++            this.davidiumConnection_ = connection;
++            this.davidiumConnectionDirty_ = false;
++          }
++          this.davidiumConnectionErrors_ = [];
++          this.davidiumConnectionErrorLines_ = [];
++          this.davidiumConnectionSaved_ = false;
++        });
++  }
++
++  // Whether the dialog has a page for the stage now.
++  private davidiumAssistHasPage_(): boolean {
++    const state = this.davidiumAssist_;
++    if (!state || state.directMode || !state.stage) {
++      return false;
++    }
++    return DAVIDIUM_ASSIST_PAGE_STAGES.includes(state.stage) ||
++        (state.stage === 'Bootstrapped' && this.davidiumAssistDone_ !== '');
++  }
++
++  // Tor Browser shows the banner only while Tor is potentially blocked
++  // (connection.mjs, torStatus and connectionAssistBanner). The Offline page
++  // has no banner: Tor is not blocked then, the computer is offline. That page
++  // opens from the link of the home page.
++  protected davidiumAssistBannerShown_(): boolean {
++    const state = this.davidiumAssist_;
++    if (!state || state.directMode || !state.stage ||
++        state.stage === 'Bootstrapped') {
++      return false;
++    }
++    return !!state.potentiallyBlocked;
++  }
++
++  // A string with %S where a link goes: the text before and after it.
++  private davidiumAssistSplit_(text: string): [string, string] {
++    const index = text.indexOf('%S');
++    return index < 0 ? [text, ''] :
++                       [text.slice(0, index), text.slice(index + 2)];
++  }
++
++  protected davidiumAssistBannerParts_(): [string, string] {
++    return this.davidiumAssistSplit_(
++        loadTimeData.getString('davidiumAssistBanner'));
++  }
++
++  protected davidiumAssistDoneText_(): string {
++    switch (this.davidiumAssistDone_) {
++      case 'saved':
++        return loadTimeData.getString('davidiumAssistSaved');
++      case 'notSaved':
++        return loadTimeData.getString('davidiumAssistNotSaved');
++      default:
++        return '';
++    }
++  }
++
++  protected onDavidiumAssistLinkClick_(e: Event) {
++    e.preventDefault();
++    this.openDavidiumAssist_();
++  }
++
++  // The banner's link (tor-connection-assist-banner.mjs, #handleClick): the
++  // browser moves to the stage with the location list unless Connection Assist
++  // is in a stage already, then the dialog opens.
++  private async openDavidiumAssist_() {
++    if (!this.davidiumAssist_ || this.davidiumAssist_.directMode) {
++      return;
++    }
++    const proxy = SystemPageBrowserProxyImpl.getInstance();
++    this.applyDavidiumAssistState_(await proxy.davidiumAssistChooseRegion());
++    if (!this.davidiumAssistHasPage_()) {
++      return;
++    }
++    this.loadDavidiumAssistRegions_();
++    const dialog = this.davidiumAssistDialog_();
++    if (dialog && !dialog.open) {
++      this.davidiumAssistNotice_ = false;
++      this.davidiumAssistError_ = '';
++      dialog.showModal();
++    }
++  }
++
++  // The home page links here with ?assist=1. It only opens the dialog: the
++  // attempt itself still needs the click and the notice.
++  private maybeOpenDavidiumAssistFromUrl_() {
++    if (this.davidiumAssistUrlHandled_) {
++      return;
++    }
++    this.davidiumAssistUrlHandled_ = true;
++    if (Router.getInstance().getQueryParameters().has('assist') &&
++        this.davidiumAssistHasPage_()) {
++      this.openDavidiumAssist_();
++    }
++  }
++
++  // The location list is asked for when the dialog opens, and kept.
++  private async loadDavidiumAssistRegions_() {
++    if (this.davidiumAssistRegions_) {
++      return;
++    }
++    const regions = await SystemPageBrowserProxyImpl.getInstance()
++                        .getDavidiumAssistRegions();
++    if (!regions.directMode) {
++      this.davidiumAssistRegions_ = regions;
++    }
++  }
++
++  protected onDavidiumAssistDialogClose_() {
++    this.davidiumAssistNotice_ = false;
++    this.davidiumAssistError_ = '';
++  }
++
++  protected davidiumAssistHeading_(): string {
++    switch (this.davidiumAssist_?.stage) {
++      case 'Offline':
++        return loadTimeData.getString('davidiumAssistOfflineHeading');
++      case 'ChooseRegion':
++        return loadTimeData.getString('davidiumAssistChooseHeading');
++      case 'RegionNotFound':
++        return loadTimeData.getString('davidiumAssistRegionNotFoundHeading');
++      case 'ConfirmRegion':
++        return loadTimeData.getString('davidiumAssistConfirmHeading');
++      case 'FinalError':
++        return loadTimeData.getString('davidiumAssistFinalHeading');
++      case 'Bootstrapping':
++        return loadTimeData.getString(
++            this.davidiumAssistBeginStage_ === 'RegionNotFound' ||
++                    this.davidiumAssistBeginStage_ === 'ConfirmRegion' ?
++                'davidiumAssistTryingAgainHeading' :
++                'davidiumAssistTryingHeading');
++      case 'Bootstrapped':
++        return loadTimeData.getString('davidiumAssistConnectedHeading');
++      default:
++        return loadTimeData.getString('davidiumAssistLink');
++    }
++  }
++
++  // The explanation under the heading: the text before and after the link
++  // "configure your connection", and whether there is one.
++  protected davidiumAssistDescription_():
++      {before: string, after: string, link: boolean} {
++    const plain = (key: string) => ({
++      before: loadTimeData.getString(key),
++      after: '',
++      link: false,
++    });
++    const withLink = (key: string) => {
++      const [before, after] =
++          this.davidiumAssistSplit_(loadTimeData.getString(key));
++      return {before, after, link: true};
++    };
++    switch (this.davidiumAssist_?.stage) {
++      case 'Offline':
++        return plain('davidiumAssistOfflineDesc');
++      case 'ChooseRegion':
++        return withLink('davidiumAssistChooseDesc');
++      case 'RegionNotFound':
++        return withLink('davidiumAssistRegionNotFoundDesc');
++      case 'ConfirmRegion':
++        return withLink('davidiumAssistConfirmDesc');
++      case 'FinalError':
++        return plain('davidiumAssistFinalDesc');
++      case 'Bootstrapping':
++        // Tor Browser shows the explanation of the stage the attempt began in
++        // (aboutTorConnect.js, showBootstrapping()).
++        switch (this.davidiumAssistBeginStage_) {
++          case 'RegionNotFound':
++            return withLink('davidiumAssistRegionNotFoundDesc');
++          case 'ConfirmRegion':
++            return withLink('davidiumAssistConfirmDesc');
++          default:
++            return withLink('davidiumAssistChooseDesc');
++        }
++      case 'Bootstrapped':
++        return plain(
++            this.davidiumAssistDone_ === 'notSaved' ?
++                'davidiumAssistNotSaved' :
++                'davidiumAssistSaved');
++      default:
++        return plain('davidiumAssistLink');
++    }
++  }
++
++  // Why Tor failed, in the words of Tor Browser (aboutTorConnect.js,
++  // getMaybeLocalizedError()). Tor's own text is never shown; a phase or reason
++  // that Tor Browser has no words for is left out, and the sentence says only
++  // that Tor failed.
++  private davidiumAssistErrorText_(): string {
++    const state = this.davidiumAssist_;
++    if (!state) {
++      return '';
++    }
++    switch (state.error) {
++      case 'Offline':
++        return loadTimeData.getString('davidiumAssistErrorOffline');
++      case 'BootstrapError':
++        return state.failurePhaseText && state.failureReasonText ?
++            loadTimeData.getStringF(
++                'davidiumAssistErrorBootstrapDetails', state.failurePhaseText,
++                state.failureReasonText) :
++            loadTimeData.getString('davidiumAssistErrorBootstrap');
++      case 'CannotDetermineCountry':
++        return loadTimeData.getString('davidiumAssistErrorNoCountry');
++      case 'NoSettingsForCountry':
++        return loadTimeData.getString('davidiumAssistErrorNoSettings');
++      case 'AllSettingsFailed':
++        return loadTimeData.getString('davidiumAssistErrorAllFailed');
++      case 'ExternalError':
++        // Tor Browser shows the message of the error. davidium picks a
++        // sentence for the cause, since the cause is a token and not text.
++        switch (state.errorDetail) {
++          case 'pt-config':
++            return loadTimeData.getString('davidiumAssistErrorPtConfig');
++          case 'tor-failed':
++            return loadTimeData.getString('davidiumAssistErrorTorFailed');
++          case 'commit-failed':
++            return loadTimeData.getString('davidiumAssistErrorCommitFailed');
++          case 'moat-transport-unavailable':
++            return loadTimeData.getString('davidiumMoatUnavailable');
++          case 'moat-network':
++          case 'moat-transport-failed':
++          case 'moat-busy':
++          case 'moat-error':
++          case 'moat-malformed':
++            return loadTimeData.getString('davidiumMoatFailed');
++          default:
++            return loadTimeData.getString('davidiumAssistErrorGeneric');
++        }
++      default:
++        return '';
++    }
++  }
++
++  // The line under the explanation: the reason of the stage, or, while an
++  // attempt runs, what it is doing.
++  protected davidiumAssistLine_(): string {
++    const state = this.davidiumAssist_;
++    if (!state) {
++      return '';
++    }
++    switch (state.stage) {
++      case 'Offline':
++      case 'ChooseRegion':
++      case 'ConfirmRegion':
++      case 'FinalError':
++        return this.davidiumAssistErrorText_();
++      case 'RegionNotFound':
++        return loadTimeData.getString('davidiumAssistErrorNoCountry');
++      case 'Bootstrapping': {
++        if (state.step !== 'tryingBridges') {
++          return loadTimeData.getString('davidiumAssistLookingUp');
++        }
++        const progress = `${state.progress ?? 0}%`;
++        return state.phaseText ? `${state.phaseText} (${progress})` :
++                                 progress;
++      }
++      default:
++        return '';
++    }
++  }
++
++  // "Bridge 2 of 5" while Tor runs with one of the bridges that came.
++  protected davidiumAssistEntryText_(): string {
++    const state = this.davidiumAssist_;
++    if (!state || state.stage !== 'Bootstrapping' ||
++        state.step !== 'tryingBridges' || !state.entryCount) {
++      return '';
++    }
++    return loadTimeData.getStringF(
++        'davidiumAssistEntry', state.entryIndex ?? 0, state.entryCount);
++  }
++
++  protected davidiumAssistProgress_(): number {
++    return Math.max(0, Math.min(100, this.davidiumAssist_?.progress ?? 0));
++  }
++
++  protected davidiumAssistFormShown_(): boolean {
++    const stage = this.davidiumAssist_?.stage;
++    return !!stage && DAVIDIUM_ASSIST_FORM_STAGES.includes(stage);
++  }
++
++  // The value the location list shows: what the user picked, else the stage's
++  // default ('automatic' where it is offered, the region Moat found for
++  // ConfirmRegion). A value the list does not have is the empty option.
++  protected davidiumAssistRegionValue_(): string {
++    const state = this.davidiumAssist_;
++    if (!state) {
++      return '';
++    }
++    const value = this.davidiumAssistRegion_ ?? state.defaultRegion ?? '';
++    if (value === 'automatic') {
++      return state.offersAutomatic ? value : '';
++    }
++    if (value === '') {
++      return value;
++    }
++    const regions = this.davidiumAssistRegions_;
++    const known = (list?: DavidiumAssistRegion[]) =>
++        !!list && list.some(region => region.code === value);
++    return known(regions?.frequent) || known(regions?.all) ? value : '';
++  }
++
++  protected davidiumAssistFirstOption_(): {value: string, label: string} {
++    return this.davidiumAssist_?.offersAutomatic ?
++        {
++          value: 'automatic',
++          label: loadTimeData.getString('davidiumAssistRegionAutomatic'),
++        } :
++        {
++          value: '',
++          label: loadTimeData.getString('davidiumAssistRegionSelect'),
++        };
++  }
++
++  protected davidiumAssistFrequent_(): DavidiumAssistRegion[] {
++    return this.davidiumAssistRegions_?.frequent ?? [];
++  }
++
++  protected davidiumAssistOther_(): DavidiumAssistRegion[] {
++    return this.davidiumAssistRegions_?.all ?? [];
++  }
++
++  // A region that is in both groups is selected in the first one only.
++  protected davidiumAssistIsFrequent_(code: string): boolean {
++    return this.davidiumAssistFrequent_().some(region => region.code === code);
++  }
++
++  protected davidiumAssistTryLabel_(): string {
++    return loadTimeData.getString(
++        this.davidiumAssist_?.stage === 'ConfirmRegion' ?
++            'davidiumAssistButtonTryAgain' :
++            'davidiumAssistButtonTry');
++  }
++
++  // Tor Browser disables the button for the empty option (validateRegion()).
++  protected davidiumAssistTryDisabled_(): boolean {
++    return this.davidiumAssistBusy_ || !this.davidiumAssistRegionValue_();
++  }
++
++  protected davidiumAssistErrorMessage_(): string {
++    return this.davidiumAssistError_ ?
++        loadTimeData.getString(this.davidiumAssistError_) :
++        '';
++  }
++
++  protected onDavidiumAssistRegionChange_(e: Event) {
++    this.davidiumAssistRegion_ = (e.target as HTMLSelectElement).value;
++  }
++
++  // "Try a Bridge" and "Try Again": the click asks the browser, which does
++  // nothing yet and answers that the notice is needed.
++  protected async onDavidiumAssistTryClick_() {
++    await this.startDavidiumAssist_(false);
++  }
++
++  // OK on the notice: the one click that allows the request to the Tor Project
++  // outside Tor, for this attempt.
++  protected async onDavidiumAssistNoticeAcceptClick_() {
++    if (!this.davidiumAssistNoticeReady_) {
++      return;
++    }
++    await this.startDavidiumAssist_(true);
++  }
++
++  // Shows the notice, with its OK button off for a moment.
++  private showDavidiumAssistNotice_() {
++    this.davidiumAssistNotice_ = true;
++    this.davidiumAssistNoticeReady_ = false;
++    if (this.davidiumAssistNoticeTimer_ !== null) {
++      window.clearTimeout(this.davidiumAssistNoticeTimer_);
++    }
++    this.davidiumAssistNoticeTimer_ = window.setTimeout(() => {
++      this.davidiumAssistNoticeTimer_ = null;
++      this.davidiumAssistNoticeReady_ = this.davidiumAssistNotice_;
++    }, DAVIDIUM_ASSIST_NOTICE_DELAY_MS);
++  }
++
++  private async startDavidiumAssist_(allowMeek: boolean) {
++    const region = this.davidiumAssistRegionValue_();
++    if (!region || this.davidiumAssistBusy_ ||
++        !DAVIDIUM_ASSIST_FORM_STAGES.includes(
++            this.davidiumAssist_?.stage ?? 'Start')) {
++      return;
++    }
++    this.davidiumAssistBusy_ = true;
++    this.davidiumAssistError_ = '';
++    let answer: DavidiumAssistStartResult;
++    try {
++      answer = await SystemPageBrowserProxyImpl.getInstance()
++                   .davidiumAssistStart(region, allowMeek);
++    } finally {
++      this.davidiumAssistBusy_ = false;
++    }
++    switch (answer.result) {
++      case 'started':
++        this.davidiumAssistNotice_ = false;
++        break;
++      case 'needsNotice':
++        this.showDavidiumAssistNotice_();
++        break;
++      case 'unavailable':
++      case 'directMode':
++      case 'invalidRegion':
++        this.davidiumAssistNotice_ = false;
++        this.davidiumAssistError_ = 'davidiumAssistUnavailable';
++        break;
++      case 'wrongStage':
++      case 'busy':
++        // The page was behind: the state that comes with the answer is the
++        // truth.
++        this.davidiumAssistNotice_ = false;
++        break;
++    }
++    if (answer.state) {
++      this.applyDavidiumAssistState_(answer.state);
++    }
++  }
++
++  // Back from the notice, without starting anything.
++  protected onDavidiumAssistNoticeBackClick_() {
++    this.davidiumAssistNotice_ = false;
++  }
++
++  // Cancel: ends a running attempt (the stage goes back to where it began), or
++  // closes the dialog.
++  protected onDavidiumAssistCancelClick_() {
++    if (this.davidiumAssist_?.stage === 'Bootstrapping') {
++      SystemPageBrowserProxyImpl.getInstance().davidiumAssistCancel();
++      return;
++    }
++    this.davidiumAssistDialog_()?.close();
++  }
++
++  protected onDavidiumAssistCloseClick_() {
++    this.davidiumAssistDialog_()?.close();
++  }
++
++  // "configure your connection" and "Configure Connection…" lead to the bridge
++  // settings, which are on this page (Tor Browser opens about:preferences).
++  protected onDavidiumAssistConfigureClick_(e: Event) {
++    e.preventDefault();
++    this.davidiumAssistDialog_()?.close();
++    const toggle = this.shadowRoot.querySelector<HTMLElement>(
++        '#davidiumBridgesToggle');
++    toggle?.scrollIntoView();
++    toggle?.focus();
++  }
++
++  protected onDavidiumAssistRestartClick_() {
++    this.performRestart(RestartType.RESTART);
++  }
++
+   protected onRestartClick_(e: Event) {
+     // Prevent event from bubbling up to the toggle button.
+     e.stopPropagation();
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -20,6 +20,11 @@ export interface DavidiumState {
+   error: string;
+   torState: 'stopped'|'starting'|'running'|'failed';
+   exitCountries: string[];
++  /**
++   * What Tor is doing while it connects, in a few words ("Loading network
++   * status"). Empty when it is not known: show the percentage only.
++   */
++  bootstrapPhase: string;
+ }
+ 
+ /**
+@@ -122,6 +127,99 @@ export interface DavidiumMoatCheckResult {
+   bridges?: string[];
+ }
+ 
++/**
++ * Connection Assist: the stage it is in, as Tor Browser names them
++ * (TorConnect.sys.mjs, TorConnectStage). 'Start' is Tor trying by itself with
++ * the settings it has, and 'Bootstrapped' is Tor connected.
++ */
++export type DavidiumAssistStage =
++    'Start'|'Bootstrapping'|'Offline'|'ChooseRegion'|'RegionNotFound'|
++    'ConfirmRegion'|'FinalError'|'Bootstrapped';
++
++/** What an attempt is doing while the stage is 'Bootstrapping'. */
++export type DavidiumAssistStep = 'none'|'lookingUp'|'tryingBridges';
++
++/**
++ * Why the stage is an error stage (Tor Browser's TorConnectError); the empty
++ * string for none.
++ */
++export type DavidiumAssistError =
++    ''|'Offline'|'BootstrapError'|'CannotDetermineCountry'|
++    'NoSettingsForCountry'|'AllSettingsFailed'|'ExternalError';
++
++/**
++ * The state of Connection Assist, and what the browser tells the page when it
++ * changes ('davidium-assist-changed'). In direct (no-Tor) mode only
++ * `directMode` is there, and it is true: the page shows nothing of Connection
++ * Assist.
++ */
++export interface DavidiumAssistState {
++  directMode: boolean;
++  stage?: DavidiumAssistStage;
++  error?: DavidiumAssistError;
++  /**
++   * With 'ExternalError': a token for what went wrong ('pt-config',
++   * 'moat-network', 'moat-transport-unavailable', 'moat-transport-failed',
++   * 'moat-busy', 'moat-error', 'moat-malformed', 'tor-failed',
++   * 'tor-unavailable', 'commit-failed'), to choose a sentence.
++   */
++  errorDetail?: string;
++  /** Tor failed to connect and has not connected since. */
++  potentiallyBlocked?: boolean;
++  /** The operating system says there is no network. */
++  offline?: boolean;
++  /**
++   * Whether the location list starts with "Automatic" ('ChooseRegion') or
++   * with the empty "Select Country or Region" option.
++   */
++  offersAutomatic?: boolean;
++  /** 'automatic' or a lower-case region code. */
++  defaultRegion?: string;
++  detectedRegion?: string;
++  attemptRegion?: string;
++  step?: DavidiumAssistStep;
++  /** The bridge of the list that Tor runs with (from 1) and the list's size. */
++  entryIndex?: number;
++  entryCount?: number;
++  /** After success: whether the bridges that worked were saved. */
++  bridgesSaved?: boolean;
++  /** Tor's bootstrap now, 0 to 100. */
++  progress?: number;
++  /** What Tor is doing now in words; empty when not known. */
++  phaseText?: string;
++  /** Where Tor got stuck ("Connecting to bridge", "connection timeout"). */
++  failurePhaseText?: string;
++  failureReasonText?: string;
++}
++
++export interface DavidiumAssistRegion {
++  /** A lower-case region code. */
++  code: string;
++  /** The name in the language of the browser. */
++  name: string;
++}
++
++export interface DavidiumAssistRegions {
++  directMode: boolean;
++  /** "Frequently selected locations", sorted by name. */
++  frequent?: DavidiumAssistRegion[];
++  /** "Other locations": every region, sorted by name. */
++  all?: DavidiumAssistRegion[];
++}
++
++/**
++ * What davidiumAssistStart() answers. 'needsNotice': nothing was done because
++ * the notice that the request to the Tor Project leaves Tor was not accepted.
++ */
++export type DavidiumAssistStartResultName =
++    'started'|'needsNotice'|'invalidRegion'|'wrongStage'|'busy'|
++    'unavailable'|'directMode';
++
++export interface DavidiumAssistStartResult {
++  result: DavidiumAssistStartResultName;
++  state?: DavidiumAssistState;
++}
++
+ export interface SystemPageBrowserProxy {
+   /**
+    * @return Whether hardware acceleration was enabled when the user
+@@ -167,6 +265,33 @@ export interface SystemPageBrowserProxy {
+ 
+   /** The dialog was closed: stops the request and forgets the CAPTCHA. */
+   davidiumMoatCancel(): void;
++
++  /**
++   * The state of Connection Assist. Also starts the pushes of
++   * 'davidium-assist-changed' (a web UI listener) with the same value.
++   */
++  getDavidiumAssistState(): Promise<DavidiumAssistState>;
++
++  /** The list of locations, named in the language of the browser. */
++  getDavidiumAssistRegions(): Promise<DavidiumAssistRegions>;
++
++  /**
++   * "Try a Bridge" and "Try Again". `allowMeek` is true only after the user
++   * was shown the notice that asking the Tor Project for bridges goes outside
++   * Tor, and accepted it, for this click.
++   */
++  davidiumAssistStart(region: string, allowMeek: boolean):
++      Promise<DavidiumAssistStartResult>;
++
++  /** Ends a running attempt. */
++  davidiumAssistCancel(): void;
++
++  /**
++   * The link of the banner: moves to the stage with the location list unless
++   * Connection Assist is in one of its stages already. Resolves with the new
++   * state.
++   */
++  davidiumAssistChooseRegion(): Promise<DavidiumAssistState>;
+ }
+ 
+ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+@@ -221,6 +346,27 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+     chrome.send('davidiumMoatCancel');
+   }
+ 
++  getDavidiumAssistState() {
++    return sendWithPromise<DavidiumAssistState>('davidiumAssistGetState');
++  }
++
++  getDavidiumAssistRegions() {
++    return sendWithPromise<DavidiumAssistRegions>('davidiumAssistGetRegions');
++  }
++
++  davidiumAssistStart(region: string, allowMeek: boolean) {
++    return sendWithPromise<DavidiumAssistStartResult>(
++        'davidiumAssistStart', region, allowMeek);
++  }
++
++  davidiumAssistCancel() {
++    chrome.send('davidiumAssistCancel');
++  }
++
++  davidiumAssistChooseRegion() {
++    return sendWithPromise<DavidiumAssistState>('davidiumAssistChooseRegion');
++  }
++
+   static getInstance(): SystemPageBrowserProxy {
+     return instance || (instance = new SystemPageBrowserProxyImpl());
+   }
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -196,6 +196,7 @@ source_set("impl") {
+     "//chrome/browser:browser_process",
+     "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:tor_connection_config",
++    "//chrome/browser/ui/webui/davidium_home:davidium_bootstrap_strings",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:chrome_content_browser_client",
+     "//chrome/browser:global_features",
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4425,6 +4425,60 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+       {"davidiumMoatTryAgain", IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN},
+       {"davidiumMoatBusy", IDS_SETTINGS_DAVIDIUM_MOAT_BUSY},
+       {"davidiumMoatSaveFailed", IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED},
++      {"davidiumAssistLink", IDS_SETTINGS_DAVIDIUM_ASSIST_LINK},
++      {"davidiumAssistOfflineDesc", IDS_SETTINGS_DAVIDIUM_ASSIST_OFFLINE_DESC},
++      {"davidiumAssistChooseDesc", IDS_SETTINGS_DAVIDIUM_ASSIST_CHOOSE_DESC},
++      {"davidiumAssistConfigureLink",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIGURE_LINK},
++      {"davidiumAssistTryingHeading",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_TRYING_HEADING},
++      {"davidiumAssistTryingAgainHeading",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_TRYING_AGAIN_HEADING},
++      {"davidiumAssistConfirmHeading",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIRM_HEADING},
++      {"davidiumAssistFinalDesc", IDS_SETTINGS_DAVIDIUM_ASSIST_FINAL_DESC},
++      {"davidiumAssistConnectedHeading",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_CONNECTED_HEADING},
++      {"davidiumAssistLocationLabel",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_LOCATION_LABEL},
++      {"davidiumAssistRegionAutomatic",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_AUTOMATIC},
++      {"davidiumAssistRegionSelect",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_SELECT},
++      {"davidiumAssistRegionsFrequent",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_REGIONS_FREQUENT},
++      {"davidiumAssistRegionsOther",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_REGIONS_OTHER},
++      {"davidiumAssistButtonTry", IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_TRY},
++      {"davidiumAssistButtonTryAgain",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_TRY_AGAIN},
++      {"davidiumAssistButtonConfigure",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_CONFIGURE},
++      {"davidiumAssistErrorOffline",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_OFFLINE},
++      {"davidiumAssistErrorBootstrap",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_BOOTSTRAP},
++      {"davidiumAssistErrorBootstrapDetails",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_BOOTSTRAP_DETAILS},
++      {"davidiumAssistErrorNoCountry",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_NO_COUNTRY},
++      {"davidiumAssistErrorNoSettings",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_NO_SETTINGS},
++      {"davidiumAssistErrorAllFailed",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_ALL_FAILED},
++      {"davidiumAssistErrorPtConfig",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_PT_CONFIG},
++      {"davidiumAssistErrorTorFailed",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_TOR_FAILED},
++      {"davidiumAssistErrorCommitFailed",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_COMMIT_FAILED},
++      {"davidiumAssistErrorGeneric",
++       IDS_SETTINGS_DAVIDIUM_ASSIST_ERROR_GENERIC},
++      {"davidiumAssistUnavailable", IDS_SETTINGS_DAVIDIUM_ASSIST_UNAVAILABLE},
++      {"davidiumAssistLookingUp", IDS_SETTINGS_DAVIDIUM_ASSIST_LOOKING_UP},
++      {"davidiumAssistEntry", IDS_SETTINGS_DAVIDIUM_ASSIST_ENTRY},
++      {"davidiumAssistSaved", IDS_SETTINGS_DAVIDIUM_ASSIST_SAVED},
++      {"davidiumAssistNotSaved", IDS_SETTINGS_DAVIDIUM_ASSIST_NOT_SAVED},
+       {"davidiumProxyLabel", IDS_SETTINGS_DAVIDIUM_PROXY_LABEL},
+       {"davidiumProxyDesc", IDS_SETTINGS_DAVIDIUM_PROXY_DESC},
+       {"davidiumProxyTypeLabel", IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL},
+@@ -4455,6 +4509,49 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+   };
+   html_source->AddLocalizedStrings(kLocalizedStrings);
+ 
++  // davidium: Connection Assist texts that say the product name where Tor
++  // Browser says "Tor Browser" (TorStrings.sys.mjs, torConnect()).
++  html_source->AddString(
++      "davidiumAssistBanner",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_BANNER,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistOfflineHeading",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_OFFLINE_HEADING,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistChooseHeading",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_CHOOSE_HEADING,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistRegionNotFoundHeading",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_NOT_FOUND_HEADING,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistRegionNotFoundDesc",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_REGION_NOT_FOUND_DESC,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistConfirmDesc",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_CONFIRM_DESC,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistFinalHeading",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_FINAL_HEADING,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  html_source->AddString(
++      "davidiumAssistButtonRestart",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_ASSIST_BUTTON_RESTART,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++
+   html_source->AddString(
+       "davidiumSecurityRestartNote",
+       l10n_util::GetStringFUTF16(
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -15,6 +15,7 @@
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
+ // davidium.h is in //chrome/browser:core, which depends on this target.
++#include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/moat_client.h"  // nogncheck
+@@ -22,6 +23,7 @@
+ #include "chrome/browser/davidium/onion_auth.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
+ #include "content/public/browser/web_ui.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/web_ui_data_source.h"
+@@ -135,6 +137,99 @@ base::DictValue MoatFailure(const char* error) {
+ // The longest solution that is sent. The captcha has a few characters.
+ constexpr size_t kMaxCaptchaSolutionLength = 64;
+ 
++// The size of a region code that the page may send: a region code of two
++// letters or "automatic".
++constexpr size_t kMaxAssistRegionLength = 16;
++
++const char* AssistStepName(davidium::ConnectionAssistController::Step step) {
++  switch (step) {
++    case davidium::ConnectionAssistController::Step::kNone:
++      return "none";
++    case davidium::ConnectionAssistController::Step::kLookingUp:
++      return "lookingUp";
++    case davidium::ConnectionAssistController::Step::kTryingBridges:
++      return "tryingBridges";
++  }
++  return "none";
++}
++
++// What the page is told about Connection Assist. The names are the ones of
++// system_page_browser_proxy.ts (DavidiumAssistState). Tor's own English text is
++// never passed on: the page gets the stage, the error and the words of Tor
++// Browser for the phase (davidium_bootstrap_strings.h).
++base::DictValue AssistStateToDict(
++    const davidium::ConnectionAssistController::Status& status) {
++  base::DictValue state;
++  state.Set("directMode", status.direct_mode);
++  state.Set("stage", davidium::AssistStageName(status.stage));
++  state.Set("error", davidium::AssistErrorName(status.error));
++  state.Set("errorDetail", status.error_detail);
++  state.Set("potentiallyBlocked", status.potentially_blocked);
++  state.Set("offline", status.offline);
++  state.Set("offersAutomatic",
++            davidium::AssistStageOffersAutomatic(status.stage));
++  state.Set("defaultRegion", status.default_region);
++  state.Set("detectedRegion", status.detected_region);
++  state.Set("attemptRegion", status.attempt_region);
++  state.Set("step", AssistStepName(status.step));
++  state.Set("entryIndex", static_cast<int>(status.entry_index));
++  state.Set("entryCount", static_cast<int>(status.entry_count));
++  state.Set("bridgesSaved", status.bridges_saved);
++  const davidium::TorService::BootstrapInfo& bootstrap = status.bootstrap;
++  state.Set("progress", bootstrap.progress);
++  state.Set("phaseText", davidium::BootstrapPhaseText(bootstrap.tag));
++  // Where Tor got stuck, for "<step> failed (<reason>)". Only words that Tor
++  // Browser has; an empty one makes the page say that Tor failed to connect.
++  state.Set("failurePhaseText", bootstrap.failed ? davidium::BootstrapPhaseText(
++                                                       bootstrap.failure.tag)
++                                                 : std::u16string());
++  state.Set("failureReasonText",
++            bootstrap.failed
++                ? davidium::BootstrapReasonText(bootstrap.failure.reason)
++                : std::u16string());
++  return state;
++}
++
++base::DictValue AssistDirectModeState() {
++  base::DictValue state;
++  state.Set("directMode", true);
++  return state;
++}
++
++base::ListValue AssistRegionsToList(
++    const std::vector<davidium::AssistRegion>& regions) {
++  base::ListValue list;
++  for (const davidium::AssistRegion& region : regions) {
++    base::DictValue item;
++    item.Set("code", region.code);
++    item.Set("name", region.name);
++    list.Append(std::move(item));
++  }
++  return list;
++}
++
++const char* AssistStartResultName(
++    davidium::ConnectionAssistController::StartResult result) {
++  using Result = davidium::ConnectionAssistController::StartResult;
++  switch (result) {
++    case Result::kStarted:
++      return "started";
++    case Result::kDirectMode:
++      return "directMode";
++    case Result::kNeedsNotice:
++      return "needsNotice";
++    case Result::kInvalidRegion:
++      return "invalidRegion";
++    case Result::kWrongStage:
++      return "wrongStage";
++    case Result::kBusy:
++      return "busy";
++    case Result::kUnavailable:
++      return "unavailable";
++  }
++  return "unavailable";
++}
++
+ }  // namespace
+ 
+ SystemHandler::SystemHandler() = default;
+@@ -185,6 +280,26 @@ void SystemHandler::RegisterMessages() {
+       "davidiumMoatCancel",
+       base::BindRepeating(&SystemHandler::HandleDavidiumMoatCancel,
+                           base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumAssistGetState",
++      base::BindRepeating(&SystemHandler::HandleDavidiumAssistGetState,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumAssistGetRegions",
++      base::BindRepeating(&SystemHandler::HandleDavidiumAssistGetRegions,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumAssistStart",
++      base::BindRepeating(&SystemHandler::HandleDavidiumAssistStart,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumAssistCancel",
++      base::BindRepeating(&SystemHandler::HandleDavidiumAssistCancel,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumAssistChooseRegion",
++      base::BindRepeating(&SystemHandler::HandleDavidiumAssistChooseRegion,
++                          base::Unretained(this)));
+   web_ui()->RegisterMessageCallback(
+       "davidiumGetOnionKeys",
+       base::BindRepeating(&SystemHandler::HandleDavidiumGetOnionKeys,
+@@ -212,6 +327,10 @@ void SystemHandler::OnDavidiumStatus(base::Value callback_id,
+   state.Set("securityLevelAtStartup", davidium::GetStartupSecurityLevel());
+   state.Set("exitMode", local_state->GetString(davidium::kExitModePref));
+   state.Set("bootstrapPercent", status.bootstrap_percent);
++  // What Tor is doing now, in the words of Tor Browser; empty when the phase
++  // is not known (the page then shows the percentage only).
++  state.Set("bootstrapPhase",
++            davidium::BootstrapPhaseText(status.bootstrap.tag));
+   state.Set("error", status.error);
+   const char* tor_state = "stopped";
+   switch (status.state) {
+@@ -333,6 +452,12 @@ void SystemHandler::HandleDavidiumSetConnection(const base::ListValue& args) {
+         ConnectionToDict(davidium::ReadConnectionSettings(local_state));
+     base::DictValue normalized = ConnectionToDict(settings);
+     if (stored != normalized) {
++      // A Connection Assist attempt that is running ends here, and its
++      // temporary bridges are not kept; the restart below puts Tor on the new
++      // settings (Tor Browser: TorConnect.sys.mjs, SettingsChanged). This is
++      // also the save of the Request bridges dialog, which uses this message.
++      davidium::ConnectionAssistController::Get()
++          .OnConnectionSettingsWillChange();
+       davidium::WriteConnectionSettings(local_state, settings);
+       // Tor reads these from its torrc at start, so it is started again. This
+       // is the same restart that a change of the exit country makes. Settings
+@@ -410,8 +535,11 @@ void SystemHandler::OnDavidiumOnionKeyRemoved(
+ }
+ 
+ void SystemHandler::OnJavascriptDisallowed() {
+-  // The page went away (closed or reloaded) with the dialog open.
++  // The page went away (closed or reloaded) with the dialog open. A running
++  // Connection Assist attempt goes on: it was started on purpose, and the
++  // controller is the browser's, not the page's.
+   CancelMoat();
++  assist_subscription_ = base::CallbackListSubscription();
+ }
+ 
+ davidium::MoatClient& SystemHandler::moat_client() {
+@@ -567,4 +695,111 @@ void SystemHandler::HandleDavidiumMoatCancel(const base::ListValue& args) {
+   CancelMoat();
+ }
+ 
++void SystemHandler::HandleDavidiumAssistGetState(const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  AllowJavascript();
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    ResolveJavascriptCallback(args[0], AssistDirectModeState());
++    return;
++  }
++  davidium::ConnectionAssistController& controller =
++      davidium::ConnectionAssistController::Get();
++  if (!assist_subscription_) {
++    assist_subscription_ = controller.AddObserver(base::BindRepeating(
++        &SystemHandler::OnDavidiumAssistChanged, base::Unretained(this)));
++  }
++  ResolveJavascriptCallback(args[0], AssistStateToDict(controller.GetStatus()));
++}
++
++void SystemHandler::OnDavidiumAssistChanged() {
++  if (!IsJavascriptAllowed()) {
++    return;
++  }
++  FireWebUIListener(
++      "davidium-assist-changed",
++      AssistStateToDict(
++          davidium::ConnectionAssistController::Get().GetStatus()));
++}
++
++void SystemHandler::HandleDavidiumAssistGetRegions(
++    const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  AllowJavascript();
++  base::DictValue response;
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    response.Set("directMode", true);
++    ResolveJavascriptCallback(args[0], response);
++    return;
++  }
++  const davidium::AssistRegionList regions =
++      davidium::ConnectionAssistController::GetRegions();
++  response.Set("directMode", false);
++  response.Set("frequent", AssistRegionsToList(regions.frequent));
++  response.Set("all", AssistRegionsToList(regions.all));
++  ResolveJavascriptCallback(args[0], response);
++}
++
++void SystemHandler::HandleDavidiumAssistStart(const base::ListValue& args) {
++  CHECK_EQ(3U, args.size());
++  AllowJavascript();
++  base::DictValue response;
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    response.Set("result", "directMode");
++    ResolveJavascriptCallback(args[0], response);
++    return;
++  }
++  davidium::ConnectionAssistController& controller =
++      davidium::ConnectionAssistController::Get();
++  // The page sends true only after it showed the notice that the request to the
++  // Tor Project leaves Tor and the user clicked OK, for this click. The
++  // controller does nothing without it.
++  const bool allow_meek = args[2].GetIfBool().value_or(false);
++  const std::string* region = args[1].GetIfString();
++  if (!region || region->size() > kMaxAssistRegionLength) {
++    response.Set("result", "invalidRegion");
++  } else {
++    response.Set("result",
++                 AssistStartResultName(controller.Start(*region, allow_meek)));
++  }
++  response.Set("state", AssistStateToDict(controller.GetStatus()));
++  ResolveJavascriptCallback(args[0], response);
++}
++
++void SystemHandler::HandleDavidiumAssistCancel(const base::ListValue& args) {
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return;
++  }
++  davidium::ConnectionAssistController::Get().Cancel();
++}
++
++void SystemHandler::HandleDavidiumAssistChooseRegion(
++    const base::ListValue& args) {
++  CHECK_EQ(1U, args.size());
++  AllowJavascript();
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    ResolveJavascriptCallback(args[0], AssistDirectModeState());
++    return;
++  }
++  davidium::ConnectionAssistController& controller =
++      davidium::ConnectionAssistController::Get();
++  // Tor Browser's banner link switches to the ChooseRegion stage only when
++  // Connection Assist is not in one of its stages already
++  // (tor-connection-assist-banner.mjs, #handleClick: inConnectionAssistStage;
++  // TorConnect.sys.mjs :1249-1255). A running attempt is not touched.
++  switch (controller.GetStatus().stage) {
++    case davidium::AssistStage::kChooseRegion:
++    case davidium::AssistStage::kRegionNotFound:
++    case davidium::AssistStage::kConfirmRegion:
++    case davidium::AssistStage::kBootstrapping:
++      break;
++    case davidium::AssistStage::kStart:
++    case davidium::AssistStage::kOffline:
++    case davidium::AssistStage::kFinalError:
++    case davidium::AssistStage::kBootstrapped:
++      controller.ChooseRegion();
++      break;
++  }
++  ResolveJavascriptCallback(args[0], AssistStateToDict(controller.GetStatus()));
++}
++
+ }  // namespace settings
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -9,6 +9,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/memory/weak_ptr.h"
+ // These are in //chrome/browser:core, which depends on this target.
+ #include "chrome/browser/davidium/onion_auth.h"   // nogncheck
+@@ -106,9 +107,38 @@ class SystemHandler : public SettingsPageUIHandler {
+   // transport and the network context, and forgets the challenge.
+   void HandleDavidiumMoatCancel(const base::ListValue& args);
+ 
++  // Connection Assist (Tor Browser's about:torconnect and the banner of
++  // about:preferences#connection), over ConnectionAssistController. The page
++  // only starts an attempt from "davidiumAssistStart", which it sends on a
++  // click, after it showed the notice that the request to the Tor Project
++  // leaves Tor. In direct (no-Tor) mode every message answers with
++  // directMode before the controller is touched, and nothing is observed.
++  //
++  // "davidiumAssistGetState": [callback_id]. Resolves with the state (see
++  // AssistStateToDict() in the .cc file) and starts the pushes of
++  // "davidium-assist-changed" with the same dictionary.
++  void HandleDavidiumAssistGetState(const base::ListValue& args);
++  // "davidiumAssistGetRegions": [callback_id]. Resolves with {directMode,
++  // frequent: [{code, name}], all: [{code, name}]}: the location list.
++  void HandleDavidiumAssistGetRegions(const base::ListValue& args);
++  // "davidiumAssistStart": [callback_id, region, allow_meek]. Resolves with
++  // {result, state}; `result` is "started", "needsNotice" (allow_meek was
++  // false: nothing was done, the page shows the notice and asks again with
++  // true), "invalidRegion", "wrongStage", "busy", "unavailable" or
++  // "directMode".
++  void HandleDavidiumAssistStart(const base::ListValue& args);
++  // "davidiumAssistCancel": []. Ends a running attempt.
++  void HandleDavidiumAssistCancel(const base::ListValue& args);
++  // "davidiumAssistChooseRegion": [callback_id]. The link of the banner (Tor
++  // Browser's chooseRegion()): moves to the stage with the location list unless
++  // Connection Assist is in one of its stages already. Resolves with the state.
++  void HandleDavidiumAssistChooseRegion(const base::ListValue& args);
++  void OnDavidiumAssistChanged();
++
+   davidium::MoatClient& moat_client();
+   void CancelMoat();
+ 
++  base::CallbackListSubscription assist_subscription_;
+   std::unique_ptr<davidium::MoatClient> moat_client_;
+   // The challenge that came with the captcha on show. The check always names
+   // obfs4 (BridgeDB.sys.mjs), not what the server sent.
