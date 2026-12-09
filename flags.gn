@@ -1,7 +1,9 @@
+# HEVC is off as in Tor Browser (001-base-profile.js media.hevc.enabled=false, tor-browser#43950); this also sets enable_platform_hevc=false, and media/base/supported_types.cc reports HEVC as unsupported in any build.
 chrome_pgo_phase=0
 clang_use_chrome_plugins=false
 disable_fieldtrial_testing_config=true
 enable_hangout_services_extension=false
+enable_hevc_parser_and_hw_decoder=false
 enable_mdns=false
 enable_remoting=false
 enable_reporting=false
