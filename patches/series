@@ -163,3 +163,17 @@ davidium/davidium-home-spellcheck.patch
 davidium/tor-browser-ui.patch
 davidium/tor-browser-parity-6-preload.patch
 davidium/tor-browser-parity-6-net-error-enum.patch
+davidium/tor-circuit-followups-exact-match.patch
+davidium/tor-circuit-followups-button.patch
+davidium/tor-circuit-followups-temporary-keys.patch
+davidium/tor-circuit-followups-onion-location-notification.patch
+davidium/tor-browser-parity-7-early-hints.patch
+davidium/tor-browser-parity-7-preload-pref.patch
+davidium/tor-browser-parity-7-preload-tests.patch
+davidium/tor-browser-parity-7-startup-switches.patch
+davidium/tor-browser-parity-8-webgl-limits.patch
+davidium/tor-browser-parity-8-service-worker.patch
+davidium/tor-browser-parity-8-hevc.patch
+davidium/license-notices-about-page.patch
+davidium/license-notices-credits.patch
+davidium/license-notices-home-strings-header.patch

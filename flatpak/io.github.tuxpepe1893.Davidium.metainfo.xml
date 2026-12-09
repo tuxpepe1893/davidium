@@ -21,8 +21,11 @@
        LGPL-3.0-only and the geoip data CC-BY-SA-4.0), libevent (BSD-3-Clause), the pluggable
        transports lyrebird (BSD-2-Clause, with Go libraries under BSD, MIT, Apache-2.0, 0BSD
        and CC0-1.0) and conjure-client (BSD-3-Clause, with the LGPL-3.0-only library
-       bsbuffer), zypak (BSD-3-Clause) and the fonts (OFL-1.1). See NOTICE, sections 2 and 6. -->
-  <project_license>GPL-3.0-only AND GPL-3.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND 0BSD AND LGPL-2.1-or-later AND LGPL-3.0-only AND Apache-2.0 AND MIT AND ISC AND Zlib AND MPL-2.0 AND OFL-1.1 AND CC-BY-SA-4.0 AND CC-BY-SA-3.0 AND CC-BY-4.0 AND CC-BY-3.0 AND CC-BY-NC-SA-4.0 AND CC0-1.0 AND AGPL-3.0-only AND Unlicense AND LicenseRef-Dandelicence-1.4 AND LicenseRef-CERT-Polska-Warning-List-Terms</project_license>
+       bsbuffer), zypak (BSD-3-Clause), the fonts (OFL-1.1) and the en-US spell-check dictionary
+       (SCOWL, Ispell, WordNet and other permissive licenses, listed as
+       LicenseRef-SCOWL-Hunspell-en_US; the text is LICENSES/SCOWL-hunspell-en_US-README.txt, NOTICE
+       section 6.6). See NOTICE, sections 2 and 6. -->
+  <project_license>GPL-3.0-only AND GPL-3.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND 0BSD AND LGPL-2.1-or-later AND LGPL-3.0-only AND Apache-2.0 AND MIT AND ISC AND Zlib AND MPL-2.0 AND OFL-1.1 AND CC-BY-SA-4.0 AND CC-BY-SA-3.0 AND CC-BY-4.0 AND CC-BY-3.0 AND CC-BY-NC-SA-4.0 AND CC0-1.0 AND AGPL-3.0-only AND Unlicense AND LicenseRef-Dandelicence-1.4 AND LicenseRef-CERT-Polska-Warning-List-Terms AND LicenseRef-SCOWL-Hunspell-en_US</project_license>
   <url type="homepage">https://github.com/tuxpepe1893/davidium</url>
   <url type="bugtracker">https://github.com/tuxpepe1893/davidium/issues</url>
   <url type="vcs-browser">https://github.com/tuxpepe1893/davidium</url>

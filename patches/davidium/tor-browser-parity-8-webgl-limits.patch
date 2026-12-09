@@ -1,0 +1,101 @@
+# Enforce Tor Browser's common WebGL limits (texture units, uniform vectors, varyings, point size, line width) in ANGLE's WebGL caps, and clamp gl_PointSize in WebGL shaders, so the shader compiler agrees with getParameter (Tor Browser WebGLContextValidate.cpp, kCommon*).
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -4550,6 +4550,47 @@ void Context::initCaps()
+ 
+     // WebGL compatibility
+     extensions->webglCompatibilityANGLE = mWebGLContext;
++
++    if (mWebGLContext)
++    {
++        // davidium: enforce Tor Browser's "common" WebGL limits in the caps the shader
++        // translator, the program linker and the validation layer all read, so that a shader
++        // above the values getParameter() reports fails to compile or link, as it does in
++        // Tor Browser 16.0 (dom/canvas/WebGLContextValidate.cpp, the kCommon* constants and
++        // the mResistFingerprinting branch of InitAndValidateGL(); WebGLShaderValidator.cpp
++        // hands the restricted values to the shader compiler). ANGLE_LIMIT_CAP only ever
++        // lowers a cap. Texture, cube map and renderbuffer sizes and the viewport size are not
++        // lowered here: Blink validates them itself and the default framebuffer must keep the
++        // real size.
++        constexpr GLint kDavidiumMaxVertexTextureImageUnits   = 8;
++        constexpr GLint kDavidiumMaxFragmentTextureImageUnits = 8;
++        constexpr GLint kDavidiumMaxCombinedTextureImageUnits = 16;
++        constexpr GLint kDavidiumMaxVertexAttribs             = 16;
++        constexpr GLint kDavidiumMaxVertexUniformVectors      = 256;
++        constexpr GLint kDavidiumMaxFragmentUniformVectors    = 224;
++        constexpr GLint kDavidiumMaxVaryingVectors            = 8;
++        constexpr GLfloat kDavidiumMaxAliasedPointSize        = 63.0f;
++        constexpr GLfloat kDavidiumMaxAliasedLineWidth        = 1.0f;
++
++        ANGLE_LIMIT_CAP(caps->maxShaderTextureImageUnits[ShaderType::Vertex],
++                        kDavidiumMaxVertexTextureImageUnits);
++        ANGLE_LIMIT_CAP(caps->maxShaderTextureImageUnits[ShaderType::Fragment],
++                        kDavidiumMaxFragmentTextureImageUnits);
++        ANGLE_LIMIT_CAP(caps->maxCombinedTextureImageUnits, kDavidiumMaxCombinedTextureImageUnits);
++        ANGLE_LIMIT_CAP(caps->maxVertexAttributes, kDavidiumMaxVertexAttribs);
++        ANGLE_LIMIT_CAP(caps->maxVertexUniformVectors, kDavidiumMaxVertexUniformVectors);
++        ANGLE_LIMIT_CAP(caps->maxShaderUniformComponents[ShaderType::Vertex],
++                        kDavidiumMaxVertexUniformVectors * 4);
++        ANGLE_LIMIT_CAP(caps->maxFragmentUniformVectors, kDavidiumMaxFragmentUniformVectors);
++        ANGLE_LIMIT_CAP(caps->maxShaderUniformComponents[ShaderType::Fragment],
++                        kDavidiumMaxFragmentUniformVectors * 4);
++        ANGLE_LIMIT_CAP(caps->maxVaryingVectors, kDavidiumMaxVaryingVectors);
++        ANGLE_LIMIT_CAP(caps->maxVaryingComponents, kDavidiumMaxVaryingVectors * 4);
++        ANGLE_LIMIT_CAP(caps->maxVertexOutputComponents, kDavidiumMaxVaryingVectors * 4);
++        ANGLE_LIMIT_CAP(caps->maxFragmentInputComponents, kDavidiumMaxVaryingVectors * 4);
++        ANGLE_LIMIT_CAP(caps->maxAliasedPointSize, kDavidiumMaxAliasedPointSize);
++        ANGLE_LIMIT_CAP(caps->maxAliasedLineWidth, kDavidiumMaxAliasedLineWidth);
++    }
+     for (const auto &extensionInfo : GetExtensionInfoMap())
+     {
+         // If the user has requested that extensions start disabled and they are requestable,
+diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
+--- a/third_party/angle/src/libANGLE/Shader.cpp
++++ b/third_party/angle/src/libANGLE/Shader.cpp
+@@ -653,6 +653,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+         options.emulateGLBaseVertexBaseInstance = true;
+     }
+ 
++    if (context->isWebGL())
++    {
++        // davidium: clamp gl_PointSize to the lowered maxAliasedPointSize that Context::initCaps()
++        // sets for WebGL contexts (63, as in Tor Browser 16.0 dom/canvas/WebGLContextValidate.cpp
++        // kCommonAliasedPointSizeRangeMax). Without this the translator only clamps on drivers
++        // with the clampPointSize feature, so a larger gl_PointSize would draw at the real size.
++        options.clampPointSize = true;
++    }
++
+     if (context->getFrontendFeatures().useIr.enabled)
+     {
+         options.useIR = true;
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -8181,8 +8181,10 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
+       // validates itself (texture, cube map and renderbuffer size, combined
+       // texture units, vertex attribs) are enforced with the same numbers in
+       // InitializeNewContext(). The per-stage texture units, uniform vectors
+-      // and varyings are checked by the GPU process (shader translator and
+-      // command decoder), so for those only the reported value changes.
++      // and varyings are enforced by ANGLE (Context::initCaps(), third_party/
++      // angle/src/libANGLE/Context.cpp, which feeds the shader translator and
++      // the program linker), so the value reported here is also the limit a
++      // shader is compiled against.
+       switch (pname) {
+         case GL_MAX_TEXTURE_SIZE:
+           value = std::min(value, kDavidiumMaxTextureSize);
+@@ -8260,8 +8262,11 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+     ContextGL()->GetFloatv(pname, value.data());
+   if (DavidiumLimitsApply(Host())) {
+     // davidium: Tor Browser "common" aliased ranges (WebGLContextValidate.cpp,
+-    // kCommonAliased*). Reporting only: the GPU process draws with the real
+-    // ranges.
++    // kCommonAliased*). ANGLE lowers the maximum point size and line width in
++    // the same way (Context::initCaps()), and Shader::compile() turns on the
++    // translator's gl_PointSize clamp for WebGL, so the point size is enforced
++    // for shaders. The line width is only reported: ANGLE's GL backend has no
++    // line width clamp (Vulkan clamps at draw time).
+     if (pname == GL_ALIASED_POINT_SIZE_RANGE) {
+       value[0] = value[0] <= 1.0f ? 1.0f : value[0];
+       value[1] = std::min(value[1], 63.0f);

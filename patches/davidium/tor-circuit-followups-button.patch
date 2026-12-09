@@ -1,0 +1,470 @@
+# Tor circuit button at the start of the location bar (Tor Browser's tor-circuit-button): shown when a circuit is known for an http(s) page, opens the circuit bubble with the New Tor circuit button; strings for it and for the Onion-Location notification.
+diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
+--- a/chrome/app/davidium_ui_strings.grdp
++++ b/chrome/app/davidium_ui_strings.grdp
+@@ -1,7 +1,10 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <!-- davidium user interface strings that follow Tor Browser 16.0 (included from
+      generated_resources.grd). The English wording is Tor Browser's (MPL-2.0):
+-       - the ".onion available" button: toolkit/modules/TorStrings.sys.mjs, onionLocation;
++       - the ".onion available" button and its first-time notification:
++         toolkit/modules/TorStrings.sys.mjs, onionLocation;
++       - the Tor circuit button of the address bar: toolkit/locales/en-US/toolkit/global/
++         tor-browser.ftl, tor-circuit-urlbar-button;
+        - the security level button and panel: toolkit/locales/en-US/toolkit/global/
+          base-browser.ftl, security-level-*;
+        - the crypto address warning: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
+@@ -12,6 +15,28 @@
+     .onion available
+   </message>
+ 
++  <!-- The one-time notification that the page has an Onion-Location. -->
++  <message name="IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_TITLE" desc="Title of the bubble that opens below the '.onion available' button of the address bar the first time a site offers its onion service (a version of the site on the Tor network, with an address that ends in .onion).">
++    Try Onion Services
++  </message>
++  <message name="IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_BODY" desc="Text of the bubble that opens the first time a site offers its onion service. Onion services are websites on the Tor network with an address that ends in .onion.">
++    There's a more private and secure version of this site available over the Tor network via onion services. Onion services help website publishers and their visitors defeat surveillance and censorship.
++  </message>
++  <message name="IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_LOAD" desc="Button of the bubble about onion services that opens the onion version of the page.">
++    Visit the .onion
++  </message>
++  <message name="IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_NOT_NOW" desc="Button of the bubble about onion services that closes it and does nothing else.">
++    Not Now
++  </message>
++  <message name="IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_LEARN_MORE" desc="Link of the bubble about onion services that opens a page that explains them.">
++    Learn more…
++  </message>
++
++  <!-- Tor circuit button of the address bar. -->
++  <message name="IDS_DAVIDIUM_TOR_CIRCUIT_BUTTON_TOOLTIP" desc="Tooltip and accessible name of the button in the address bar that shows the Tor circuit of the page (the relays, computers of the Tor network, that carry its traffic).">
++    Tor Circuit
++  </message>
++
+   <!-- Security level button and panel. -->
+   <message name="IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_NAME" desc="Name of the toolbar button that shows the security level (Standard, Safer or Safest) and opens a panel about it.">
+     Security level
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -106,6 +106,7 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "davidium_security_level_safer.icon",
+     "davidium_security_level_safest.icon",
+     "davidium_security_level_standard.icon",
++    "davidium_tor_circuit.icon",
+     "default_touch_favicon_custom.icon",
+     "default_touch_favicon_mask_custom.icon",
+     "delete.icon",
+diff --git a/chrome/app/vector_icons/davidium_tor_circuit.icon b/chrome/app/vector_icons/davidium_tor_circuit.icon
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/vector_icons/davidium_tor_circuit.icon
+@@ -0,0 +1,26 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A circuit: three relays joined by a path that goes up and down again. The
++// button of the address bar that shows the Tor circuit of the page. Drawn for
++// davidium. Every shape is its own path so that they are filled together.
++CANVAS_DIMENSIONS, 20,
++FILL_RULE_NONZERO,
++CIRCLE, 4, 15, 2.4,
++NEW_PATH,
++CIRCLE, 10, 5, 2.4,
++NEW_PATH,
++CIRCLE, 16, 15, 2.4,
++NEW_PATH,
++MOVE_TO, 4.686, 15.412,
++LINE_TO, 10.686, 5.412,
++LINE_TO, 9.314, 4.588,
++LINE_TO, 3.314, 14.588,
++CLOSE,
++NEW_PATH,
++MOVE_TO, 9.314, 5.412,
++LINE_TO, 10.686, 4.588,
++LINE_TO, 16.686, 14.588,
++LINE_TO, 15.314, 15.412,
++CLOSE
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -16,6 +16,7 @@ source_set("location_bar") {
+       "content_setting_image_view.h",
+       "custom_tab_bar_view.h",
+       "davidium_onion_location_view.h",
++      "davidium_tor_circuit_view.h",
+       "lens_overlay_homework_page_action_controller.h",
+       "location_bar_bubble_delegate_view.h",
+       "location_bar_layout.h",
+@@ -89,6 +90,7 @@ source_set("impl") {
+       "content_setting_image_view.cc",
+       "custom_tab_bar_view.cc",
+       "davidium_onion_location_view.cc",
++      "davidium_tor_circuit_view.cc",
+       "lens_overlay_homework_page_action_controller.cc",
+       "location_bar_bubble_delegate_view.cc",
+       "location_bar_layout.cc",
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc
+@@ -0,0 +1,173 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h"
++
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/davidium/circuit_isolation.h"  // nogncheck
++#include "chrome/browser/davidium/tor_circuits.h"  // nogncheck
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/davidium/tor_circuit_dialog.h"  // nogncheck
++#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/font_list.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/bubble/bubble_border.h"
++#include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
++
++namespace {
++
++constexpr auto kForegroundColorId = kColorOmniboxIconForeground;
++
++}  // namespace
++
++DavidiumTorCircuitView::DavidiumTorCircuitView(
++    IconLabelBubbleView::Delegate* delegate,
++    const gfx::FontList& font_list)
++    : IconLabelBubbleView(font_list, delegate) {
++  // Tor Browser: tor-browser.ftl, tor-circuit-urlbar-button, "Tor Circuit". It
++  // is the tooltip and the accessible name; the button has no label.
++  const std::u16string name =
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_TOR_CIRCUIT_BUTTON_TOOLTIP);
++  SetTooltipText(name);
++  GetViewAccessibility().SetName(name);
++  image_container_view()->SetFlipCanvasOnPaintForRTLUI(false);
++  GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++  SetVisible(false);
++  GetViewAccessibility().SetIsIgnored(true);
++
++  // Tor Browser: TorDomainIsolator.sys.mjs notifies "TorCircuitChange" when a
++  // circuit is learned or forgotten, and the panel looks again.
++  circuit_subscription_ = davidium::TorCircuitTracker::Get().AddChangedCallback(
++      base::BindRepeating(&DavidiumTorCircuitView::Refresh,
++                          base::Unretained(this)));
++}
++
++DavidiumTorCircuitView::~DavidiumTorCircuitView() = default;
++
++void DavidiumTorCircuitView::Update(content::WebContents* web_contents) {
++  if (web_contents_.get() != web_contents) {
++    web_contents_ = web_contents ? web_contents->GetWeakPtr()
++                                 : base::WeakPtr<content::WebContents>();
++  }
++  Refresh();
++}
++
++void DavidiumTorCircuitView::SetForceHidden(bool force_hidden) {
++  if (force_hidden_ == force_hidden) {
++    return;
++  }
++  force_hidden_ = force_hidden;
++  UpdateVisibility();
++}
++
++void DavidiumTorCircuitView::Refresh() {
++  const int request = ++request_;
++  const GURL url =
++      web_contents_ ? web_contents_->GetLastCommittedURL() : GURL();
++  if (!davidium::ShouldShowTorCircuit(url)) {
++    has_circuit_ = false;
++    UpdateVisibility();
++    return;
++  }
++  davidium::GetTorCircuitForUrl(
++      Profile::FromBrowserContext(web_contents_->GetBrowserContext()), url,
++      base::BindOnce(&DavidiumTorCircuitView::OnCircuit,
++                     weak_factory_.GetWeakPtr(), request));
++}
++
++void DavidiumTorCircuitView::OnCircuit(
++    int request,
++    std::optional<std::vector<davidium::TorRelayInfo>> circuit) {
++  if (request != request_) {
++    return;
++  }
++  // Only a circuit with known relays is shown (torCircuitPanel.js,
++  // _updateCurrentBrowser: "!nodes.length" hides the button).
++  has_circuit_ = circuit && !circuit->empty();
++  UpdateVisibility();
++}
++
++void DavidiumTorCircuitView::UpdateVisibility() {
++  const bool visible = has_circuit_ && !force_hidden_;
++  if (visible == GetVisible()) {
++    return;
++  }
++  if (visible) {
++    UpdateIcon();
++  }
++  SetVisible(visible);
++  GetViewAccessibility().SetIsIgnored(!visible);
++  PreferredSizeChanged();
++}
++
++void DavidiumTorCircuitView::OnThemeChanged() {
++  IconLabelBubbleView::OnThemeChanged();
++  UpdateIcon();
++}
++
++bool DavidiumTorCircuitView::ShouldShowSeparator() const {
++  return false;
++}
++
++bool DavidiumTorCircuitView::IsBubbleShowing() const {
++  return bubble_tracker_.view() != nullptr;
++}
++
++bool DavidiumTorCircuitView::ShowBubble(const ui::Event& event) {
++  if (!web_contents_ || IsBubbleShowing()) {
++    return false;
++  }
++  // Look the circuit up again, so the bubble shows what is true now. The
++  // bubble opens when the answer arrives.
++  const GURL url = web_contents_->GetLastCommittedURL();
++  davidium::GetTorCircuitForUrl(
++      Profile::FromBrowserContext(web_contents_->GetBrowserContext()), url,
++      base::BindOnce(&DavidiumTorCircuitView::OnCircuitForBubble,
++                     weak_factory_.GetWeakPtr()));
++  return false;
++}
++
++void DavidiumTorCircuitView::OnCircuitForBubble(
++    std::optional<std::vector<davidium::TorRelayInfo>> circuit) {
++  if (!circuit || circuit->empty() || !web_contents_ || IsBubbleShowing()) {
++    // The circuit went away since the click: the button goes with it.
++    Refresh();
++    return;
++  }
++  std::unique_ptr<ui::DialogModel> model =
++      davidium::BuildTorCircuitDialogModel(web_contents_, *circuit);
++  if (!model) {
++    return;
++  }
++  // Tor Browser opens the panel below the button, with its left edge at the
++  // button's ("bottomleft topleft").
++  auto bubble = std::make_unique<views::BubbleDialogModelHost>(
++      std::move(model), this, views::BubbleBorder::TOP_LEFT);
++  bubble_tracker_.SetView(bubble->GetContentsView());
++  views::BubbleDialogDelegate::CreateBubbleDeprecated(
++      std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
++      ->Show();
++}
++
++void DavidiumTorCircuitView::UpdateIcon() {
++  SetImageModel(ui::ImageModel::FromVectorIcon(
++      kDavidiumTorCircuitIcon, kForegroundColorId,
++      GetLayoutConstant(LayoutConstant::kLocationBarTrailingIconSize)));
++}
++
++BEGIN_METADATA(DavidiumTorCircuitView)
++END_METADATA
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h
+@@ -0,0 +1,86 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_VIEW_H_
++
++#include <optional>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/davidium/tor_control_parse.h"  // nogncheck
++#include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view_tracker.h"
++
++namespace content {
++class WebContents;
++}
++
++namespace gfx {
++class FontList;
++}
++
++// The Tor circuit button of the location bar, at the start of it next to the
++// site information icon. It is shown while the circuit that Tor uses for the
++// first-party site of the page is known, and opens a bubble below it with the
++// relays of the circuit and the button "New Tor circuit for this site". This is
++// Tor Browser 16.0's button and panel (browser/components/torcircuit/content/
++// torCircuitPanel.js, #tor-circuit-button in navigator-toolbox.inc.xhtml: an
++// icon with the tooltip "Tor Circuit", hidden unless the page has a circuit
++// with known nodes, and never for the about, file, chrome and resource
++// schemes). It is always hidden in direct (no-Tor) mode, and for pages that are
++// not http or https.
++class DavidiumTorCircuitView : public IconLabelBubbleView {
++  METADATA_HEADER(DavidiumTorCircuitView, IconLabelBubbleView)
++
++ public:
++  DavidiumTorCircuitView(IconLabelBubbleView::Delegate* delegate,
++                         const gfx::FontList& font_list);
++  DavidiumTorCircuitView(const DavidiumTorCircuitView&) = delete;
++  DavidiumTorCircuitView& operator=(const DavidiumTorCircuitView&) = delete;
++  ~DavidiumTorCircuitView() override;
++
++  // The tab that is shown changed, or it navigated: looks up the circuit of its
++  // page and shows or hides the button. `web_contents` may be null.
++  void Update(content::WebContents* web_contents);
++
++  // Hides the button although there is a circuit, while the location bar needs
++  // the room (a search keyword is selected).
++  void SetForceHidden(bool force_hidden);
++
++  // True if a circuit is known for the page, whether or not the button is
++  // hidden for another reason.
++  bool has_circuit() const { return has_circuit_; }
++
++  // IconLabelBubbleView:
++  void OnThemeChanged() override;
++  bool ShouldShowSeparator() const override;
++  bool ShowBubble(const ui::Event& event) override;
++  bool IsBubbleShowing() const override;
++
++ private:
++  // Asks the network service for the credentials of the page's site and looks
++  // up the circuit of them.
++  void Refresh();
++  void OnCircuit(int request,
++                 std::optional<std::vector<davidium::TorRelayInfo>> circuit);
++  void OnCircuitForBubble(
++      std::optional<std::vector<davidium::TorRelayInfo>> circuit);
++  void UpdateVisibility();
++  void UpdateIcon();
++
++  base::WeakPtr<content::WebContents> web_contents_;
++  bool has_circuit_ = false;
++  bool force_hidden_ = false;
++  // Counts the lookups, so that the answer of an older one is ignored.
++  int request_ = 0;
++  // The bubble, while it is open.
++  views::ViewTracker bubble_tracker_;
++  base::CallbackListSubscription circuit_subscription_;
++  base::WeakPtrFactory<DavidiumTorCircuitView> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_VIEW_H_
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -63,6 +63,7 @@
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
+ #include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
++#include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
+ #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
+@@ -476,6 +477,10 @@ void LocationBarView::Init() {
+   // davidium: the ".onion available" button (Tor Browser's onion-location-box).
+   onion_location_view_ = AddChildView(
+       std::make_unique<DavidiumOnionLocationView>(this, page_action_font_list));
++  // davidium: the Tor circuit button (Tor Browser's tor-circuit-button, in the
++  // identity box in front of the site information icon).
++  tor_circuit_view_ = AddChildView(
++      std::make_unique<DavidiumTorCircuitView>(this, page_action_font_list));
+ 
+   std::vector<actions::ActionItem*> page_action_items = {};
+   if (browser_) {
+@@ -857,6 +862,15 @@ void LocationBarView::Layout(PassKey) {
+   // label/chip.
+   const double kLeadingDecorationMaxFraction = 0.5;
+ 
++  // davidium: the Tor circuit button comes first, as it does in Tor Browser's
++  // identity box. Not while a search keyword is selected.
++  tor_circuit_view_->SetForceHidden(ShouldShowKeywordBubble());
++  if (tor_circuit_view_->GetVisible()) {
++    leading_decorations.AddDecoration(vertical_padding, location_height, false,
++                                      0, /*intra_item_padding=*/0, icon_left,
++                                      tor_circuit_view_);
++  }
++
+   const bool show_overriding_permission_chip =
+       permission_dashboard_view_->GetVisible() && !ShouldShowKeywordBubble();
+   if (show_overriding_permission_chip) {
+@@ -1377,11 +1391,15 @@ int LocationBarView::GetMinimumLeadingWidth() const {
+     return 0;
+   }
+ 
++  // davidium: the Tor circuit button, when it is shown.
++  const int tor_circuit_width = IncrementalMinimumWidth(tor_circuit_view_);
++
+   if (location_icon_view_->GetShowText()) {
+-    return location_icon_view_->GetMinimumLabelTextWidth();
++    return tor_circuit_width + location_icon_view_->GetMinimumLabelTextWidth();
+   }
+ 
+-  return GetLayoutConstant(LayoutConstant::kLocationBarElementPadding) +
++  return tor_circuit_width +
++         GetLayoutConstant(LayoutConstant::kLocationBarElementPadding) +
+          location_icon_view_->GetMinimumSize().width();
+ }
+ 
+@@ -1563,6 +1581,9 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
+     onion_location_view_->Update(browser_ ? GetWebContents() : nullptr,
+                                  should_hide_page_actions);
+   }
++  if (tor_circuit_view_) {
++    tor_circuit_view_->Update(browser_ ? GetWebContents() : nullptr);
++  }
+ }
+ 
+ void LocationBarView::RefreshClearAllButtonIcon() {
+@@ -2217,6 +2238,7 @@ void LocationBarView::OnTouchUiChanged() {
+     view->SetFontList(font_list);
+   }
+   onion_location_view_->SetFontList(font_list);
++  tor_circuit_view_->SetFontList(font_list);
+   location_icon_view_->Update(/*suppress_animations=*/false,
+                               ShouldUsePopupOpenAppearance());
+   PreferredSizeChanged();
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -56,6 +56,7 @@ class BrowserWindowInterface;
+ class CommandUpdater;
+ class ContentSettingBubbleModelDelegate;
+ class DavidiumOnionLocationView;
++class DavidiumTorCircuitView;
+ class OmniboxController;
+ class OmniboxContextMenu;
+ enum class OmniboxPart;
+@@ -604,6 +605,9 @@ class LocationBarView
+   // davidium: the ".onion available" button.
+   raw_ptr<DavidiumOnionLocationView> onion_location_view_ = nullptr;
+ 
++  // davidium: the Tor circuit button, at the start of the location bar.
++  raw_ptr<DavidiumTorCircuitView> tor_circuit_view_ = nullptr;
++
+   // The container for page action icons.
+   raw_ptr<page_actions::PageActionContainerView> page_action_container_ =
+       nullptr;

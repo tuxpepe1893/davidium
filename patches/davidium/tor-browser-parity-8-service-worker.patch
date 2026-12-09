@@ -1,0 +1,139 @@
+# Hide navigator.serviceWorker and the ServiceWorker, ServiceWorkerContainer, ServiceWorkerRegistration and NavigationPreloadManager interfaces from windows and (shared and dedicated) workers, as Tor Browser's dom.serviceWorkers.enabled=false does.
+diff --git a/third_party/blink/renderer/modules/service_worker/navigation_preload_manager.idl b/third_party/blink/renderer/modules/service_worker/navigation_preload_manager.idl
+--- a/third_party/blink/renderer/modules/service_worker/navigation_preload_manager.idl
++++ b/third_party/blink/renderer/modules/service_worker/navigation_preload_manager.idl
+@@ -5,7 +5,10 @@
+ // https://w3c.github.io/ServiceWorker/#navigation-preload-manager
+ [
+     SecureContext,
+-    Exposed=(Window,Worker)
++    // davidium: Tor Browser hides it with the service worker pref
++    // (NavigationPreloadManager::IsEnabled() requires ServiceWorkersEnabled()).
++    // The ServiceWorker global keeps it.
++    Exposed(Window DavidiumExposeServiceWorker,DedicatedWorker DavidiumExposeServiceWorker,SharedWorker DavidiumExposeServiceWorker,ServiceWorker StableBlinkFeatures)
+ ] interface NavigationPreloadManager {
+     [CallWith=ScriptState] Promise<undefined> enable();
+     [CallWith=ScriptState] Promise<undefined> disable();
+diff --git a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
+--- a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
++++ b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.cc
+@@ -23,12 +23,12 @@ ServiceWorkerContainer* NavigatorServiceWorker::From(
+     return nullptr;
+   }
+   // davidium: Tor Browser has dom.serviceWorkers.enabled=false
+-  // (001-base-profile.js), which removes navigator.serviceWorker for web
+-  // content. Blink has no per-context way to hide an attribute (see
+-  // [ContextEnabled], which can only opt contexts in and needs a hook in the
+-  // extension renderer), so web content is treated like a context that may not
+-  // use service workers: serviceWorker() below throws the SecurityError
+-  // Chromium already uses for opaque origins. Extension and chrome: pages keep
++  // (001-base-profile.js). navigator.serviceWorker and the service worker
++  // interfaces are not exposed to script at all (runtime feature
++  // DavidiumExposeServiceWorker, see navigator_service_worker.idl), so this
++  // is a second layer for callers inside Blink: web content is treated like a
++  // context that may not use service workers (a SecurityError for an
++  // attribute access that still gets here). Extension and chrome: pages keep
+   // the container. The browser refuses every web scope as well
+   // (ChromeContentBrowserClient::AllowServiceWorker).
+   if (!davidium::IsPrivilegedContext(&execution_context)) {
+diff --git a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.idl b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.idl
+--- a/third_party/blink/renderer/modules/service_worker/navigator_service_worker.idl
++++ b/third_party/blink/renderer/modules/service_worker/navigator_service_worker.idl
+@@ -6,5 +6,7 @@
+ [
+     ImplementedAs=NavigatorServiceWorker
+ ] partial interface Navigator {
+-    [SecureContext, RaisesException, CallWith=ScriptState] readonly attribute ServiceWorkerContainer serviceWorker;
++    // davidium: Tor Browser dom.serviceWorkers.enabled=false removes the
++    // attribute (Navigator.webidl, Func="ServiceWorkersEnabled").
++    [RuntimeEnabled=DavidiumExposeServiceWorker, SecureContext, RaisesException, CallWith=ScriptState] readonly attribute ServiceWorkerContainer serviceWorker;
+ };
+diff --git a/third_party/blink/renderer/modules/service_worker/service_worker.idl b/third_party/blink/renderer/modules/service_worker/service_worker.idl
+--- a/third_party/blink/renderer/modules/service_worker/service_worker.idl
++++ b/third_party/blink/renderer/modules/service_worker/service_worker.idl
+@@ -45,7 +45,13 @@ enum ServiceWorkerState {
+     // TODO(https://crbug.com/422940475): Expose this to Worker
+     // after Service Worker APIs are supported on dedicated
+     // workers and shared workers.
+-    Exposed(Window StableBlinkFeatures,ServiceWorker StableBlinkFeatures,DedicatedWorker ServiceWorkerInDedicatedWorker)
++    // davidium: Tor Browser dom.serviceWorkers.enabled=false hides the
++    // interface (ServiceWorker.webidl, Func="ServiceWorkersEnabled") in
++    // windows and workers. Window and DedicatedWorker use
++    // DavidiumExposeServiceWorker (DedicatedWorker used to use
++    // ServiceWorkerInDedicatedWorker, which would bring the interface back if
++    // enabled); the ServiceWorker global keeps StableBlinkFeatures.
++    Exposed(Window DavidiumExposeServiceWorker,ServiceWorker StableBlinkFeatures,DedicatedWorker DavidiumExposeServiceWorker)
+ ] interface ServiceWorker : EventTarget {
+ 
+     [CallWith=ScriptState, RaisesException] void postMessage(any message, sequence<object> transfer);
+diff --git a/third_party/blink/renderer/modules/service_worker/service_worker_container.idl b/third_party/blink/renderer/modules/service_worker/service_worker_container.idl
+--- a/third_party/blink/renderer/modules/service_worker/service_worker_container.idl
++++ b/third_party/blink/renderer/modules/service_worker/service_worker_container.idl
+@@ -32,7 +32,12 @@
+ [
+     // TODO(https://crbug.com/422940475): This should be exposed to
+     // Window,Worker once we support SharedWorkers.
+-    Exposed(Window StableBlinkFeatures,DedicatedWorker ServiceWorkerInDedicatedWorker),
++    // davidium: Tor Browser dom.serviceWorkers.enabled=false hides the
++    // interface (ServiceWorkerContainer.webidl, Func="ServiceWorkersEnabled").
++    // Window and DedicatedWorker use DavidiumExposeServiceWorker in place of
++    // StableBlinkFeatures and ServiceWorkerInDedicatedWorker, so enabling that
++    // base feature does not bring the interface back.
++    Exposed(Window DavidiumExposeServiceWorker,DedicatedWorker DavidiumExposeServiceWorker),
+     SecureContext
+ ] interface ServiceWorkerContainer : EventTarget {
+     readonly attribute ServiceWorker? controller;
+diff --git a/third_party/blink/renderer/modules/service_worker/service_worker_registration.idl b/third_party/blink/renderer/modules/service_worker/service_worker_registration.idl
+--- a/third_party/blink/renderer/modules/service_worker/service_worker_registration.idl
++++ b/third_party/blink/renderer/modules/service_worker/service_worker_registration.idl
+@@ -13,7 +13,11 @@ enum ServiceWorkerUpdateViaCache {
+ [
+     ActiveScriptWrappable,
+     SecureContext,
+-    Exposed=(Window,Worker)
++    // davidium: Tor Browser dom.serviceWorkers.enabled=false hides the
++    // interface (ServiceWorkerRegistration.webidl, Func="ServiceWorkersEnabled")
++    // in windows and in dedicated and shared workers. The ServiceWorker global
++    // (self.registration of an extension's background) keeps it.
++    Exposed(Window DavidiumExposeServiceWorker,DedicatedWorker DavidiumExposeServiceWorker,SharedWorker DavidiumExposeServiceWorker,ServiceWorker StableBlinkFeatures)
+ ] interface ServiceWorkerRegistration : EventTarget {
+     readonly attribute ServiceWorker? installing;
+     readonly attribute ServiceWorker? waiting;
+diff --git a/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.idl b/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.idl
+--- a/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.idl
++++ b/third_party/blink/renderer/modules/service_worker/worker_navigator_service_worker.idl
+@@ -9,5 +9,7 @@
+     // support SharedWorkers
+     Exposed(DedicatedWorker ServiceWorkerInDedicatedWorker)
+ ] partial interface WorkerNavigator {
+-    [SecureContext, RaisesException, CallWith=ScriptState] readonly attribute ServiceWorkerContainer serviceWorker;
++    // davidium: Tor Browser dom.serviceWorkers.enabled=false removes the
++    // attribute (WorkerNavigator.webidl, Func="ServiceWorkersEnabled").
++    [RuntimeEnabled=DavidiumExposeServiceWorker, SecureContext, RaisesException, CallWith=ScriptState] readonly attribute ServiceWorkerContainer serviceWorker;
+ };
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3326,6 +3326,22 @@
+       name: "DavidiumWebGLProtection",
+       status: "stable",
+     },
++    {
++      // Tor Browser 001-base-profile.js: dom.serviceWorkers.enabled=false.
++      // dom/serviceworkers/ServiceWorkerUtils.cpp ServiceWorkersEnabled() is
++      // the Func= of Navigator.serviceWorker, WorkerNavigator.serviceWorker,
++      // ServiceWorker, ServiceWorkerContainer and ServiceWorkerRegistration
++      // (and, through NavigationPreloadManager::IsEnabled(), of
++      // NavigationPreloadManager) in dom/webidl, so with the pref off none of
++      // them exists. Off: the attributes and the interfaces are undefined in
++      // windows, dedicated workers and shared workers. ServiceWorkerContainer
++      // and ServiceWorker are tied to this feature in dedicated workers too,
++      // so enabling ServiceWorkerInDedicatedWorker alone does not expose
++      // them. The ServiceWorker global (an extension's background) is not
++      // affected. Enable to expose the service worker API surface again; the
++      // browser still refuses every web scope.
++      name: "DavidiumExposeServiceWorker",
++    },
+     {
+       // Tor Browser 001-base-profile.js: webgl.enable-webgl2=false. Enable to expose WebGL2.
+       name: "DavidiumExposeWebGL2",

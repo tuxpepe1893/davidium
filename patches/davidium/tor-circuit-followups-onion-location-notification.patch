@@ -1,0 +1,277 @@
+# One-time 'Try Onion Services' bubble below the .onion available button (Tor Browser's OnionLocationParent.showNotification), shown once ever; the Local State pref is registered by RegisterOnionLocationPrefs().
+diff --git a/chrome/browser/davidium/onion_location_tab_helper.cc b/chrome/browser/davidium/onion_location_tab_helper.cc
+--- a/chrome/browser/davidium/onion_location_tab_helper.cc
++++ b/chrome/browser/davidium/onion_location_tab_helper.cc
+@@ -16,6 +16,8 @@
+ #include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/davidium/onion_location.h"
+ #include "chrome/common/chrome_isolated_world_ids.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/navigation_handle.h"
+@@ -43,6 +45,23 @@ constexpr char16_t kReadMetaTagsScript[] =
+ 
+ }  // namespace
+ 
++void RegisterOnionLocationPrefs(PrefRegistrySimple* registry) {
++  registry->RegisterBooleanPref(kOnionLocationNotificationShownPref, false);
++}
++
++bool ShouldShowOnionLocationNotification(PrefService* local_state) {
++  return local_state &&
++         local_state->FindPreference(kOnionLocationNotificationShownPref) &&
++         !local_state->GetBoolean(kOnionLocationNotificationShownPref);
++}
++
++void SetOnionLocationNotificationShown(PrefService* local_state) {
++  if (local_state &&
++      local_state->FindPreference(kOnionLocationNotificationShownPref)) {
++    local_state->SetBoolean(kOnionLocationNotificationShownPref, true);
++  }
++}
++
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(OnionLocationTabHelper);
+ 
+ OnionLocationTabHelper::OnionLocationTabHelper(
+diff --git a/chrome/browser/davidium/onion_location_tab_helper.h b/chrome/browser/davidium/onion_location_tab_helper.h
+--- a/chrome/browser/davidium/onion_location_tab_helper.h
++++ b/chrome/browser/davidium/onion_location_tab_helper.h
+@@ -15,8 +15,31 @@
+ #include "content/public/browser/web_contents_user_data.h"
+ #include "url/gurl.h"
+ 
++class PrefRegistrySimple;
++class PrefService;
++
+ namespace davidium {
+ 
++// Local State: true once the one-time notification about onion services was
++// shown. Tor Browser keeps this in privacy.prioritizeonions.showNotification
++// (default true, set to false when the notification is shown;
++// OnionLocationParent.sys.mjs, showNotification()), a pref that survives
++// restarts while its browsing data does not; davidium's Local State does the
++// same, as the profile is deleted at exit.
++inline constexpr char kOnionLocationNotificationShownPref[] =
++    "davidium.onion_location.notification_shown";
++
++// Registers the pref above in Local State. Called from RegisterLocalStatePrefs()
++// in davidium.cc.
++void RegisterOnionLocationPrefs(PrefRegistrySimple* registry);
++
++// True if the one-time notification should be shown now: it was not shown
++// before, and the pref is registered (a missing registration shows nothing).
++bool ShouldShowOnionLocationNotification(PrefService* local_state);
++
++// Records that the notification was shown, for good.
++void SetOnionLocationNotificationShown(PrefService* local_state);
++
+ // Finds the onion location of the page of a tab: the Onion-Location response
+ // header or a <meta http-equiv="onion-location"> of an https page, as Tor
+ // Browser's Document.cpp does (see ParseOnionLocation() in onion_location.h).
+diff --git a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc
+--- a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc
++++ b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc
+@@ -4,23 +4,69 @@
+ 
+ #include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
+ 
++#include <memory>
++#include <utility>
++
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"  // nogncheck
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/page_navigator.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/base/models/dialog_model_field.h"
+ #include "ui/base/models/image_model.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
+ #include "ui/gfx/font_list.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/bubble/bubble_border.h"
++#include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
+ 
+ namespace {
+ 
+ constexpr auto kForegroundColorId = kColorOmniboxIconForeground;
+ 
++// The page behind "Learn more…". Tor Browser opens its manual page about
++// onion services (TorStrings.sys.mjs, onionLocation.learnMoreURLNotification:
++// https://tb-manual.torproject.org/<locale>/onion-services/), which redirects
++// to this page of the Tor Project's support site (used directly, to save the
++// redirect hops).
++constexpr char kLearnMoreUrl[] =
++    "https://support.torproject.org/tor-browser/features/onion-services/";
++
++void OpenLearnMore(base::WeakPtr<content::WebContents> web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  web_contents->OpenURL(
++      content::OpenURLParams(GURL(kLearnMoreUrl), content::Referrer(),
++                             WindowOpenDisposition::kNewForegroundTab,
++                             ui::PAGE_TRANSITION_LINK,
++                             /*is_renderer_initiated=*/false),
++      /*navigation_handle_callback=*/{});
++}
++
++void VisitOnionLocation(base::WeakPtr<content::WebContents> web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  if (auto* helper =
++          davidium::OnionLocationTabHelper::FromWebContents(web_contents.get())) {
++    helper->VisitOnionLocation();
++  }
++}
++
+ }  // namespace
+ 
+ DavidiumOnionLocationView::DavidiumOnionLocationView(
+@@ -44,6 +90,10 @@ void DavidiumOnionLocationView::Update(content::WebContents* web_contents,
+                                        bool force_hide) {
+   force_hide_ = force_hide;
+   if (web_contents_.get() != web_contents) {
++    // The notification belongs to the tab it was shown for (Tor Browser's
++    // popup notification is per browser and removed on a state change), so it
++    // must not outlive a switch to another tab.
++    CloseNotification();
+     web_contents_ = web_contents ? web_contents->GetWeakPtr()
+                                  : base::WeakPtr<content::WebContents>();
+     subscription_ = base::CallbackListSubscription();
+@@ -74,6 +124,75 @@ void DavidiumOnionLocationView::Refresh() {
+   SetVisible(visible);
+   GetViewAccessibility().SetIsIgnored(!visible);
+   PreferredSizeChanged();
++  if (visible) {
++    MaybeShowNotification();
++  } else {
++    // Tor Browser: OnionLocationParent.onStateChange() hides the notification
++    // when the page changes.
++    CloseNotification();
++  }
++}
++
++void DavidiumOnionLocationView::MaybeShowNotification() {
++  if (!davidium::ShouldShowOnionLocationNotification(
++          g_browser_process->local_state())) {
++    return;
++  }
++  // The button has no size yet: open the bubble when the layout is done.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&DavidiumOnionLocationView::ShowNotification,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void DavidiumOnionLocationView::ShowNotification() {
++  if (!web_contents_ || !GetVisible() || !GetWidget() ||
++      notification_tracker_.view()) {
++    return;
++  }
++  // Tor Browser: showNotification() returns if the pref is false, and sets it
++  // to false before it shows the notification.
++  PrefService* local_state = g_browser_process->local_state();
++  if (!davidium::ShouldShowOnionLocationNotification(local_state)) {
++    return;
++  }
++  davidium::SetOnionLocationNotificationShown(local_state);
++
++  ui::DialogModel::Builder builder;
++  builder.SetTitle(
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_TITLE));
++  builder.AddParagraph(ui::DialogModelLabel(
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_BODY)));
++  builder.AddExtraLink(ui::DialogModelLabel::CreateLink(
++      IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_LEARN_MORE,
++      base::BindRepeating(&OpenLearnMore, web_contents_)));
++  // "Visit the .onion" does what the button does (redirect()).
++  builder.AddOkButton(
++      base::BindOnce(&VisitOnionLocation, web_contents_),
++      ui::DialogModel::Button::Params().SetLabel(l10n_util::GetStringUTF16(
++          IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_LOAD)));
++  builder.AddCancelButton(
++      base::DoNothing(),
++      ui::DialogModel::Button::Params().SetLabel(l10n_util::GetStringUTF16(
++          IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_NOT_NOW)));
++
++  // Tor Browser: position "bottomright topright", and persistent: the
++  // notification stays when the window loses focus.
++  auto bubble = std::make_unique<views::BubbleDialogModelHost>(
++      builder.Build(), this, views::BubbleBorder::TOP_RIGHT);
++  bubble->set_close_on_deactivate(false);
++  notification_tracker_.SetView(bubble->GetContentsView());
++  views::BubbleDialogDelegate::CreateBubbleDeprecated(
++      std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
++      ->Show();
++}
++
++void DavidiumOnionLocationView::CloseNotification() {
++  if (views::View* bubble = notification_tracker_.view()) {
++    notification_tracker_.SetView(nullptr);
++    if (views::Widget* widget = bubble->GetWidget()) {
++      widget->Close();
++    }
++  }
+ }
+ 
+ void DavidiumOnionLocationView::OnThemeChanged() {
+diff --git a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h
+--- a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h
++++ b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h
+@@ -9,6 +9,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view_tracker.h"
+ 
+ namespace content {
+ class WebContents;
+@@ -23,6 +24,14 @@ class FontList;
+ // opens that onion page in the tab. This is Tor Browser 16.0's button
+ // (browser/components/onionservices/OnionLocationParent.sys.mjs,
+ // onionlocation-urlbar.inc.xhtml), an icon and the label ".onion available".
++//
++// The first time a page offers an onion location, a bubble opens below the
++// button that suggests onion services: "Try Onion Services", with "Visit the
++// .onion", "Not Now" and a "Learn more…" link (OnionLocationParent.sys.mjs,
++// showNotification()). It is shown once ever (Local State, see
++// davidium::kOnionLocationNotificationShownPref), stays until the user answers
++// it or the page changes, and is never shown in direct (no-Tor) mode, where
++// there is no onion location.
+ class DavidiumOnionLocationView : public IconLabelBubbleView {
+   METADATA_HEADER(DavidiumOnionLocationView, IconLabelBubbleView)
+ 
+@@ -47,10 +56,18 @@ class DavidiumOnionLocationView : public IconLabelBubbleView {
+  private:
+   void Refresh();
+   void UpdateIcon();
++  // Shows the one-time bubble if it was not shown yet. Called when the button
++  // appears.
++  void MaybeShowNotification();
++  void ShowNotification();
++  void CloseNotification();
+ 
+   base::WeakPtr<content::WebContents> web_contents_;
+   bool force_hide_ = false;
+   base::CallbackListSubscription subscription_;
++  // The notification bubble, while it is open.
++  views::ViewTracker notification_tracker_;
++  base::WeakPtrFactory<DavidiumOnionLocationView> weak_factory_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_ONION_LOCATION_VIEW_H_

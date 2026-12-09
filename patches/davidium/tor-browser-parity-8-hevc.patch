@@ -1,0 +1,93 @@
+# Report HEVC as unsupported in every build (decode and encode), as Tor Browser's media.hevc.enabled=false does, even if proprietary_codecs and enable_platform_hevc are turned on.
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -228,7 +228,21 @@ bool IsAudioCodecProprietary(AudioCodec codec) {
+ }
+ #endif  // !BUILDFLAG(USE_PROPRIETARY_CODECS)
+ 
++// davidium: Tor Browser sets media.hevc.enabled to false
++// (browser/app/profile/001-base-profile.js, tor-browser#43950): HEVC support
++// depends on the hardware, so reporting it would reveal the GPU. HEVC is
++// reported as unsupported in every build, also one that sets
++// proprietary_codecs=true and enable_platform_hevc=true (flags.gn turns both
++// the HEVC parser/decoder and enable_platform_hevc off). Every decode query
++// (canPlayType, MediaSource.isTypeSupported, MediaCapabilities, WebCodecs)
++// ends in IsDefaultDecoderSupportedVideoType(), which calls this.
++constexpr bool kDavidiumReportHevcSupport = false;
++
+ bool IsDecoderHevcProfileSupported(const VideoType& type) {
++  if (!kDavidiumReportHevcSupport) {
++    return false;
++  }
++
+   if (!IsColorSpaceSupported(type.color_space)) {
+     return false;
+   }
+@@ -558,8 +572,10 @@ bool IsEncoderOptionalVideoType(const media::VideoType& type) {
+   }
+   switch (type.codec) {
+     case media::VideoCodec::kHEVC:
+-      // HEVC only has platform encoder support.
+-      return BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_ENCODE_SUPPORT);
++      // HEVC only has platform encoder support. davidium: never reported,
++      // see kDavidiumReportHevcSupport.
++      return kDavidiumReportHevcSupport &&
++             BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_ENCODE_SUPPORT);
+     case media::VideoCodec::kH264:
+     case media::VideoCodec::kAV1:
+     case media::VideoCodec::kVP8:
+diff --git a/media/base/supported_types_unittest.cc b/media/base/supported_types_unittest.cc
+--- a/media/base/supported_types_unittest.cc
++++ b/media/base/supported_types_unittest.cc
+@@ -60,16 +60,11 @@ TEST(SupportedTypesTest, IsDecoderSupportedVideoTypeBasics) {
+                                             VIDEO_CODEC_PROFILE_UNKNOWN,
+                                             kUnspecifiedLevel, kColorSpace}));
+ 
+-#if BUILDFLAG(ENABLE_PLATFORM_HEVC) && \
+-    !BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
+-  EXPECT_TRUE(IsDecoderSupportedVideoType({VideoCodec::kHEVC,
+-                                           VIDEO_CODEC_PROFILE_UNKNOWN,
+-                                           kUnspecifiedLevel, kColorSpace}));
+-#else
++  // davidium: HEVC is never reported as supported (Tor Browser,
++  // media.hevc.enabled=false), whatever the build flags say.
+   EXPECT_FALSE(IsDecoderSupportedVideoType({VideoCodec::kHEVC,
+                                             VIDEO_CODEC_PROFILE_UNKNOWN,
+                                             kUnspecifiedLevel, kColorSpace}));
+-#endif
+ }
+ 
+ #if defined(ENABLE_LIBVPX)
+@@ -472,8 +467,9 @@ TEST(SupportedTypesTest, IsEncoderOptionalVideoType) {
+       IsEncoderOptionalVideoType({VideoCodec::kAV1, AV1PROFILE_PROFILE_MAIN}),
+       !BUILDFLAG(ENABLE_LIBAOM));
+ 
+-  EXPECT_EQ(IsEncoderOptionalVideoType({VideoCodec::kHEVC, HEVCPROFILE_MAIN}),
+-            BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_ENCODE_SUPPORT));
++  // davidium: never reported, whatever the build flags say.
++  EXPECT_FALSE(
++      IsEncoderOptionalVideoType({VideoCodec::kHEVC, HEVCPROFILE_MAIN}));
+ 
+   EXPECT_EQ(IsEncoderOptionalVideoType({VideoCodec::kVP9, VP9PROFILE_PROFILE0}),
+             !BUILDFLAG(ENABLE_LIBVPX));
+@@ -683,7 +679,8 @@ TEST(SupportedTypesTest, ColorSpaceSupport_H264_BypassesColorSpaceCheck) {
+ 
+ // HEVC calls IsColorSpaceSupported() when HEVC decoding is unconditionally
+ // enabled, so it rejects invalid color spaces unlike H264.
+-#if BUILDFLAG(ENABLE_PLATFORM_HEVC) && \
++// davidium: these need a build that reports HEVC, which davidium never does.
++#if 0 && BUILDFLAG(ENABLE_PLATFORM_HEVC) && \
+     !BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
+ TEST(SupportedTypesTest, ColorSpaceSupport_UnusualButValid_HEVC) {
+   constexpr int kLevel = 0;
+@@ -1049,7 +1046,8 @@ TEST(SupportedTypesTest, HdrMetadata_UnspecifiedTransfer) {
+                        gfx::ColorSpace::RangeID::LIMITED)}));
+ }
+ 
+-#if BUILDFLAG(ENABLE_PLATFORM_HEVC) && \
++// davidium: these need a build that reports HEVC, which davidium never does.
++#if 0 && BUILDFLAG(ENABLE_PLATFORM_HEVC) && \
+     !BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
+ TEST(SupportedTypesTest, ColorSpaceSupport_HEVC_AlwaysValidated) {
+   // HEVC should reject INVALID color space regardless of platform support

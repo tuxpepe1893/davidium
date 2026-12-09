@@ -50,9 +50,12 @@ None of the licenses below gives a right to use a project's name or logo.
    patches in patches/davidium that are not derived from anything listed
    here): BSD-3-Clause, the text in LICENSE.
  - The few parts of davidium files that are copied from Tor Browser (an
-   en-US key table and some interface strings, section 5): MPL-2.0,
+   en-US key table, a strip-on-share list, the address patterns of the
+   crypto address warning and interface strings, section 5): MPL-2.0,
    LICENSES/MPL-2.0.txt. The rest of those files is BSD-3-Clause or
-   Chromium's.
+   Chromium's. The Bech32 checksum (chrome/browser/davidium/bech32_checksum.*)
+   is adapted from Pieter Wuille's reference implementation through Tor
+   Browser and is MIT, LICENSES/MIT-bech32.txt (section 5, item k).
  - Each upstream file or patch: the license of its upstream project, as
    listed in sections 4 to 7. Original copyright headers stay in the files.
  - The browser binary built from patches/series (the executable, and the
@@ -74,7 +77,7 @@ None of the licenses below gives a right to use a project's name or logo.
  - Bundled programs that run as separate processes or separate extensions
    keep their own licenses (section 6): Tor (BSD-3-Clause, or GPL when built
    with --enable-gpl, as in the Flatpak and in the Docker image), NoScript
-   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0, with filter lists
+   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0-or-later, with filter lists
    under their own licenses, section 6.3), and the pluggable
    transport programs of Tor (lyrebird and conjure-client, BSD, MIT and
    other licenses, with one LGPL-3.0 library in conjure-client, section
@@ -392,14 +395,69 @@ bundled components is added by patches/davidium/credits.patch
        proxying, locked proxy, TLS session identifiers, certificate pinning
        and trust, EME, onion handling, storage quota, accent colour, PDF
        scripting, crash reports)
-   This list is the result of reading the code comments of the patches in
-   patches/davidium on 2026-12-09. A patch that cites another file should be
-   added here when it lands.
+   The two lists above are the result of reading the code comments of the
+   patches in patches/davidium on 2026-12-09.
+   The patches of waves 5 to 5B-3 (tor-browser-parity-5-* to -8-*,
+   onion-network-*, tor-connection, tor-circuit-and-onion-auth,
+   tor-circuit-followups-*, davidium-home, tor-browser-ui) and some older
+   patches cite these further files
+   of the same branch. They were found on 2026-12-09 by a script that reads
+   the added lines of every patches/davidium/*.patch (that is, every
+   davidium file of the reference tree, new or changed), lists each word
+   that looks like a Mozilla source path or file name and is not a file of
+   Chromium, and was read by hand; each path was checked to exist on the
+   branch:
+     browser/components/cryptosafety/ (Bech32Decode.sys.mjs,
+       CryptoSafetyParent.sys.mjs, CryptoSafetyChild.sys.mjs)
+     browser/components/customizableui/CustomizableUI.sys.mjs
+     browser/components/onionservices/ (OnionLocationChild.sys.mjs,
+       OnionLocationParent.sys.mjs, content/authPrompt.js,
+       content/savedKeysDialog.js, content/onionlocation-urlbar.inc.xhtml)
+     browser/components/securitylevel/content/ (securityLevel.js,
+       securityLevelButton.css, securityLevelButton.inc.xhtml,
+       securityLevelPanel.inc.xhtml)
+     browser/components/torcircuit/content/torCircuitPanel.js
+     browser/base/content/navigator-toolbox.inc.xhtml
+     browser/components/abouttor/content/ (aboutTor.html, aboutTor.js,
+       aboutTor.css)
+     browser/components/urlbar/content/UrlbarInput.mjs
+     browser/base/content/nsContextMenu.sys.mjs
+     browser/modules/TorUIUtils.sys.mjs
+     toolkit/modules/ (DragDropFilter.sys.mjs, TorSettings.sys.mjs,
+       TorStrings.sys.mjs)
+     toolkit/components/tor-launcher/TorParsers.sys.mjs
+     toolkit/components/antitracking/ (URLQueryStringStripper.cpp,
+       URLQueryStrippingListService.sys.mjs,
+       StripOnShareLists/MPL2/StripOnShare.json)
+     toolkit/content/aboutNetError.mjs
+     toolkit/content/license.html (for the license of the code base)
+     toolkit/locales/en-US/toolkit/global/base-browser.ftl
+     toolkit/components/resistfingerprinting/ (nsRFPService.h,
+       content/letterboxing.css)
+     toolkit/themes/shared/design-system/dist/tokens-shared.css
+     netwerk/socket/nsSOCKSIOLayer.cpp
+     netwerk/base/nsIOService.cpp
+     dom/serviceworkers/ServiceWorkerUtils.cpp
+     dom/webidl/ (ServiceWorker.webidl, ServiceWorkerContainer.webidl,
+       ServiceWorkerRegistration.webidl)
+     dom/canvas/WebGLShaderValidator.cpp
+     netwerk/base/rust-helper/src/lib.rs
+     dom/webidl/Console.webidl
+     js/src/builtin/Date.cpp
+     extensions/spellcheck/locales/en-US/hunspell/ (en-US.aff, en-US.dic;
+       the dictionary davidium ships is Chromium's, section 6.6)
+   Read but not copied: toolkit/components/antitracking/StripOnShareLists/
+   LGPL/StripOnShareLGPL.json (LGPL; it is left out, see item f).
+   A patch that cites another file should be added here when it lands.
 
    Copied, not only followed. These parts are taken from Tor Browser
    (Copyright Mozilla Foundation and contributors, and the Tor Project's
    changes) and stay under MPL-2.0 (LICENSES/MPL-2.0.txt), whatever license
-   the rest of their file has. Source: the branch above.
+   the rest of their file has; item k is the one MIT exception. Source: the
+   branch above. The strings were found by comparing every string that
+   davidium patches add to a .grd or .grdp file with every string of the
+   branch's tor-browser.ftl, base-browser.ftl and TorStrings.sys.mjs
+   (a script, run on 2026-12-09, and read by hand).
     a. Key tables. The tables kControlKeys and kCharacterKeys in
        third_party/blink/renderer/core/events/davidium_keyboard_table.cc
        (created by patches/davidium/fingerprinting-renderer-3.patch) are
@@ -433,6 +491,117 @@ bundled components is added by patches/davidium/credits.patch
        are treated as adapted MPL-2.0 text.
     d. The NoScript policy tables, copied from SecurityLevel.sys.mjs: see
        section 6.2.
+    e. Onion error page text. The 17 messages IDS_ERRORPAGES_HEADING_ONION_*
+       (8), IDS_ERRORPAGES_SUMMARY_ONION_* (8) and IDS_ERRORPAGES_TITLE_ONION
+       in components/error_page_strings.grdp (onion-network-errors.patch) have
+       the English text of onion-neterror-* (the -header, -description and
+       -page-title strings) of toolkit/locales/en-US/toolkit/global/
+       tor-browser.ftl. The comment above them in the .grdp says so and
+       quotes the MPL notice; the rest of the .grdp is Chromium's
+       (BSD-3-Clause). Which error code gets which page is davidium's own code
+       (components/error_page/common/localized_error.cc), following
+       toolkit/content/aboutNetError.mjs (initOnionError) and
+       netwerk/socket/nsSOCKSIOLayer.cpp.
+    f. The strip-on-share list. chrome/browser/davidium/clean_link/
+       strip_on_share_list_mpl.cc and .h (tor-browser-parity-5-clean-link.patch)
+       hold toolkit/components/antitracking/StripOnShareLists/MPL2/
+       StripOnShare.json at commit a2bc39eae8c51682d01c390fee3991c097e76e17
+       of the branch: the same rule names, query parameters and origins in the
+       same order, only written as C++. Both files have the MPL-2.0 notice as
+       their header (this is the list of issue #36). The LGPL-licensed list of
+       Tor Browser (StripOnShareLists/LGPL/StripOnShareLGPL.json) is not
+       copied. strip_on_share.cc is davidium's own code (BSD-3-Clause),
+       written after URLQueryStringStripper.cpp,
+       URLQueryStrippingListService.sys.mjs, nsContextMenu.sys.mjs and
+       UrlbarInput.mjs.
+    g. Security level text. IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_STANDARD,
+       _SAFER and _SAFEST, and the words of IDS_DAVIDIUM_SECURITY_LEVEL_OPEN_
+       SETTINGS and of the level names, in chrome/app/davidium_ui_strings.grdp
+       (tor-browser-ui.patch), are the text of security-level-summary-*,
+       security-level-panel-open-settings-button and security-level-panel-
+       level-* of toolkit/locales/en-US/toolkit/global/base-browser.ftl. The
+       descriptions IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_STANDARD_DESC,
+       _SAFER_DESC and _SAFEST_DESC in chrome/app/settings_strings.grdp
+       (security-level-strings.patch) follow security-level-summary-* and
+       security-level-preferences-bullet-* of the same file, with the bullets
+       cut to what davidium does (the comment in the .grdp says so); they are
+       adapted MPL-2.0 text. The button and panel code is davidium's own,
+       written after browser/components/securitylevel/content/ and
+       CustomizableUI.sys.mjs.
+    h. Home page strings. IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER ("Search with
+       DuckDuckGo"), IDS_DAVIDIUM_HOME_ONIONIZE_LABEL ("Onionize") and
+       IDS_DAVIDIUM_HOME_ONIONIZE_TITLE ("Search using the onion site") in
+       chrome/app/davidium_home_strings.grdp (davidium-home.patch) are the
+       text of tor-browser-home-duck-duck-go-input and tor-browser-home-
+       onionize-toggle in tor-browser.ftl; the header of the .grdp says so.
+       The page itself (chrome/browser/ui/webui/davidium_home/) follows the
+       idea of browser/components/abouttor/content/ (aboutTor.html,
+       aboutTor.js, aboutTor.css): its HTML, CSS and JavaScript are
+       davidium's own (BSD-3-Clause), and only the two search addresses, the
+       field name "q" and the toggle default are taken.
+    i. Tor circuit and onion authorization text. In
+       chrome/app/generated_resources.grd and chrome/app/settings_strings.grdp
+       (tor-circuit-and-onion-auth.patch): IDS_TOR_CIRCUIT_TITLE, _INTRO
+       ("Tor Circuit", tor-circuit-panel-node-list-introduction),
+       _THIS_BROWSER, _BRIDGE, _BRIDGE_TYPED, _REGION_GUARD, _UNKNOWN_REGION,
+       _ONION_RELAYS, _NEW_BUTTON, _NEW_GUARD_NOTE and _NEW_BRIDGE_NOTE (the
+       tor-circuit-panel-* strings and menu-new-tor-circuit of tor-browser.ftl),
+       IDS_ONION_AUTH_TITLE, _DESCRIPTION, _KEY_PLACEHOLDER, _REMEMBER,
+       _INVALID_KEY and _SETTING_FAILED (onion-site-authentication-prompt-*
+       and onion-neterror-authorization-title) and
+       IDS_SETTINGS_DAVIDIUM_ONION_KEYS_TITLE, _ADDRESS, _REMOVE and
+       _REMOVE_ALL (onion-site-saved-keys-dialog-*). The other messages of
+       those two files are Chromium's. The code (the circuit table and
+       dialog, the onion authorization prompt, the saved keys list, the
+       control port parsing) is davidium's own re-implementation of
+       torCircuitPanel.js, authPrompt.js, savedKeysDialog.js,
+       TorUIUtils.sys.mjs, TorParsers.sys.mjs and TorControlPort.sys.mjs.
+    j. Interface text and patterns of the browser UI patch
+       (tor-browser-ui.patch). In chrome/app/davidium_ui_strings.grdp:
+       IDS_DAVIDIUM_ONION_AVAILABLE (".onion available", TorStrings.sys.mjs
+       onionLocation.onionAvailable) and IDS_DAVIDIUM_CRYPTO_WARNING_TITLE,
+       _BODY, _RELOAD and _DISMISS (crypto-safety-prompt-* of tor-browser.ftl);
+       from tor-circuit-followups-button.patch and
+       tor-circuit-followups-onion-location-notification.patch,
+       IDS_DAVIDIUM_TOR_CIRCUIT_BUTTON_TOOLTIP ("Tor Circuit",
+       tor-circuit-urlbar-button of tor-browser.ftl) and
+       IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_TITLE, _BODY, _LOAD, _NOT_NOW
+       and _LEARN_MORE (TorStrings.sys.mjs onionLocation.tryThis,
+       description, loadOnion, notNow and learnMore); the header of the
+       .grdp names these sources. The circuit button and the one-time
+       notification are davidium's own code, written after
+       torCircuitPanel.js, navigator-toolbox.inc.xhtml and
+       OnionLocationParent.sys.mjs; the button's icon was drawn for davidium. The address patterns of
+       chrome/browser/davidium/crypto_address_matcher.cc and .h (Copyright
+       (c) 2020, The Tor Project, Inc.) are taken from
+       browser/components/cryptosafety/CryptoSafetyParent.sys.mjs,
+       looksLikeCryptoAddress(), written as character checks; both files
+       have the MPL-2.0 notice as their header. The Onion-Location and
+       warning code is davidium's own, written after
+       OnionLocationChild.sys.mjs, OnionLocationParent.sys.mjs,
+       onionlocation-urlbar.inc.xhtml, CryptoSafetyChild.sys.mjs and
+       CryptoSafetyParent.sys.mjs.
+    k. The Bech32 checksum (MIT, not MPL). chrome/browser/davidium/
+       bech32_checksum.cc and .h (tor-browser-ui.patch) are adapted from the
+       reference implementation of Bech32, https://github.com/sipa/bech32,
+       through browser/components/cryptosafety/Bech32Decode.sys.mjs of Tor
+       Browser. License: MIT, Copyright (c) 2017 Pieter Wuille. Both files
+       carry that notice as their header. Text: LICENSES/MIT-bech32.txt, the
+       notice at the top of Bech32Decode.sys.mjs without its comment marks.
+    l. Short labels. A few interface strings that are one or two common
+       words equal Tor Browser's: "Standard", "Safer", "Safest", "Security
+       level", "Tor network", "Connected" and "Not connected"
+       (settings-polish.patch), "Connection", "Bridge addresses", "Proxy
+       type" and "Port" (tor-connection.patch), "New identity" and "Reset
+       your identity?" (new-identity.patch) and "New Tor circuit for this
+       site" (new-identity.patch, settings-new-circuit.patch), "Tor circuit"
+       (IDS_TOR_CIRCUIT_INTRO, see item i) and the pattern
+       "Security level: <level>" (IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_TOOLTIP
+       in chrome/app/davidium_ui_strings.grdp, the tooltip text of
+       security-level-toolbar-button-* in base-browser.ftl). They are plain
+       words that any English interface for the same features would use, and
+       they are not counted as copied text. If anyone does count them, they
+       are MPL-2.0 like the rest.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
@@ -610,7 +779,10 @@ ship with it.
    is therefore the release asset itself (pinned by SHA-256 in
    docker/components.env), which the davidium Authors provide with the
    repository above under the offer in section 3.
-   License: GPL-3.0. Copyright Raymond Hill and contributors. Text:
+   License: GPL-3.0-or-later: the notice in its source files (for example
+   js/background.js) says "either version 3 of the License, or (at your
+   option) any later version"; the repository's LICENSE.txt is the GPL-3.0
+   text. Copyright Raymond Hill and contributors. Text:
    LICENSES/GPL-3.0.txt (the extension ships LICENSE.txt, with the same
    text). It also ships csstree (MIT, Copyright 2016-2022 Roman Dvornov),
    CodeMirror (MIT, Copyright 2018-2021 Marijn Haverbeke and others, and a
@@ -986,6 +1158,64 @@ ship with it.
        (patches/davidium/tor-connection.patch, tor_pt_config.cc).
 
 
+6.6 en-US spell-check dictionary (Flatpak and Docker image)
+   en-US-10-2.bdic of Chromium's hunspell_dictionaries repository,
+   https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries, at
+   revision eb106bd524eea61487644fffeec0d229fa41791a (the revision that
+   Chromium's DEPS pins for this Chromium version, in
+   src/third_party/hunspell_dictionaries). Chromium would download the file
+   from Google, which davidium turns off, so the build carries it, as Tor
+   Browser carries its own dictionary. It is installed unmodified as
+   Dictionaries/en-US-10-2.bdic next to the browser (/app/davidium in the
+   Flatpak, /opt/davidium in the Docker image). The repository serves a file
+   as base64 text only (?format=TEXT); the Flatpak manifest (module
+   spellcheck-dictionary) and the Dockerfile (stage "dictionary") decode it
+   and check the SHA-256 of the decoded file
+   (b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13) and of
+   README_en_US.txt
+   (168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371). The
+   source of the dictionary is the SCOWL word list and the scripts of
+   http://wordlist.sourceforge.net (Hunspell en_US, version 2020.12.07, made
+   by "mk-list --accents=strip en_US 60"), which Chromium converts to its
+   binary format.
+   License: a set of permissive licenses and public domain parts, stated in
+   README_en_US.txt of that revision. That file is the license text: the
+   Flatpak installs it as
+   /app/share/licenses/io.github.tuxpepe1893.Davidium/hunspell-en_US-README.txt,
+   the Docker image as /usr/share/doc/davidium/hunspell-en_US-README.txt, and
+   LICENSES/SCOWL-hunspell-en_US-README.txt is a copy of it (section 8). It
+   says that the dictionary is under the copyright of SCOWL, and names:
+    - SCOWL (the word lists, the scripts and their output): Copyright
+      2000-2018 by Kevin Atkinson. Permission to use, copy, modify,
+      distribute and sell for any purpose without fee, if the copyright and
+      permission notices appear in all copies and in supporting
+      documentation. No warranty.
+    - The affix file, a heavily modified version of english.aff of Ispell:
+      BSD license, Copyright 1993 Geoff Kuenning (clause 4 removed with his
+      permission; modifications must be marked, and binary redistributions
+      based on modified source must be marked as modified versions in the
+      documentation; his name may not be used to endorse products).
+    - VarCon: Copyright 2000-2016 Kevin Atkinson and 2016 Benjamin Titze,
+      with the same permission as SCOWL.
+    - WordNet 1.6, which was used to make the inflections database:
+      Copyright 1997 Princeton University, with a permission notice that has
+      to appear on all copies, and a ban on using the name of Princeton in
+      advertising.
+    - UKACD, the UK Advanced Cryptics Dictionary: Copyright (c) J Ross
+      Beresford 1993-1999. If it is used in a software package or
+      redistributed in any form, the copyright notice must be prominently
+      displayed and the text of the document included verbatim. This is why
+      the README ships whole.
+    - Public domain: the Moby words (Grady Ward), Brian Kelk's UK English
+      wordlist, the 12Dicts package and its Supplement and 3esl, 2of4brif and
+      5desk lists (Alan Beale), ENABLE (M\Cooper), the Jargon File word lists
+      and the US Census name lists (a government document).
+   The README is the only record of these licenses; no SPDX identifier
+   covers the set, and the Flatpak metainfo calls it
+   LicenseRef-SCOWL-Hunspell-en_US. davidium does not change the file. This
+   entry is also in the credits page of the browser (chrome://credits).
+
+
 7. Other packages in the container image
 ========================================
 
@@ -1190,3 +1420,22 @@ checked.
    LICENSES/MIT-urlhaus-filter.txt
        https://gitlab.com/malware-filter/urlhaus-filter/-/raw/main/LICENSE
        sha256 ded212ed5aa1602579095de45a7b6e1b2b6cab386a8b2b70bec5f7124c81238e
+
+   LICENSES/MIT-bech32.txt
+       the notice at the top of browser/components/cryptosafety/
+       Bech32Decode.sys.mjs in https://gitlab.torproject.org/tpo/applications/
+       tor-browser/-/raw/tor-browser-153.9.0esr-16.0-1/browser/components/
+       cryptosafety/Bech32Decode.sys.mjs (lines 4 to 22, without the comment
+       marks): the license text and "Copyright (c) 2017 Pieter Wuille" that
+       Tor Browser keeps for the code adapted from
+       https://github.com/sipa/bech32 (the repository has no LICENSE file;
+       its reference implementations carry the same text in their headers,
+       dated "2017, 2021" and "2017, 2020")
+       sha256 080936155ec597fb6000967f263244d754e783c7529bbb589a5087b88a9f7a1f
+
+   LICENSES/SCOWL-hunspell-en_US-README.txt
+       README_en_US.txt of https://chromium.googlesource.com/chromium/deps/
+       hunspell_dictionaries/+/eb106bd524eea61487644fffeec0d229fa41791a/
+       README_en_US.txt?format=TEXT (base64, decoded), the license text of
+       the bundled en-US dictionary (section 6.6)
+       sha256 168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371

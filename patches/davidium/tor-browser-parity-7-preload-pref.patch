@@ -1,0 +1,148 @@
+# The stored net.network_prediction_options follows the real state (no preloading): reset at every profile start, and chrome.privacy.network.networkPredictionEnabled reports false, is not controllable and cannot be set.
+diff --git a/chrome/browser/extensions/api/preference/BUILD.gn b/chrome/browser/extensions/api/preference/BUILD.gn
+--- a/chrome/browser/extensions/api/preference/BUILD.gn
++++ b/chrome/browser/extensions/api/preference/BUILD.gn
+@@ -17,6 +17,7 @@ source_set("preference") {
+   deps = [
+     "//base",
+     "//chrome/browser/extensions",
++    "//chrome/browser/prefetch",
+     "//chrome/browser/profiles",
+     "//components/autofill/core/common",
+     "//components/prefs",
+diff --git a/chrome/browser/extensions/api/preference/network_prediction_transformer.cc b/chrome/browser/extensions/api/preference/network_prediction_transformer.cc
+--- a/chrome/browser/extensions/api/preference/network_prediction_transformer.cc
++++ b/chrome/browser/extensions/api/preference/network_prediction_transformer.cc
+@@ -35,13 +35,12 @@ std::optional<base::Value> NetworkPredictionTransformer::ExtensionToBrowserPref(
+ std::optional<base::Value> NetworkPredictionTransformer::BrowserToExtensionPref(
+     const base::Value& browser_pref,
+     bool is_incognito_profile) {
+-  prefetch::NetworkPredictionOptions value =
+-      prefetch::NetworkPredictionOptions::kDefault;
+-  if (browser_pref.is_int()) {
+-    value =
+-        static_cast<prefetch::NetworkPredictionOptions>(browser_pref.GetInt());
+-  }
+-  return base::Value(value != prefetch::NetworkPredictionOptions::kDisabled);
++  // davidium: preloading is always off (prefetch::GetPreloadPagesState()
++  // ignores the stored value), so the extension API reports the real state,
++  // whatever an old profile, a policy or another reader stored. Tor Browser:
++  // 001-base-profile.js, network.prefetch-next = false,
++  // network.dns.disablePrefetch = true.
++  return base::Value(false);
+ }
+ 
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome/browser/extensions/api/preference/preference_api.cc
+--- a/chrome/browser/extensions/api/preference/preference_api.cc
++++ b/chrome/browser/extensions/api/preference/preference_api.cc
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/extensions/extension_service.h"
+ #include "chrome/browser/extensions/pref_mapping.h"
+ #include "chrome/browser/extensions/preference/preference_helpers.h"
++#include "chrome/browser/prefetch/pref_names.h"
+ #include "components/autofill/core/common/autofill_prefs.h"
+ #include "components/content_settings/core/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+@@ -66,6 +67,19 @@ constexpr char kIncognitoSpecific[] = "incognitoSpecific";
+ constexpr char kLevelOfControl[] = "levelOfControl";
+ constexpr char kValue[] = "value";
+ 
++// davidium: the preloading setting (chrome.privacy.network.networkPredictionEnabled)
++// cannot be changed by an extension. The real state is always "no preloading"
++// (prefetch::GetPreloadPagesState() ignores the pref), as in Tor Browser, which
++// turns every speculative network action off and has no way to turn it on, so
++// the API reports the setting as not controllable, set() and clear() do
++// nothing (as for a setting that a policy manages), and no change event is
++// sent. See NetworkPredictionTransformer for the value it reports.
++constexpr char kNotControllable[] = "not_controllable";
++
++bool IsLockedPref(const std::string& browser_pref) {
++  return browser_pref == prefetch::prefs::kNetworkPredictionOptions;
++}
++
+ bool StringToScope(const std::string& s, ChromeSettingScope& scope) {
+   scope = extensions::api::types::ParseChromeSettingScope(s);
+   return scope != ChromeSettingScope::kNone;
+@@ -104,6 +118,10 @@ void PreferenceEventRouter::OnPrefChanged(PrefService* pref_service,
+       browser_pref, &event_name, &permission);
+   CHECK(rv, base::NotFatalUntil::M161);
+ 
++  if (IsLockedPref(browser_pref)) {
++    return;
++  }
++
+   base::ListValue args;
+   const PrefService::Preference* pref =
+       pref_service->FindPreference(browser_pref);
+@@ -315,6 +333,9 @@ ExtensionFunction::ResponseAction GetPreferenceFunction::Run() {
+   std::string level_of_control =
+       extensions::preference_helpers::GetLevelOfControl(
+           profile, extension_id(), browser_pref, incognito);
++  if (IsLockedPref(browser_pref)) {
++    level_of_control = kNotControllable;
++  }
+ 
+   base::DictValue result;
+   ProduceGetResult(&result, pref->GetValue(), level_of_control, browser_pref,
+@@ -405,6 +426,10 @@ ExtensionFunction::ResponseAction SetPreferenceFunction::Run() {
+     return RespondNow(Error(kPermissionErrorMessage, pref_key));
+   }
+ 
++  if (IsLockedPref(browser_pref)) {
++    return RespondNow(NoArguments());
++  }
++
+   // As 3PCs are globally blocked in incognito re-allowing them is not
+   // supported, so error out.
+   if (incognito && browser_pref == prefs::kCookieControlsMode &&
+@@ -497,6 +522,10 @@ ExtensionFunction::ResponseAction ClearPreferenceFunction::Run() {
+     return RespondNow(Error(kPermissionErrorMessage, pref_key));
+   }
+ 
++  if (IsLockedPref(browser_pref)) {
++    return RespondNow(NoArguments());
++  }
++
+   auto* prefs_helper = ExtensionPrefsHelper::Get(browser_context());
+ 
+   prefs_helper->RemoveExtensionControlledPref(extension_id(), browser_pref,
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -3157,6 +3157,16 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+   // Please don't delete the following line. It is used by PRESUBMIT.py.
+   // END_MIGRATE_OBSOLETE_PROFILE_PREFS
+ 
++  // davidium: the real preloading state is always "no preloading"
++  // (prefetch::GetPreloadPagesState() ignores the pref, like Tor Browser, which
++  // has network.prefetch-next = false, network.dns.disablePrefetch = true and
++  // network.http.speculative-parallel-limit = 0 in 001-base-profile.js and no
++  // setting to change them). Reset the stored value at every profile start so
++  // that whatever reads the pref (chrome://settings, an old profile) sees the
++  // real state. Not part of the Chromium obsolete-pref list above, so that
++  // list can still be updated by script.
++  profile_prefs->ClearPref(prefs::kNetworkPredictionOptions);
++
+   // IMPORTANT NOTE: This code is *not* run on iOS Chrome. If a pref is migrated
+   // or cleared here, and that pref is also used in iOS Chrome, it may also need
+   // to be migrated or cleared specifically for iOS as well. This could be by
+diff --git a/chrome/browser/preloading/preloading_prefs.cc b/chrome/browser/preloading/preloading_prefs.cc
+--- a/chrome/browser/preloading/preloading_prefs.cc
++++ b/chrome/browser/preloading/preloading_prefs.cc
+@@ -49,9 +49,12 @@ PreloadPagesState GetPreloadPagesState(const PrefService& prefs) {
+   // The consumers checked (preconnect through PreconnectManagerImpl and
+   // LoadingPredictor::IsPreconnectEnabled, no-state prefetch, prefetch,
+   // search prefetch, prerender, WebPreferences::preloading_disabled) go
+-  // through this function or IsSomePreloadingEnabled(). Not covered: the
+-  // Early Hints preconnect in NavigationEarlyHintsManager::MaybePreconnect,
+-  // which does not look at this setting.
++  // through this function or IsSomePreloadingEnabled(). The Early Hints
++  // preconnect (NavigationEarlyHintsManager::MaybePreconnect) does not look at
++  // this setting: it is always off. The stored pref is reset at profile start
++  // (MigrateObsoleteProfilePrefs()), and chrome.privacy.network.
++  // networkPredictionEnabled reports the real state and cannot be changed
++  // (extensions/api/preference).
+   if (!g_honor_pref_for_testing) {
+     return PreloadPagesState::kNoPreloading;
+   }

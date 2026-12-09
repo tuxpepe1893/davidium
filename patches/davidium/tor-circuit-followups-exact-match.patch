@@ -1,0 +1,1133 @@
+# Tor circuit display: match Tor's streams to a site by the exact SOCKS credentials the network service holds (new GetTorCredentialsForSite mojo call), show each relay's country flag, build the circuit bubble from a dialog model, and drop the page info row (Tor Browser has none).
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -713,12 +713,6 @@ are declared in tools/grit/grit_args.gni.
+         </message>
+ 
+         <!-- davidium: Tor circuit display (Tor Browser: tor-circuit-panel-* in tor-browser.ftl) -->
+-        <message name="IDS_TOR_CIRCUIT_ROW_TITLE" desc="Title of the button in the page info bubble that shows the Tor circuit (the relays) that the current site uses (davidium)">
+-          Tor circuit
+-        </message>
+-        <message name="IDS_TOR_CIRCUIT_ROW_SUBTITLE" desc="Second line of the button in the page info bubble that shows the Tor circuit of the site (davidium)">
+-          The relays Tor uses for this site
+-        </message>
+         <message name="IDS_TOR_CIRCUIT_TITLE" desc="Title of the dialog that shows the Tor circuit of a site (davidium). The placeholder is the host name of the site.">
+           Circuit for <ph name="HOST">$1<ex>example.com</ex></ph>
+         </message>
+@@ -752,9 +746,6 @@ are declared in tools/grit/grit_args.gni.
+         <message name="IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE" desc="Note under the new circuit button when the circuit starts with a bridge (davidium)">
+           Your bridge may not change
+         </message>
+-        <message name="IDS_TOR_CIRCUIT_NOT_KNOWN" desc="Text of the Tor circuit dialog when the circuit of the site is not known (davidium)">
+-          The circuit for this site is not known yet. It is shown once the page has been loaded through Tor.
+-        </message>
+         <message name="IDS_TOR_CIRCUIT_CLOSE" desc="Button that closes the Tor circuit dialog (davidium)">
+           Close
+         </message>
+diff --git a/chrome/browser/davidium/circuit_isolation.cc b/chrome/browser/davidium/circuit_isolation.cc
+--- a/chrome/browser/davidium/circuit_isolation.cc
++++ b/chrome/browser/davidium/circuit_isolation.cc
+@@ -4,7 +4,11 @@
+ 
+ #include "chrome/browser/davidium/circuit_isolation.h"
+ 
++#include <utility>
++
+ #include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
+ #include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/davidium/tor_circuits.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -28,6 +32,14 @@ bool IsEnabled(Profile* profile) {
+   return profile && !IsDirectMode(*base::CommandLine::ForCurrentProcess());
+ }
+ 
++void OnCredentials(
++    base::OnceCallback<void(std::optional<std::vector<TorRelayInfo>>)> callback,
++    const std::string& username,
++    const std::string& password) {
++  std::move(callback).Run(
++      TorCircuitTracker::Get().GetCircuit(username, password));
++}
++
+ }  // namespace
+ 
+ void NewCircuitForSite(Profile* profile, const GURL& url) {
+@@ -52,4 +64,19 @@ void ResetAllCircuits(Profile* profile) {
+   TorCircuitTracker::Get().OnAllCircuitsReset();
+ }
+ 
++void GetTorCircuitForUrl(
++    Profile* profile,
++    const GURL& url,
++    base::OnceCallback<void(std::optional<std::vector<TorRelayInfo>>)>
++        callback) {
++  if (!IsEnabled(profile) || !url.SchemeIsHTTPOrHTTPS()) {
++    std::move(callback).Run(std::nullopt);
++    return;
++  }
++  network::mojom::NetworkContext* network_context =
++      profile->GetDefaultStoragePartition()->GetNetworkContext();
++  network_context->GetTorCredentialsForSite(
++      url, base::BindOnce(&OnCredentials, std::move(callback)));
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/circuit_isolation.h b/chrome/browser/davidium/circuit_isolation.h
+--- a/chrome/browser/davidium/circuit_isolation.h
++++ b/chrome/browser/davidium/circuit_isolation.h
+@@ -5,6 +5,13 @@
+ #ifndef CHROME_BROWSER_DAVIDIUM_CIRCUIT_ISOLATION_H_
+ #define CHROME_BROWSER_DAVIDIUM_CIRCUIT_ISOLATION_H_
+ 
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback_forward.h"
++#include "chrome/browser/davidium/tor_control_parse.h"
++
+ class GURL;
+ class Profile;
+ 
+@@ -22,6 +29,21 @@ void NewCircuitForSite(Profile* profile, const GURL& url);
+ // New Identity.
+ void ResetAllCircuits(Profile* profile);
+ 
++// The relays of the circuit that Tor uses now for the first-party site of
++// `url`, from the guard or bridge to the exit, for the circuit display. The
++// answer is nullopt if none is known: `url` is not http or https, direct mode,
++// the site has no SOCKS credentials yet or Tor has not shown which circuit they
++// got. The match is exact: the network service says which user name and
++// password the site has now, and the circuit that Tor reported for those
++// credentials is returned (Tor Browser: TorDomainIsolator.sys.mjs,
++// getCircuits()). `callback` runs asynchronously on the calling sequence, unless
++// the network service goes away first.
++void GetTorCircuitForUrl(
++    Profile* profile,
++    const GURL& url,
++    base::OnceCallback<void(std::optional<std::vector<TorRelayInfo>>)>
++        callback);
++
+ }  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_DAVIDIUM_CIRCUIT_ISOLATION_H_
+diff --git a/chrome/browser/davidium/tor_circuit_table.cc b/chrome/browser/davidium/tor_circuit_table.cc
+--- a/chrome/browser/davidium/tor_circuit_table.cc
++++ b/chrome/browser/davidium/tor_circuit_table.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/davidium/tor_circuit_table.h"
+ 
++#include <utility>
++
+ namespace davidium {
+ 
+ TorCircuitTable::TorCircuitTable() = default;
+@@ -12,12 +14,24 @@ TorCircuitTable::~TorCircuitTable() = default;
+ bool TorCircuitTable::OnStreamCircuit(const std::string& username,
+                                       const std::string& password,
+                                       std::vector<TorRelayInfo> relays) {
+-  if (relays.empty() || stale_.count({username, password}) > 0) {
++  if (relays.empty()) {
+     return false;
+   }
+-  auto it = entries_.find(username);
+-  if (it == entries_.end()) {
+-    if (entries_.size() >= kMaxSites) {
++  const Key key(username, password);
++  auto it = entries_.find(key);
++  if (it != entries_.end()) {
++    // Tor Browser: #updateCircuits() does nothing if the circuits are deeply
++    // equal to what it knew.
++    const std::vector<TorRelayInfo>& known = it->second.relays;
++    bool same = known.size() == relays.size();
++    for (size_t i = 0; same && i < relays.size(); ++i) {
++      same = known[i].fingerprint == relays[i].fingerprint;
++    }
++    if (same) {
++      return false;
++    }
++  } else {
++    if (entries_.size() >= kMaxCircuits) {
+       auto oldest = entries_.begin();
+       for (auto i = entries_.begin(); i != entries_.end(); ++i) {
+         if (i->second.sequence < oldest->second.sequence) {
+@@ -26,64 +40,35 @@ bool TorCircuitTable::OnStreamCircuit(const std::string& username,
+       }
+       entries_.erase(oldest);
+     }
+-    it = entries_.emplace(username, Entry()).first;
+-  } else if (it->second.password == password &&
+-             it->second.relays.size() == relays.size()) {
+-    bool same = true;
+-    for (size_t i = 0; i < relays.size(); ++i) {
+-      same = same && it->second.relays[i].fingerprint == relays[i].fingerprint;
+-    }
+-    if (same) {
+-      return false;
+-    }
++    it = entries_.emplace(key, Entry()).first;
+   }
+-  it->second.password = password;
+   it->second.relays = std::move(relays);
+   it->second.sequence = next_sequence_++;
+   return true;
+ }
+ 
+ const std::vector<TorRelayInfo>* TorCircuitTable::Find(
+-    std::string_view username) const {
+-  auto it = entries_.find(username);
++    const std::string& username,
++    const std::string& password) const {
++  auto it = entries_.find(Key(username, password));
+   return it == entries_.end() ? nullptr : &it->second.relays;
+ }
+ 
+-bool TorCircuitTable::MarkSiteStale(const std::string& username) {
+-  auto it = entries_.find(username);
+-  if (it == entries_.end()) {
+-    return false;
+-  }
+-  RememberStale(username, it->second.password);
+-  entries_.erase(it);
+-  return true;
+-}
+-
+-bool TorCircuitTable::MarkAllStale() {
+-  const bool had_entries = !entries_.empty();
+-  for (const auto& entry : entries_) {
+-    RememberStale(entry.first, entry.second.password);
++bool TorCircuitTable::RemoveUsername(const std::string& username) {
++  bool removed = false;
++  for (auto it = entries_.begin(); it != entries_.end();) {
++    if (it->first.first == username) {
++      it = entries_.erase(it);
++      removed = true;
++    } else {
++      ++it;
++    }
+   }
+-  entries_.clear();
+-  return had_entries;
++  return removed;
+ }
+ 
+ void TorCircuitTable::Clear() {
+   entries_.clear();
+-  stale_.clear();
+-  stale_order_.clear();
+-}
+-
+-void TorCircuitTable::RememberStale(const std::string& username,
+-                                    const std::string& password) {
+-  if (!stale_.insert({username, password}).second) {
+-    return;
+-  }
+-  stale_order_.push_back({username, password});
+-  while (stale_order_.size() > kMaxStalePasswords) {
+-    stale_.erase(stale_order_.front());
+-    stale_order_.pop_front();
+-  }
+ }
+ 
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_circuit_table.h b/chrome/browser/davidium/tor_circuit_table.h
+--- a/chrome/browser/davidium/tor_circuit_table.h
++++ b/chrome/browser/davidium/tor_circuit_table.h
+@@ -6,11 +6,8 @@
+ #define CHROME_BROWSER_DAVIDIUM_TOR_CIRCUIT_TABLE_H_
+ 
+ #include <cstdint>
+-#include <deque>
+ #include <map>
+-#include <set>
+ #include <string>
+-#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+@@ -18,63 +15,57 @@
+ 
+ namespace davidium {
+ 
+-// The relays of the circuit that Tor last used for each SOCKS user name, that
+-// is for each first-party site (net/socket/davidium_socks_auth.h: the user name
+-// is "<site>:0"). Plain C++ with no dependencies, so it can be tested without
+-// building the browser.
++// The relays of the circuit that Tor used for each pair of SOCKS credentials
++// (user name and password). Plain C++ with no dependencies, so it can be tested
++// without building the browser.
+ //
+-// Tor Browser keeps the circuit for the exact SOCKS user name and password of
+-// the site (TorDomainIsolator.sys.mjs, #updateCircuits) and drops a circuit
+-// when the site's nonce changes ("pending" circuit). The password nonces live
+-// in the network service, which may be another process, so the browser does
+-// not know them. The table gets the same result from what it does know: the
+-// password Tor reported for the last stream of a user name, and the moments
+-// where the browser itself changes the nonce of a site (MarkSiteStale) or of
+-// every site (MarkAllStale). A stream that was started with a password that
+-// was current before such a moment (its event arrives late) is ignored.
++// Tor Browser keeps the circuits the same way, by the exact credentials of the
++// stream (TorDomainIsolator.sys.mjs, #knownCircuits keyed by
++// #credentialsToKey(username, password), filled by #updateCircuits()), and the
++// circuit display asks for the circuit of the credentials the browser is
++// using for the page now (getCircuits()). The user name is "<first-party
++// site>:0" and the password holds the nonces of the site and of the user
++// context (net/socket/davidium_socks_auth.h). When the browser gives a site a
++// new nonce, the old password is simply never asked for again, so no circuit
++// is wrongly shown for the new credentials.
+ class TorCircuitTable {
+  public:
+-  // Most sites kept; the oldest is dropped beyond this.
+-  static constexpr size_t kMaxSites = 512;
+-  // Most passwords remembered as old.
+-  static constexpr size_t kMaxStalePasswords = 1024;
++  // Most credential pairs kept; the oldest is dropped beyond this.
++  static constexpr size_t kMaxCircuits = 512;
+ 
+   TorCircuitTable();
+   ~TorCircuitTable();
+ 
+   // Tor opened a stream with these SOCKS credentials on a circuit with these
+-  // relays. Returns true if what the table shows for `username` changed.
++  // relays. Returns true if what the table knows for the credentials changed.
+   bool OnStreamCircuit(const std::string& username,
+                        const std::string& password,
+                        std::vector<TorRelayInfo> relays);
+ 
+-  // The relays for `username`, or nullptr if no circuit is known for it.
+-  const std::vector<TorRelayInfo>* Find(std::string_view username) const;
++  // The relays of the circuit last seen for exactly these credentials, or
++  // nullptr if none is known.
++  const std::vector<TorRelayInfo>* Find(const std::string& username,
++                                        const std::string& password) const;
+ 
+-  // The browser gave `username` new SOCKS credentials: forget its circuit and
+-  // ignore the old password from now on. Returns true if there was a circuit.
+-  bool MarkSiteStale(const std::string& username);
++  // The browser gave `username` new credentials: forget what is known for the
++  // old ones (Tor Browser forgets the circuits of everything it cleared, see
++  // clearIsolation()). Returns true if anything was forgotten.
++  bool RemoveUsername(const std::string& username);
+ 
+-  // The browser forgot every site's credentials (New Identity).
+-  bool MarkAllStale();
+-
+-  // Tor was restarted, so nothing it told us is valid.
++  // Forgets everything: New Identity, or a new Tor process.
+   void Clear();
+ 
+   size_t size() const { return entries_.size(); }
+ 
+  private:
+   struct Entry {
+-    std::string password;
+     std::vector<TorRelayInfo> relays;
+     uint64_t sequence = 0;
+   };
+ 
+-  void RememberStale(const std::string& username, const std::string& password);
++  using Key = std::pair<std::string, std::string>;
+ 
+-  std::map<std::string, Entry, std::less<>> entries_;
+-  std::set<std::pair<std::string, std::string>> stale_;
+-  std::deque<std::pair<std::string, std::string>> stale_order_;
++  std::map<Key, Entry> entries_;
+   uint64_t next_sequence_ = 1;
+ };
+ 
+diff --git a/chrome/browser/davidium/tor_circuit_table_unittest.cc b/chrome/browser/davidium/tor_circuit_table_unittest.cc
+--- a/chrome/browser/davidium/tor_circuit_table_unittest.cc
++++ b/chrome/browser/davidium/tor_circuit_table_unittest.cc
+@@ -23,15 +23,17 @@ std::vector<TorRelayInfo> Relays(const std::string& a, const std::string& b) {
+ 
+ }  // namespace
+ 
+-TEST(TorCircuitTableTest, StoresAndFinds) {
++TEST(TorCircuitTableTest, StoresAndFindsByTheExactCredentials) {
+   TorCircuitTable table;
+-  EXPECT_EQ(nullptr, table.Find("example.com:0"));
++  EXPECT_EQ(nullptr, table.Find("example.com:0", "p1"));
+   EXPECT_TRUE(table.OnStreamCircuit("example.com:0", "p1", Relays("A", "B")));
+-  const std::vector<TorRelayInfo>* found = table.Find("example.com:0");
++  const std::vector<TorRelayInfo>* found = table.Find("example.com:0", "p1");
+   ASSERT_NE(nullptr, found);
+   EXPECT_EQ("A", (*found)[0].fingerprint);
+-  // Another site has its own circuit.
+-  EXPECT_EQ(nullptr, table.Find("other.org:0"));
++  // The same user name with another password is another circuit, and so is
++  // another site.
++  EXPECT_EQ(nullptr, table.Find("example.com:0", "p2"));
++  EXPECT_EQ(nullptr, table.Find("other.org:0", "p1"));
+ }
+ 
+ TEST(TorCircuitTableTest, SameCircuitAgainIsNoChange) {
+@@ -42,63 +44,53 @@ TEST(TorCircuitTableTest, SameCircuitAgainIsNoChange) {
+   EXPECT_FALSE(table.OnStreamCircuit("a:0", "p1", std::vector<TorRelayInfo>()));
+ }
+ 
+-TEST(TorCircuitTableTest, NewerStreamReplacesTheCircuit) {
++TEST(TorCircuitTableTest, EachPasswordKeepsItsOwnCircuit) {
+   TorCircuitTable table;
+   table.OnStreamCircuit("a:0", "p1", Relays("A", "B"));
+   EXPECT_TRUE(table.OnStreamCircuit("a:0", "p2", Relays("C", "D")));
+-  EXPECT_EQ("C", (*table.Find("a:0"))[0].fingerprint);
+-}
+-
+-TEST(TorCircuitTableTest, NewCircuitForSiteForgetsAndIgnoresTheOldPassword) {
+-  TorCircuitTable table;
+-  table.OnStreamCircuit("a:0", "p1", Relays("A", "B"));
+-  table.OnStreamCircuit("b:0", "q1", Relays("E", "F"));
+-  EXPECT_TRUE(table.MarkSiteStale("a:0"));
+-  EXPECT_EQ(nullptr, table.Find("a:0"));
+-  // The site's other circuit is not touched.
+-  ASSERT_NE(nullptr, table.Find("b:0"));
+-  // An event that is late and has the old password must not bring it back.
++  // A late event of the old credentials cannot change what the new ones show:
++  // the display looks up the credentials the browser has now.
++  EXPECT_EQ("C", (*table.Find("a:0", "p2"))[0].fingerprint);
++  EXPECT_EQ("A", (*table.Find("a:0", "p1"))[0].fingerprint);
+   EXPECT_FALSE(table.OnStreamCircuit("a:0", "p1", Relays("A", "B")));
+-  EXPECT_EQ(nullptr, table.Find("a:0"));
+-  // A stream with the new password does.
+-  EXPECT_TRUE(table.OnStreamCircuit("a:0", "p2", Relays("G", "H")));
+-  EXPECT_EQ("G", (*table.Find("a:0"))[0].fingerprint);
+-  EXPECT_FALSE(table.MarkSiteStale("unknown:0"));
++  EXPECT_EQ("C", (*table.Find("a:0", "p2"))[0].fingerprint);
+ }
+ 
+-TEST(TorCircuitTableTest, NewIdentityForgetsEverything) {
++TEST(TorCircuitTableTest, RemoveUsernameForgetsOnlyThatSite) {
+   TorCircuitTable table;
+   table.OnStreamCircuit("a:0", "p1", Relays("A", "B"));
++  table.OnStreamCircuit("a:0", "p2", Relays("C", "D"));
+   table.OnStreamCircuit("b:0", "q1", Relays("E", "F"));
+-  EXPECT_TRUE(table.MarkAllStale());
+-  EXPECT_EQ(0u, table.size());
+-  EXPECT_FALSE(table.OnStreamCircuit("a:0", "p1", Relays("A", "B")));
+-  EXPECT_FALSE(table.OnStreamCircuit("b:0", "q1", Relays("E", "F")));
+-  EXPECT_TRUE(table.OnStreamCircuit("a:0", "p9", Relays("A", "B")));
++  EXPECT_TRUE(table.RemoveUsername("a:0"));
++  EXPECT_EQ(nullptr, table.Find("a:0", "p1"));
++  EXPECT_EQ(nullptr, table.Find("a:0", "p2"));
++  EXPECT_NE(nullptr, table.Find("b:0", "q1"));
++  EXPECT_FALSE(table.RemoveUsername("unknown:0"));
+ }
+ 
+-TEST(TorCircuitTableTest, ClearForgetsTheStaleListToo) {
+-  // A new Tor process starts with new circuits, and the nonces are gone with
+-  // the stale marks.
++TEST(TorCircuitTableTest, ClearForgetsEverything) {
+   TorCircuitTable table;
+   table.OnStreamCircuit("a:0", "p1", Relays("A", "B"));
+-  table.MarkSiteStale("a:0");
++  table.OnStreamCircuit("b:0", "q1", Relays("E", "F"));
+   table.Clear();
++  EXPECT_EQ(0u, table.size());
++  EXPECT_EQ(nullptr, table.Find("a:0", "p1"));
+   EXPECT_TRUE(table.OnStreamCircuit("a:0", "p1", Relays("A", "B")));
+ }
+ 
+-TEST(TorCircuitTableTest, KeepsAtMostMaxSites) {
++TEST(TorCircuitTableTest, KeepsAtMostMaxCircuits) {
+   TorCircuitTable table;
+-  for (size_t i = 0; i < TorCircuitTable::kMaxSites + 10; ++i) {
++  for (size_t i = 0; i < TorCircuitTable::kMaxCircuits + 10; ++i) {
+     table.OnStreamCircuit("site" + std::to_string(i) + ":0", "p",
+                           Relays("A", "B"));
+   }
+-  EXPECT_EQ(TorCircuitTable::kMaxSites, table.size());
++  EXPECT_EQ(TorCircuitTable::kMaxCircuits, table.size());
+   // The oldest were dropped, the newest kept.
+-  EXPECT_EQ(nullptr, table.Find("site0:0"));
++  EXPECT_EQ(nullptr, table.Find("site0:0", "p"));
+   EXPECT_NE(nullptr,
+-            table.Find("site" + std::to_string(TorCircuitTable::kMaxSites + 9) +
+-                       ":0"));
++            table.Find("site" + std::to_string(TorCircuitTable::kMaxCircuits + 9) +
++                           ":0",
++                       "p"));
+ }
+ 
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_circuits.cc b/chrome/browser/davidium/tor_circuits.cc
+--- a/chrome/browser/davidium/tor_circuits.cc
++++ b/chrome/browser/davidium/tor_circuits.cc
+@@ -382,6 +382,7 @@ void TorCircuitTracker::Stop() {
+   // Results that are already on their way belong to the old connection.
+   ++generation_;
+   table_.Clear();
++  changed_callbacks_.Notify();
+ }
+ 
+ void TorCircuitTracker::OnStreamCircuit(int generation,
+@@ -391,7 +392,9 @@ void TorCircuitTracker::OnStreamCircuit(int generation,
+   if (generation != generation_) {
+     return;
+   }
+-  table_.OnStreamCircuit(username, password, std::move(relays));
++  if (table_.OnStreamCircuit(username, password, std::move(relays))) {
++    changed_callbacks_.Notify();
++  }
+ }
+ 
+ // static
+@@ -407,31 +410,36 @@ std::string TorCircuitTracker::UsernameForUrl(const GURL& url) {
+ }
+ 
+ std::optional<std::vector<TorRelayInfo>> TorCircuitTracker::GetCircuit(
+-    const GURL& url) const {
+-  if (!url.SchemeIsHTTPOrHTTPS() ||
++    const std::string& username,
++    const std::string& password) const {
++  if (username.empty() || password.empty() ||
+       IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
+     return std::nullopt;
+   }
+-  const std::string username = UsernameForUrl(url);
+-  if (username.empty()) {
+-    return std::nullopt;
+-  }
+-  const std::vector<TorRelayInfo>* relays = table_.Find(username);
++  // Tor Browser: TorDomainIsolator.sys.mjs, getCircuits() looks the circuit up
++  // by the exact credentials.
++  const std::vector<TorRelayInfo>* relays = table_.Find(username, password);
+   if (!relays) {
+     return std::nullopt;
+   }
+   return *relays;
+ }
+ 
++base::CallbackListSubscription TorCircuitTracker::AddChangedCallback(
++    base::RepeatingClosure callback) {
++  return changed_callbacks_.Add(std::move(callback));
++}
++
+ void TorCircuitTracker::OnSiteCircuitChanged(const GURL& url) {
+   const std::string username = UsernameForUrl(url);
+-  if (!username.empty()) {
+-    table_.MarkSiteStale(username);
++  if (!username.empty() && table_.RemoveUsername(username)) {
++    changed_callbacks_.Notify();
+   }
+ }
+ 
+ void TorCircuitTracker::OnAllCircuitsReset() {
+-  table_.MarkAllStale();
++  table_.Clear();
++  changed_callbacks_.Notify();
+ }
+ 
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_circuits.h b/chrome/browser/davidium/tor_circuits.h
+--- a/chrome/browser/davidium/tor_circuits.h
++++ b/chrome/browser/davidium/tor_circuits.h
+@@ -11,6 +11,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
++#include "base/functional/callback_forward.h"
+ #include "base/memory/ref_counted.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/no_destructor.h"
+@@ -24,17 +26,17 @@ class GURL;
+ 
+ namespace davidium {
+ 
+-// Knows which relays make the Tor circuit of each first-party site, for the
+-// circuit display in the page info bubble.
++// Knows which relays make the Tor circuit of each pair of SOCKS credentials,
++// for the circuit display of the location bar.
+ //
+ // Tor Browser does it the same way (toolkit/components/tor-launcher/
+ // TorProvider.sys.mjs and TorDomainIsolator.sys.mjs, 16.0): one control
+ // connection that asks for CIRC and STREAM events; a STREAM SENTCONNECT event
+ // carries the SOCKS credentials of the stream and the circuit it uses, and
+-// that circuit's relays are what the display shows for the user name (the
+-// first-party site, net/socket/davidium_socks_auth.h). The relays' addresses
+-// and countries come from GETINFO ns/id and GETINFO ip-to-country, and a
+-// bridge from GETCONF Bridge.
++// that circuit's relays are what the display shows for those exact credentials
++// (the user name is the first-party site, net/socket/davidium_socks_auth.h).
++// The relays' addresses and countries come from GETINFO ns/id and GETINFO
++// ip-to-country, and a bridge from GETCONF Bridge.
+ //
+ // The connection is read on a thread of its own, because the reads block. The
+ // results are posted to the UI thread, where everything else of this class is
+@@ -56,11 +58,20 @@ class TorCircuitTracker {
+   // Stops following and forgets everything.
+   void Stop();
+ 
+-  // The relays of the circuit Tor last used for the first-party site of `url`,
+-  // from the guard or bridge to the exit, or nullopt if none is known (a new
+-  // tab that has not loaded anything yet, a URL that is not http or https,
+-  // direct mode, or Tor not running).
+-  std::optional<std::vector<TorRelayInfo>> GetCircuit(const GURL& url) const;
++  // The relays of the circuit Tor last used for exactly these SOCKS
++  // credentials, from the guard or bridge to the exit, or nullopt if none is
++  // known (the credentials were not used for a stream yet, direct mode, or Tor
++  // not running). The browser gets the credentials of a site from the network
++  // service (GetTorCircuitForUrl() in circuit_isolation.h).
++  std::optional<std::vector<TorRelayInfo>> GetCircuit(
++      const std::string& username,
++      const std::string& password) const;
++
++  // Runs `callback` whenever what GetCircuit() would answer for some
++  // credentials may have changed: a stream showed a new circuit, or circuits
++  // were forgotten.
++  base::CallbackListSubscription AddChangedCallback(
++      base::RepeatingClosure callback);
+ 
+   // The SOCKS user name Tor sees for `url`: "<first-party site>:0" (see
+   // net/socket/davidium_socks_auth.h), or empty if `url` has none.
+@@ -68,7 +79,8 @@ class TorCircuitTracker {
+ 
+   // The browser gave the first-party site of `url` (or every site) new SOCKS
+   // credentials, which makes Tor use a new circuit (circuit_isolation.cc). What
+-  // is known for it is dropped until the next stream shows the new circuit.
++  // is known for the old credentials is dropped, as Tor Browser does when it
++  // clears its isolation state.
+   void OnSiteCircuitChanged(const GURL& url);
+   void OnAllCircuitsReset();
+ 
+@@ -84,6 +96,7 @@ class TorCircuitTracker {
+                        std::vector<TorRelayInfo> relays);
+ 
+   TorCircuitTable table_;
++  base::RepeatingClosureList changed_callbacks_;
+   // Counts the connections, so that a result from an earlier one is ignored.
+   int generation_ = 0;
+   std::shared_ptr<std::atomic<bool>> stop_;
+diff --git a/chrome/browser/davidium/tor_control_parse.cc b/chrome/browser/davidium/tor_control_parse.cc
+--- a/chrome/browser/davidium/tor_control_parse.cc
++++ b/chrome/browser/davidium/tor_control_parse.cc
+@@ -781,6 +781,29 @@ std::string ParseRegionCode(std::string_view value) {
+   return ToUpperString(value);
+ }
+ 
++std::string RegionFlagEmoji(std::string_view region_code) {
++  if (region_code.size() != 2) {
++    return std::string();
++  }
++  for (char c : region_code) {
++    if (c < 'A' || c > 'Z') {
++      return std::string();
++    }
++  }
++  constexpr uint32_t kRegionalIndicatorA = 0x1F1E6;
++  std::string flag;
++  for (char c : region_code) {
++    const uint32_t code_point =
++        kRegionalIndicatorA + static_cast<uint32_t>(c - 'A');
++    // UTF-8 of a code point in U+10000 to U+1FFFF.
++    flag.push_back(static_cast<char>(0xF0 | (code_point >> 18)));
++    flag.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
++    flag.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
++    flag.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
++  }
++  return flag;
++}
++
+ bool IsSafeIpArgument(std::string_view ip) {
+   if (ip.empty() || ip.size() > 45) {
+     return false;
+diff --git a/chrome/browser/davidium/tor_control_parse.h b/chrome/browser/davidium/tor_control_parse.h
+--- a/chrome/browser/davidium/tor_control_parse.h
++++ b/chrome/browser/davidium/tor_control_parse.h
+@@ -192,6 +192,14 @@ std::string DisplayBridgeType(std::string_view transport);
+ // GETINFO ip-to-country/<ip>, or empty for "??" and anything else.
+ std::string ParseRegionCode(std::string_view value);
+ 
++// The flag of a region as an emoji flag sequence in UTF-8: the two regional
++// indicator symbols (U+1F1E6 + letter - 'A') of an upper-case two-letter code,
++// for example "DE" gives U+1F1E9 U+1F1EA. Empty for anything that is not
++// exactly two letters A to Z. Tor Browser does the same (torCircuitPanel.js,
++// _regionFlagSrc); it then names a flag image after the sequence, and davidium
++// leaves the drawing to the emoji font (Noto Color Emoji) instead.
++std::string RegionFlagEmoji(std::string_view region_code);
++
+ // Characters that may be in an IP address passed to GETINFO ip-to-country.
+ bool IsSafeIpArgument(std::string_view ip);
+ 
+diff --git a/chrome/browser/davidium/tor_control_parse_unittest.cc b/chrome/browser/davidium/tor_control_parse_unittest.cc
+--- a/chrome/browser/davidium/tor_control_parse_unittest.cc
++++ b/chrome/browser/davidium/tor_control_parse_unittest.cc
+@@ -321,6 +321,23 @@ TEST(RegionCodeTest, CountryCodes) {
+   EXPECT_EQ("", ParseRegionCode("deu"));
+ }
+ 
++TEST(RegionFlagTest, RegionalIndicatorPair) {
++  // DE: U+1F1E9 U+1F1EA.
++  EXPECT_EQ("\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA", RegionFlagEmoji("DE"));
++  // AA and ZZ are the first and the last of the sequences.
++  EXPECT_EQ("\xF0\x9F\x87\xA6\xF0\x9F\x87\xA6", RegionFlagEmoji("AA"));
++  EXPECT_EQ("\xF0\x9F\x87\xBF\xF0\x9F\x87\xBF", RegionFlagEmoji("ZZ"));
++  // Only an upper-case two-letter code gets a flag, as in Tor Browser.
++  EXPECT_EQ("", RegionFlagEmoji("de"));
++  EXPECT_EQ("", RegionFlagEmoji("D"));
++  EXPECT_EQ("", RegionFlagEmoji("DEU"));
++  EXPECT_EQ("", RegionFlagEmoji("D1"));
++  EXPECT_EQ("", RegionFlagEmoji("??"));
++  EXPECT_EQ("", RegionFlagEmoji(""));
++  // What ParseRegionCode() returns is always accepted.
++  EXPECT_NE("", RegionFlagEmoji(ParseRegionCode("fr\r")));
++}
++
+ TEST(IpArgumentTest, OnlyAddressCharacters) {
+   EXPECT_TRUE(IsSafeIpArgument("203.0.113.7"));
+   EXPECT_TRUE(IsSafeIpArgument("2001:db8::1"));
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+--- a/chrome/browser/ui/davidium/BUILD.gn
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -37,7 +37,7 @@ source_set("davidium") {
+   ]
+ }
+ 
+-# The Tor circuit display (shown from the page info bubble).
++# The Tor circuit display (shown from the address bar button).
+ source_set("tor_circuit_dialog") {
+   sources = [
+     "tor_circuit_dialog.cc",
+@@ -48,13 +48,14 @@ source_set("tor_circuit_dialog") {
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:core",
+-    "//chrome/browser/davidium:tor_control_parse",
+     "//chrome/browser/profiles:profile",
+-    "//chrome/browser/ui/dialogs:browser_dialogs",
+     "//content/public/browser",
+     "//ui/base",
+     "//url",
+   ]
++
++  # tor_circuit_dialog.h includes tor_control_parse.h.
++  public_deps = [ "//chrome/browser/davidium:tor_control_parse" ]
+ }
+ 
+ # The warning about a cryptocurrency address copied from a page that is not
+diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.cc b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
+--- a/chrome/browser/ui/davidium/tor_circuit_dialog.cc
++++ b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
+@@ -18,10 +18,8 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/davidium/circuit_isolation.h"
+ #include "chrome/browser/davidium/davidium.h"
+-#include "chrome/browser/davidium/tor_circuits.h"
+ #include "chrome/browser/davidium/tor_control_parse.h"
+ #include "chrome/browser/profiles/profile.h"
+-#include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/reload_type.h"
+@@ -58,8 +56,8 @@ bool IsOnionHost(const GURL& url) {
+ }
+ 
+ // The name of a relay as the list shows it (torCircuitPanel.js,
+-// _updateCircuitNodeItem): a bridge by its type, any other relay by its
+-// country, and the first of them as the guard.
++// _updateCircuitNodeItem): a bridge by its type, any other relay by its flag
++// and country, and the first of them as the guard.
+ std::u16string RelayName(const TorRelayInfo& relay, bool is_first) {
+   if (relay.is_bridge) {
+     if (relay.bridge_type.empty()) {
+@@ -76,9 +74,18 @@ std::u16string RelayName(const TorRelayInfo& relay, bool is_first) {
+   if (region.empty()) {
+     region = l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_UNKNOWN_REGION);
+   }
+-  return is_first
+-             ? l10n_util::GetStringFUTF16(IDS_TOR_CIRCUIT_REGION_GUARD, region)
+-             : region;
++  const std::u16string name =
++      is_first ? l10n_util::GetStringFUTF16(IDS_TOR_CIRCUIT_REGION_GUARD, region)
++               : region;
++  // Tor Browser shows the flag of the country before the name
++  // (_regionFlagSrc builds the emoji flag sequence of the region code and shows
++  // the flag image of that sequence). The sequence is drawn here by the emoji
++  // font, and there is none for an unknown country, as in Tor Browser.
++  const std::string flag = RegionFlagEmoji(relay.region_code);
++  if (flag.empty()) {
++    return name;
++  }
++  return base::UTF8ToUTF16(flag) + u" " + name;
+ }
+ 
+ // The addresses of a relay, one line.
+@@ -100,48 +107,41 @@ bool ShouldShowTorCircuit(const GURL& url) {
+          !IsDirectMode(*base::CommandLine::ForCurrentProcess());
+ }
+ 
+-void ShowTorCircuitDialog(base::WeakPtr<content::WebContents> web_contents) {
+-  if (!web_contents) {
+-    return;
++std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
++    base::WeakPtr<content::WebContents> web_contents,
++    const std::vector<TorRelayInfo>& circuit) {
++  if (!web_contents || circuit.empty()) {
++    return nullptr;
+   }
+   const GURL url = web_contents->GetLastCommittedURL();
+   if (!ShouldShowTorCircuit(url)) {
+-    return;
++    return nullptr;
+   }
+-  const std::optional<std::vector<TorRelayInfo>> circuit =
+-      TorCircuitTracker::Get().GetCircuit(url);
+ 
+   ui::DialogModel::Builder builder;
+   builder.SetTitle(l10n_util::GetStringFUTF16(
+       IDS_TOR_CIRCUIT_TITLE, base::UTF8ToUTF16(url.host())));
+-  if (circuit && !circuit->empty()) {
+-    builder.AddParagraph(
+-        ui::DialogModelLabel(l10n_util::GetStringUTF16(
+-            IDS_TOR_CIRCUIT_INTRO)));
++  builder.AddParagraph(
++      ui::DialogModelLabel(l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_INTRO)));
++  builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
++                       l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_THIS_BROWSER));
++  for (size_t i = 0; i < circuit.size(); ++i) {
++    const TorRelayInfo& relay = circuit[i];
++    builder.AddParagraph(ui::DialogModelLabel(RelayAddresses(relay)),
++                         RelayName(relay, /*is_first=*/i == 0));
++  }
++  if (IsOnionHost(url)) {
++    // The relays that join the circuit of an onion service are not known to
++    // the client (torCircuitPanel.js, onion-site-relays).
+     builder.AddParagraph(
+         ui::DialogModelLabel(std::u16string()),
+-        l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_THIS_BROWSER));
+-    for (size_t i = 0; i < circuit->size(); ++i) {
+-      const TorRelayInfo& relay = (*circuit)[i];
+-      builder.AddParagraph(ui::DialogModelLabel(RelayAddresses(relay)),
+-                           RelayName(relay, /*is_first=*/i == 0));
+-    }
+-    if (IsOnionHost(url)) {
+-      // The relays that join the circuit of an onion service are not known to
+-      // the client (torCircuitPanel.js, onion-site-relays).
+-      builder.AddParagraph(
+-          ui::DialogModelLabel(std::u16string()),
+-          l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ONION_RELAYS));
+-    }
+-    builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
+-                         base::UTF8ToUTF16(url.host()));
+-    builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringUTF16(
+-        circuit->front().is_bridge ? IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE
+-                                   : IDS_TOR_CIRCUIT_NEW_GUARD_NOTE)));
+-  } else {
+-    builder.AddParagraph(ui::DialogModelLabel(
+-        l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_NOT_KNOWN)));
++        l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ONION_RELAYS));
+   }
++  builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
++                       base::UTF8ToUTF16(url.host()));
++  builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringUTF16(
++      circuit.front().is_bridge ? IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE
++                                : IDS_TOR_CIRCUIT_NEW_GUARD_NOTE)));
+   builder.AddOkButton(
+       base::BindOnce(&NewCircuitForTab, web_contents),
+       ui::DialogModel::Button::Params().SetLabel(
+@@ -150,7 +150,7 @@ void ShowTorCircuitDialog(base::WeakPtr<content::WebContents> web_contents) {
+       base::DoNothing(),
+       ui::DialogModel::Button::Params().SetLabel(
+           l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_CLOSE)));
+-  chrome::ShowTabModal(builder.Build(), web_contents.get());
++  return builder.Build();
+ }
+ 
+ }  // namespace davidium
+diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.h b/chrome/browser/ui/davidium/tor_circuit_dialog.h
+--- a/chrome/browser/ui/davidium/tor_circuit_dialog.h
++++ b/chrome/browser/ui/davidium/tor_circuit_dialog.h
+@@ -5,7 +5,11 @@
+ #ifndef CHROME_BROWSER_UI_DAVIDIUM_TOR_CIRCUIT_DIALOG_H_
+ #define CHROME_BROWSER_UI_DAVIDIUM_TOR_CIRCUIT_DIALOG_H_
+ 
++#include <memory>
++#include <vector>
++
+ #include "base/memory/weak_ptr.h"
++#include "chrome/browser/davidium/tor_control_parse.h"
+ 
+ class GURL;
+ 
+@@ -13,22 +17,30 @@ namespace content {
+ class WebContents;
+ }
+ 
++namespace ui {
++class DialogModel;
++}
++
+ namespace davidium {
+ 
+ // True if the Tor circuit of `url` can be shown: Tor mode (not the direct
+ // mode) and an http or https URL.
+ bool ShouldShowTorCircuit(const GURL& url);
+ 
+-// Shows the Tor circuit display for the first-party site of the tab's last
+-// committed URL, as a dialog of that tab: this browser, the relays from the
+-// guard (or bridge) to the exit, and the site, with the button "New Tor
+-// circuit for this site". It follows Tor Browser's circuit panel
+-// (browser/components/torcircuit/content/torCircuitPanel.js and
+-// tor-browser.ftl, 16.0); Tor Browser shows it from a button in the URL bar,
+-// davidium from the page info bubble.
++// The content of the Tor circuit display for the first-party site of the tab's
++// last committed URL: this browser, `circuit` (the relays from the guard or
++// bridge to the exit, each with its flag and country, or its bridge type), and
++// the site, with the button "New Tor circuit for this site". It follows Tor
++// Browser's circuit panel (browser/components/torcircuit/content/
++// torCircuitPanel.js and tor-browser.ftl, 16.0). The location bar button
++// (DavidiumTorCircuitView) shows it in a bubble below the button, as Tor
++// Browser opens the panel from its URL bar button.
+ //
+-// Shows nothing if the tab is gone or the check ShouldShowTorCircuit() fails.
+-void ShowTorCircuitDialog(base::WeakPtr<content::WebContents> web_contents);
++// Returns null if the tab is gone, `circuit` is empty or the check
++// ShouldShowTorCircuit() fails.
++std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
++    base::WeakPtr<content::WebContents> web_contents,
++    const std::vector<TorRelayInfo>& circuit);
+ 
+ }  // namespace davidium
+ 
+diff --git a/chrome/browser/ui/views/page_info/BUILD.gn b/chrome/browser/ui/views/page_info/BUILD.gn
+--- a/chrome/browser/ui/views/page_info/BUILD.gn
++++ b/chrome/browser/ui/views/page_info/BUILD.gn
+@@ -93,7 +93,6 @@ source_set("impl") {
+     "//chrome/browser/ui:ui_features",
+     "//chrome/browser/ui/browser_web_contents_delegate",
+     "//chrome/browser/ui/browser_window",
+-    "//chrome/browser/ui/davidium:tor_circuit_dialog",
+     "//chrome/browser/ui/page_info",
+     "//chrome/browser/ui/side_panel",
+     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
+diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.cc b/chrome/browser/ui/views/page_info/page_info_main_view.cc
+--- a/chrome/browser/ui/views/page_info/page_info_main_view.cc
++++ b/chrome/browser/ui/views/page_info/page_info_main_view.cc
+@@ -17,7 +17,6 @@
+ #include "chrome/browser/lookalikes/safety_tip_ui_helper.h"
+ #include "chrome/browser/page_info/page_info_features.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+-#include "chrome/browser/ui/davidium/tor_circuit_dialog.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/page_info/about_this_site_icon.h"
+ #include "chrome/browser/ui/page_info/chrome_page_info_ui_delegate.h"
+@@ -208,39 +207,6 @@ PageInfoMainView::PageInfoMainView(
+         views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
+   }
+ 
+-  // davidium: the Tor circuit of this site, with the button "New Tor circuit
+-  // for this site" (Tor Browser: browser/components/torcircuit). Not in direct
+-  // (no-Tor) mode, and only for http and https pages.
+-  if (content::WebContents* web_contents = ui_delegate_->GetWebContents();
+-      web_contents &&
+-      davidium::ShouldShowTorCircuit(web_contents->GetLastCommittedURL())) {
+-    tor_circuit_button_ = site_settings_view_->AddChildView(
+-        std::make_unique<RichHoverButton>(
+-            base::BindRepeating(
+-                [](base::WeakPtr<content::WebContents> contents,
+-                   PageInfoNavigationHandler* handler) {
+-                  // Close the bubble first, then show the dialog of the tab.
+-                  handler->CloseBubble();
+-                  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+-                      FROM_HERE,
+-                      base::BindOnce(&davidium::ShowTorCircuitDialog,
+-                                     std::move(contents)));
+-                },
+-                web_contents->GetWeakPtr(),
+-                base::Unretained(navigation_handler_.get())),
+-            PageInfoViewFactory::GetImageModel(vector_icons::kRouterIcon),
+-            /*title_text=*/l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ROW_TITLE),
+-            /*subtitle_text=*/
+-            l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ROW_SUBTITLE),
+-            PageInfoViewFactory::GetOpenSubpageIcon()));
+-    tor_circuit_button_->SetTooltipText(
+-        l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ROW_SUBTITLE));
+-    tor_circuit_button_->SetTitleTextStyleAndColor(
+-        views::style::STYLE_BODY_3_MEDIUM, kColorPageInfoForeground);
+-    tor_circuit_button_->SetSubtitleTextStyleAndColor(
+-        views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
+-  }
+-
+   int link_text_id = 0;
+   int tooltip_text_id = 0;
+   if (ui_delegate_->ShouldShowSiteSettings(&link_text_id, &tooltip_text_id)) {
+diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.h b/chrome/browser/ui/views/page_info/page_info_main_view.h
+--- a/chrome/browser/ui/views/page_info/page_info_main_view.h
++++ b/chrome/browser/ui/views/page_info/page_info_main_view.h
+@@ -185,8 +185,6 @@ class PageInfoMainView : public views::View,
+ 
+   // The button that opens the "Extensions" menu.
+   raw_ptr<RichHoverButton> see_extensions_button_ = nullptr;
+-  // davidium: opens the Tor circuit dialog. Null in direct mode.
+-  raw_ptr<RichHoverButton> tor_circuit_button_ = nullptr;
+ 
+   // The button that opens up "Site Settings".
+   raw_ptr<RichHoverButton> site_settings_link_ = nullptr;
+diff --git a/net/socket/davidium_socks_auth.cc b/net/socket/davidium_socks_auth.cc
+--- a/net/socket/davidium_socks_auth.cc
++++ b/net/socket/davidium_socks_auth.cc
+@@ -149,6 +149,20 @@ DavidiumSocksAuth::Credentials DavidiumSocksAuth::GetCredentialsLocked(
+   return Credentials{username, it->second + context_nonce_};
+ }
+ 
++std::optional<DavidiumSocksAuth::Credentials> DavidiumSocksAuth::FindCredentials(
++    std::string_view site) {
++  const std::string username = std::string(site) + kUsernameSuffix;
++  if (site.empty() || username.size() > kMaxFieldSize) {
++    return std::nullopt;
++  }
++  base::AutoLock auto_lock(lock_);
++  auto it = site_nonces_.find(username);
++  if (it == site_nonces_.end() || context_nonce_.empty()) {
++    return std::nullopt;
++  }
++  return Credentials{username, it->second + context_nonce_};
++}
++
+ bool DavidiumSocksAuth::AreCurrent(const Credentials& credentials) {
+   base::AutoLock auto_lock(lock_);
+   auto it = site_nonces_.find(credentials.username);
+diff --git a/net/socket/davidium_socks_auth.h b/net/socket/davidium_socks_auth.h
+--- a/net/socket/davidium_socks_auth.h
++++ b/net/socket/davidium_socks_auth.h
+@@ -84,6 +84,16 @@ class NET_EXPORT DavidiumSocksAuth {
+   // catch-all. Creates the nonces if they do not exist yet.
+   Credentials GetCredentials(std::string_view site);
+ 
++  // The credentials `site` has now (the first-party site Tor Browser would use
++  // for a page, see SiteForUrl()), or nullopt if none were handed out yet or
++  // `site` has none of its own (empty, or too long to be a SOCKS user name, so
++  // that it uses the catch-all). Unlike GetCredentials() it creates no nonce
++  // and does not rotate the catch-all. This is how the browser process learns
++  // the exact credentials of a site for the circuit display (Tor Browser:
++  // TorDomainIsolator.sys.mjs, getCircuits() looks the circuit up by the
++  // credentials it tracks for the browser).
++  std::optional<Credentials> FindCredentials(std::string_view site);
++
+   // True if `credentials` are still what GetCredentials() would return for
+   // their site, that is no nonce changed since they were handed out.
+   bool AreCurrent(const Credentials& credentials);
+diff --git a/net/socket/davidium_socks_auth_unittest.cc b/net/socket/davidium_socks_auth_unittest.cc
+--- a/net/socket/davidium_socks_auth_unittest.cc
++++ b/net/socket/davidium_socks_auth_unittest.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "net/socket/davidium_socks_auth.h"
+ 
++#include <optional>
++#include <string>
+ #include <vector>
+ 
+ #include "net/base/proxy_chain.h"
+@@ -37,6 +39,38 @@ TEST(DavidiumSocksAuthTest, IsTorProxyChain) {
+                                         8080)));
+ }
+ 
++TEST(DavidiumSocksAuthTest, FindCredentials) {
++  DavidiumSocksAuth& auth = DavidiumSocksAuth::GetInstance();
++  const std::string site = "find-credentials.example";
++
++  // Nothing was handed out for the site, and looking does not create it.
++  EXPECT_FALSE(auth.FindCredentials(site));
++  EXPECT_FALSE(auth.FindCredentials(site));
++
++  const DavidiumSocksAuth::Credentials handed_out = auth.GetCredentials(site);
++  std::optional<DavidiumSocksAuth::Credentials> found =
++      auth.FindCredentials(site);
++  ASSERT_TRUE(found);
++  EXPECT_EQ("find-credentials.example:0", found->username);
++  EXPECT_EQ(handed_out.username, found->username);
++  EXPECT_EQ(handed_out.password, found->password);
++
++  // A new circuit changes the password that is found, and only that one.
++  auth.NewCircuitForSite(site);
++  std::optional<DavidiumSocksAuth::Credentials> renewed =
++      auth.FindCredentials(site);
++  ASSERT_TRUE(renewed);
++  EXPECT_EQ(handed_out.username, renewed->username);
++  EXPECT_NE(handed_out.password, renewed->password);
++  EXPECT_TRUE(auth.AreCurrent(*renewed));
++  EXPECT_FALSE(auth.AreCurrent(handed_out));
++
++  // The catch-all and a site that is too long for a SOCKS user name have no
++  // credentials of their own.
++  EXPECT_FALSE(auth.FindCredentials(""));
++  EXPECT_FALSE(auth.FindCredentials(std::string(300, 'a')));
++}
++
+ }  // namespace
+ 
+ }  // namespace net
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -2006,6 +2006,19 @@ void NetworkContext::NewTorCircuitForSite(const GURL& url) {
+       net::ERR_NETWORK_CHANGED);
+ }
+ 
++void NetworkContext::GetTorCredentialsForSite(
++    const GURL& url,
++    GetTorCredentialsForSiteCallback callback) {
++  std::optional<net::DavidiumSocksAuth::Credentials> credentials =
++      net::DavidiumSocksAuth::GetInstance().FindCredentials(
++          net::DavidiumSocksAuth::SiteForUrl(url));
++  if (!credentials) {
++    std::move(callback).Run(std::string(), std::string());
++    return;
++  }
++  std::move(callback).Run(credentials->username, credentials->password);
++}
++
+ void NetworkContext::ResetTorCircuits() {
+   net::DavidiumSocksAuth::GetInstance().ResetAll();
+ 
+diff --git a/services/network/network_context.h b/services/network/network_context.h
+--- a/services/network/network_context.h
++++ b/services/network/network_context.h
+@@ -357,6 +357,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+   void CloseAllConnections(CloseAllConnectionsCallback callback) override;
+   void CloseIdleConnections(CloseIdleConnectionsCallback callback) override;
+   void NewTorCircuitForSite(const GURL& url) override;
++  void GetTorCredentialsForSite(
++      const GURL& url,
++      GetTorCredentialsForSiteCallback callback) override;
+   void ResetTorCircuits() override;
+   void SetNetworkConditions(
+       const base::UnguessableToken& throttling_profile_id,
+diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
+--- a/services/network/public/mojom/network_context.mojom
++++ b/services/network/public/mojom/network_context.mojom
+@@ -1453,6 +1453,16 @@ interface NetworkContext {
+   // interface, so it takes effect before requests that are started after it.
+   NewTorCircuitForSite(url.mojom.Url url);
+ 
++  // davidium: Returns the SOCKS5 user name and password that the first-party
++  // site of `url` has now (see net/socket/davidium_socks_auth.h), which is what
++  // Tor sees for the site's streams and what the browser matches Tor's stream
++  // events against for the Tor circuit display. Both are empty if the site has
++  // no credentials of its own yet (no connection for it was started, or its
++  // name is too long for a SOCKS user name). Creates nothing and changes
++  // nothing. Ordered with the other calls on this interface.
++  GetTorCredentialsForSite(url.mojom.Url url) => (string username,
++                                                  string password);
++
+   // davidium: Forgets the SOCKS5 nonces of every site (Tor Browser's New
+   // Identity, clearIsolation) and closes all connections of this context, so
+   // every site gets a new circuit.
+diff --git a/services/network/test/test_network_context.h b/services/network/test/test_network_context.h
+--- a/services/network/test/test_network_context.h
++++ b/services/network/test/test_network_context.h
+@@ -170,6 +170,9 @@ class TestNetworkContext : public mojom::NetworkContext {
+   void CloseAllConnections(CloseAllConnectionsCallback callback) override {}
+   void CloseIdleConnections(CloseIdleConnectionsCallback callback) override {}
+   void NewTorCircuitForSite(const GURL& url) override {}
++  void GetTorCredentialsForSite(
++      const GURL& url,
++      GetTorCredentialsForSiteCallback callback) override {}
+   void ResetTorCircuits() override {}
+   void SetNetworkConditions(
+       const base::UnguessableToken& throttling_profile_id,

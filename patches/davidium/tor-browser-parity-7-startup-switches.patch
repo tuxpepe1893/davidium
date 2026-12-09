@@ -1,0 +1,1117 @@
+# The direct and Tor mode start-up switches move into dependency-free code with unit tests (direct-mode switches, DAVIDIUM_TOR exactly 0, BuildDirectModeHostRules); the allow-list log only appears when it limits something; the unsupported-flag prompt skips --host-resolver-rules and --disable-blink-features when davidium set them.
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -18,7 +18,9 @@
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
++#include "base/memory/raw_ptr.h"
+ #include "base/path_service.h"
++#include "base/strings/cstring_view.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+@@ -27,6 +29,7 @@
+ #include "base/time/time.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
++#include "chrome/browser/davidium/onion_location_tab_helper.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/common/chrome_paths.h"
+@@ -58,16 +61,8 @@ constexpr char kLevelFileName[] = "davidium-level.json";
+ constexpr char kProcessTypeSwitch[] = "type";
+ constexpr char kLoadExtensionSwitch[] = "load-extension";
+ constexpr char kJsFlagsSwitch[] = "js-flags";
+-constexpr char kDisableFeaturesSwitch[] = "disable-features";
+-
+-// The base::Feature that makes http and ws .onion origins potentially
+-// trustworthy (net/base/is_potentially_trustworthy.h). BASE_FEATURE with two
+-// arguments names the feature after the C++ symbol without its "k".
+-constexpr char kOnionTrustFeatureName[] = "OnionPotentiallyTrustworthy";
+-
+-// Switch that makes the proxy of the command line the only one (see
+-// components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
+-constexpr char kLockProxySwitch[] = "davidium-lock-proxy";
++constexpr char kHostResolverRulesSwitch[] = "host-resolver-rules";
++constexpr char kDisableBlinkFeaturesSwitch[] = "disable-blink-features";
+ 
+ // Crashpad's database layout: the report files are in these directories.
+ constexpr const char* kCrashDatabaseDirs[] = {"new", "pending", "completed",
+@@ -183,69 +178,64 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+   return destination;
+ }
+ 
+-}  // namespace
++// The browser's command line as a SwitchSet (tor_connection_config.h), so that
++// ApplyModeSwitches() works on it and on a test double.
++class CommandLineSwitches final : public SwitchSet {
++ public:
++  explicit CommandLineSwitches(base::CommandLine* command_line)
++      : command_line_(command_line) {}
+ 
+-bool IsDirectMode(const base::CommandLine& command_line) {
+-  if (command_line.HasSwitch(kNoTorSwitch)) {
+-    return true;
++  bool Has(std::string_view name) const override {
++    return command_line_->HasSwitch(name);
++  }
++  std::string Get(std::string_view name) const override {
++    return command_line_->GetSwitchValueASCII(name);
++  }
++  void Set(std::string_view name, const std::string& value) override {
++    command_line_->AppendSwitchASCII(name, value);
++  }
++  void Remove(std::string_view name) override {
++    command_line_->RemoveSwitch(name);
+   }
+-  std::optional<std::string> value =
+-      base::Environment::Create()->GetVar(kTorEnvVar);
+-  return value && *value == "0";
+-}
+ 
+-namespace {
++ private:
++  raw_ptr<base::CommandLine> command_line_;
++};
+ 
+-// True if `host` is a plain, lower-case host name that is safe to put in an
+-// EXCLUDE host-resolver rule. Rule patterns accept '*' and '?', and the
+-// resolver rules also see IP literals, so neither is allowed. The last label
+-// must contain a letter: that rejects "1.2.3.4" and the short forms such as
+-// "127.1" that URL parsing turns into IP addresses.
+-bool IsPlainHostName(std::string_view host) {
+-  if (host.empty() || host.size() > 253) {
+-    return false;
+-  }
+-  const std::vector<std::string_view> labels =
+-      base::SplitStringPiece(host, ".", base::KEEP_WHITESPACE,
+-                             base::SPLIT_WANT_ALL);
+-  for (std::string_view label : labels) {
+-    if (label.empty() || label.size() > 63 || label.front() == '-' ||
+-        label.back() == '-') {
+-      return false;
+-    }
+-    for (char c : label) {
+-      const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+-                      c == '-';
+-      if (!ok) {
+-        return false;
+-      }
+-    }
++// The value of an environment variable, or nullopt if it is not set.
++std::optional<std::string> GetEnvVar(base::cstring_view name) {
++  return base::Environment::Create()->GetVar(name);
++}
++
++// The optional view of an optional string, for the functions of
++// tor_connection_config.h.
++std::optional<std::string_view> AsView(const std::optional<std::string>& value) {
++  if (!value) {
++    return std::nullopt;
+   }
+-  return std::ranges::any_of(labels.back(),
+-                             [](char c) { return c >= 'a' && c <= 'z'; });
++  return std::string_view(*value);
+ }
+ 
+ }  // namespace
+ 
+-std::string BuildDirectModeHostRules(std::string_view allow_hosts) {
+-  if (base::TrimWhitespaceASCII(allow_hosts, base::TRIM_ALL).empty()) {
+-    return std::string();
+-  }
+-  std::vector<std::string> hosts;
+-  for (std::string_view entry : base::SplitStringPiece(
+-           allow_hosts, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+-    std::string host = base::ToLowerASCII(entry);
+-    if (IsPlainHostName(host) && !std::ranges::contains(hosts, host)) {
+-      hosts.push_back(std::move(host));
+-    }
++bool IsDirectMode(const base::CommandLine& command_line) {
++  const std::optional<std::string> value = GetEnvVar(kTorEnvVar);
++  return IsDirectModeRequested(command_line.HasSwitch(kNoTorSwitch),
++                               AsView(value));
++}
++
++bool IsStartupSwitchSetByDavidium(const base::CommandLine& command_line,
++                                  std::string_view name) {
++  const std::string value = command_line.GetSwitchValueASCII(name);
++  if (name == kHostResolverRulesSwitch) {
++    const std::optional<std::string> allow_hosts = GetEnvVar(kAllowHostsEnvVar);
++    return IsHostResolverRulesSetByDavidium(IsDirectMode(command_line),
++                                            AsView(allow_hosts), value);
+   }
+-  // With no valid host the rules still block everything: failing closed is
+-  // the safe reading of a setting meant to limit access.
+-  std::string rules = "MAP * ~NOTFOUND";
+-  for (const std::string& host : hosts) {
+-    rules += " , EXCLUDE " + host;
++  if (name == kDisableBlinkFeaturesSwitch) {
++    return IsDavidiumDisabledBlinkFeatures(value);
+   }
+-  return rules;
++  return false;
+ }
+ 
+ int GetStartupSecurityLevel() {
+@@ -289,6 +279,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+                                 defaults.firewall.enabled);
+   registry->RegisterStringPref(kFirewallPortsPref,
+                                defaults.firewall.allowed_ports);
++  RegisterOnionLocationPrefs(registry);
+ }
+ 
+ TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
+@@ -355,65 +346,11 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+     return;
+   }
+ 
+-  if (IsDirectMode(*command_line)) {
+-    // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
+-    // switches already given are left alone; --no-proxy-server overrides them.
+-    command_line->AppendSwitch("no-proxy-server");
+-    // The lock below only makes sense with the Tor proxy.
+-    command_line->RemoveSwitch(kLockProxySwitch);
+-    // A .onion name is only trustworthy because Tor authenticates it by its
+-    // address. Without Tor, Chromium sends the name to the system resolver
+-    // (net/dns has no special case for .onion), so whoever answers the lookup
+-    // could serve a page that would then count as a secure context. The
+-    // feature (net/base/is_potentially_trustworthy.cc, kOnionPotentiallyTrustworthy,
+-    // whose name drops the "k") is switched off, so such a host is treated like
+-    // any other plain-HTTP host. Tor Browser has no direct mode. Features
+-    // reach the child processes through the command line.
+-    AppendToCommaSeparatedSwitch(command_line, kDisableFeaturesSwitch,
+-                                 kOnionTrustFeatureName);
+-    // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
+-    // to, and never enables, anything else. IP literals are resolved through
+-    // the same rules, so with the allowlist set they fail like any other
+-    // host that is not listed.
+-    const std::optional<std::string> allow_hosts =
+-        base::Environment::Create()->GetVar(kAllowHostsEnvVar);
+-    if (allow_hosts) {
+-      const std::string rules = BuildDirectModeHostRules(*allow_hosts);
+-      if (!rules.empty()) {
+-        command_line->AppendSwitchASCII("host-resolver-rules", rules);
+-      }
+-    }
+-  } else {
+-    // Replace any proxy settings given on the command line. These are the only
+-    // ones that could send traffic around Tor.
+-    command_line->RemoveSwitch("no-proxy-server");
+-    command_line->RemoveSwitch("proxy-auto-detect");
+-    command_line->RemoveSwitch("proxy-pac-url");
+-    command_line->RemoveSwitch("proxy-bypass-list");
+-    // SOCKS5 sends host names to Tor, so no DNS lookup happens locally.
+-    command_line->AppendSwitchASCII(
+-        "proxy-server",
+-        "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
+-    // Chromium sends localhost, *.localhost, 127.0.0.0/8, ::1, 169.254.0.0/16
+-    // and fe80::/10 DIRECT unless "<-loopback>" removes those implicit
+-    // bypass rules (net/proxy_resolution/proxy_host_matching_rules.cc). A web
+-    // page could then reach services on this computer, and probe its ports,
+-    // without Tor. Tor Browser sends them through the proxy as well:
+-    // 000-tor-browser.js, network.proxy.no_proxies_on="" and
+-    // network.proxy.allow_hijacking_localhost=true (tor-browser#31065). The
+-    // connection to the proxy itself is not subject to bypass rules.
+-    command_line->AppendSwitchASCII("proxy-bypass-list", "<-loopback>");
+-    // The proxy is the one on the command line, whatever a policy, an extension
+-    // or a setting says. Tor Browser: 001-base-profile.js,
+-    // network.proxy.allow_bypass and network.proxy.failover_direct, locked.
+-    command_line->AppendSwitch(kLockProxySwitch);
+-
+-    // Belt and braces: if anything still tries a local lookup, make it fail
+-    // instead of leaking the name.
+-    command_line->AppendSwitchASCII(
+-        "host-resolver-rules",
+-        "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
+-  }
++  // Which switches depend on the mode: tor_connection_config.cc.
++  const std::optional<std::string> allow_hosts = GetEnvVar(kAllowHostsEnvVar);
++  CommandLineSwitches switches(command_line);
++  ApplyModeSwitches(IsDirectMode(*command_line), AsView(allow_hosts),
++                    GetSocksPort(*command_line), &switches);
+ 
+   // Tor carries TCP only. QUIC stays off in direct mode too.
+   command_line->AppendSwitch("disable-quic");
+@@ -479,11 +416,21 @@ void OnBrowserStartup(PrefService* local_state,
+     LOG(WARNING) << "davidium: DIRECT MODE (--" << kNoTorSwitch << " or "
+                  << kTorEnvVar << "=0): Tor is NOT started and traffic does "
+                  << "NOT go through Tor";
+-    if (base::Environment::Create()->HasVar(kAllowHostsEnvVar)) {
++    // Only when the variable limits something: docker-compose.yml always sets
++    // it, empty by default, and an empty value means no limit.
++    const std::optional<std::string> allow_hosts = GetEnvVar(kAllowHostsEnvVar);
++    if (allow_hosts && !BuildDirectModeHostRules(*allow_hosts).empty()) {
+       LOG(WARNING) << "davidium: direct mode is limited to the hosts in "
+                    << kAllowHostsEnvVar;
+     }
+   } else {
++    // The variable only limits direct mode. Say so, so that nobody thinks Tor
++    // mode is limited too.
++    const std::optional<std::string> allow_hosts = GetEnvVar(kAllowHostsEnvVar);
++    if (allow_hosts && !BuildDirectModeHostRules(*allow_hosts).empty()) {
++      LOG(WARNING) << "davidium: " << kAllowHostsEnvVar
++                   << " is ignored in Tor mode (it only limits direct mode)";
++    }
+     TorService::Get().Start(config);
+   }
+ }
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -112,11 +112,19 @@ void WriteConnectionSettings(PrefService* local_state,
+ // True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
+ bool IsDirectMode(const base::CommandLine& command_line);
+ 
+-// Builds the --host-resolver-rules value for direct mode from the value of
+-// kAllowHostsEnvVar: "MAP * ~NOTFOUND , EXCLUDE host , ...". Entries that are
+-// not plain host names are dropped. Returns an empty string if `allow_hosts`
+-// is empty, which means "no limit".
+-std::string BuildDirectModeHostRules(std::string_view allow_hosts);
++// BuildDirectModeHostRules(), which builds the --host-resolver-rules value of
++// direct mode from the value of kAllowHostsEnvVar, is in
++// tor_connection_config.h.
++
++// True if the switch `name` of `command_line` has the value that
++// ApplyEarlyStartupSwitches() gave it, with nothing added by the user:
++// --host-resolver-rules (the rules of Tor mode, or the allowlist of direct
++// mode) and --disable-blink-features (the fingerprinting list). The "unsupported
++// command-line flag" prompt (chrome/browser/ui/startup/bad_flags_prompt.cc)
++// skips these, because it would otherwise show at every start. A switch with
++// any other value, which the user passed, and every other switch give false.
++bool IsStartupSwitchSetByDavidium(const base::CommandLine& command_line,
++                                  std::string_view name);
+ 
+ // Forces every connection through Tor (in direct mode: through no proxy at
+ // all). Runs in the browser process before anything else, and needs no
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -5,9 +5,11 @@
+ #include "chrome/browser/davidium/fingerprinting.h"
+ 
+ #include <string>
++#include <string_view>
+ 
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
++#include "chrome/browser/davidium/tor_connection_config.h"
+ #include "url/gurl.h"
+ 
+ namespace davidium {
+@@ -87,6 +89,13 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+                                "RemoveClientHints");
+ }
+ 
++bool IsDavidiumDisabledBlinkFeatures(std::string_view value) {
++  // AutomationControlled: docker/mcp/davidium_mcp.py (AUTOMATION_FEATURE) puts
++  // it first in the --disable-blink-features value of the browsers it starts.
++  return IsCommaSeparatedSwitchSetByDavidium(value, kDisabledBlinkFeatures,
++                                             "AutomationControlled");
++}
++
+ bool IsServiceWorkerScopeAllowed(const GURL& scope) {
+   // Tor Browser: browser/app/profile/001-base-profile.js,
+   // dom.serviceWorkers.enabled=false ("Disable ServiceWorkers by default").
+diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/fingerprinting.h
+--- a/chrome/browser/davidium/fingerprinting.h
++++ b/chrome/browser/davidium/fingerprinting.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_DAVIDIUM_FINGERPRINTING_H_
+ #define CHROME_BROWSER_DAVIDIUM_FINGERPRINTING_H_
+ 
++#include <string_view>
++
+ namespace base {
+ class CommandLine;
+ }
+@@ -21,6 +23,14 @@ namespace davidium {
+ // Adds browser-wide switches. Not called for child processes.
+ void AppendFingerprintingSwitches(base::CommandLine* command_line);
+ 
++// True if `value` is a --disable-blink-features value that davidium made: its
++// own list from AppendFingerprintingSwitches(), possibly repeated (a relaunch
++// merges again) or with the AutomationControlled token the MCP launcher passes.
++// Any other token, a user's own, makes it false. Used to skip davidium's own
++// switch in the "unsupported command-line flag" prompt (davidium.h,
++// IsStartupSwitchSetByDavidium).
++bool IsDavidiumDisabledBlinkFeatures(std::string_view value);
++
+ // Called for every renderer process with the security level that applies
+ // (kSecurityLevelSafe/Safer/Safest from davidium.h, already clamped).
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+diff --git a/chrome/browser/davidium/tor_connection_config.cc b/chrome/browser/davidium/tor_connection_config.cc
+--- a/chrome/browser/davidium/tor_connection_config.cc
++++ b/chrome/browser/davidium/tor_connection_config.cc
+@@ -7,6 +7,7 @@
+ #include <stddef.h>
+ 
+ #include <algorithm>
++#include <optional>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+@@ -39,6 +40,65 @@ bool IsControl(char c) {
+   return u < 0x20 || u == 0x7f;
+ }
+ 
++// Removes the white space (the set of base::kWhitespaceASCII) around `text`.
++std::string_view TrimAsciiSpace(std::string_view text) {
++  size_t begin = 0;
++  size_t end = text.size();
++  while (begin < end && IsAsciiSpace(text[begin])) {
++    ++begin;
++  }
++  while (end > begin && IsAsciiSpace(text[end - 1])) {
++    --end;
++  }
++  return text.substr(begin, end - begin);
++}
++
++// True if `host` is a plain, lower-case host name that is safe to put in an
++// EXCLUDE host-resolver rule. Rule patterns accept '*' and '?', and the
++// resolver rules also see IP literals, so neither is allowed. The last label
++// must contain a letter: that rejects "1.2.3.4" and the short forms such as
++// "127.1" that URL parsing turns into IP addresses.
++bool IsPlainHostName(std::string_view host) {
++  if (host.empty() || host.size() > 253) {
++    return false;
++  }
++  bool last_label_has_letter = false;
++  size_t start = 0;
++  while (true) {
++    const size_t dot = host.find('.', start);
++    const std::string_view label = host.substr(
++        start, dot == std::string_view::npos ? std::string_view::npos
++                                             : dot - start);
++    if (label.empty() || label.size() > 63 || label.front() == '-' ||
++        label.back() == '-') {
++      return false;
++    }
++    last_label_has_letter = false;
++    for (char c : label) {
++      const bool letter = c >= 'a' && c <= 'z';
++      if (!letter && !(c >= '0' && c <= '9') && c != '-') {
++        return false;
++      }
++      last_label_has_letter = last_label_has_letter || letter;
++    }
++    if (dot == std::string_view::npos) {
++      break;
++    }
++    start = dot + 1;
++  }
++  return last_label_has_letter;
++}
++
++std::string LowerAscii(std::string_view text) {
++  std::string lower(text);
++  for (char& c : lower) {
++    if (c >= 'A' && c <= 'Z') {
++      c = static_cast<char>(c - 'A' + 'a');
++    }
++  }
++  return lower;
++}
++
+ bool HasControl(std::string_view text) {
+   return std::ranges::any_of(text, IsControl);
+ }
+@@ -630,4 +690,168 @@ TorrcResult BuildConnectionTorrc(
+   return TorrcResult::kOk;
+ }
+ 
++bool IsDirectModeRequested(bool has_no_tor_switch,
++                           std::optional<std::string_view> env_value) {
++  if (has_no_tor_switch) {
++    return true;
++  }
++  return env_value && *env_value == "0";
++}
++
++std::string BuildDirectModeHostRules(std::string_view allow_hosts) {
++  if (TrimAsciiSpace(allow_hosts).empty()) {
++    return std::string();
++  }
++  std::vector<std::string> hosts;
++  size_t start = 0;
++  while (start <= allow_hosts.size()) {
++    size_t comma = allow_hosts.find(',', start);
++    if (comma == std::string_view::npos) {
++      comma = allow_hosts.size();
++    }
++    const std::string_view entry =
++        TrimAsciiSpace(allow_hosts.substr(start, comma - start));
++    start = comma + 1;
++    if (entry.empty()) {
++      continue;
++    }
++    std::string host = LowerAscii(entry);
++    if (IsPlainHostName(host) &&
++        std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
++      hosts.push_back(std::move(host));
++    }
++  }
++  // With no valid host the rules still block everything: failing closed is
++  // the safe reading of a setting meant to limit access.
++  std::string rules = "MAP * ~NOTFOUND";
++  for (const std::string& host : hosts) {
++    rules += " , EXCLUDE " + host;
++  }
++  return rules;
++}
++
++std::string AppendToCommaSeparatedValue(std::string_view current,
++                                        std::string_view value) {
++  std::string merged(current);
++  if (!merged.empty()) {
++    merged += ",";
++  }
++  merged += value;
++  return merged;
++}
++
++void ApplyModeSwitches(bool direct_mode,
++                       std::optional<std::string_view> allow_hosts,
++                       int socks_port,
++                       SwitchSet* switches) {
++  if (direct_mode) {
++    // Explicit opt-in: no Tor and no proxy. The proxy switches already given
++    // are left alone; --no-proxy-server overrides them.
++    switches->Set("no-proxy-server", std::string());
++    // The lock below only makes sense with the Tor proxy.
++    switches->Remove(kLockProxySwitch);
++    // A .onion name is only trustworthy because Tor authenticates it by its
++    // address. Without Tor, Chromium sends the name to the system resolver
++    // (net/dns has no special case for .onion), so whoever answers the lookup
++    // could serve a page that would then count as a secure context. The
++    // feature (net/base/is_potentially_trustworthy.cc,
++    // kOnionPotentiallyTrustworthy, whose name drops the "k") is switched off,
++    // so such a host is treated like any other plain-HTTP host. Tor Browser has
++    // no direct mode. Features reach the child processes through the command
++    // line.
++    switches->Set("disable-features",
++                  AppendToCommaSeparatedValue(switches->Get("disable-features"),
++                                              kOnionTrustFeatureName));
++    // Optional allowlist (DAVIDIUM_ALLOW_HOSTS). Only here: it never applies
++    // to, and never enables, anything else. IP literals are resolved through
++    // the same rules, so with the allowlist set they fail like any other host
++    // that is not listed.
++    if (allow_hosts) {
++      const std::string rules = BuildDirectModeHostRules(*allow_hosts);
++      if (!rules.empty()) {
++        switches->Set("host-resolver-rules", rules);
++      }
++    }
++    return;
++  }
++
++  // Replace any proxy settings given on the command line. These are the only
++  // ones that could send traffic around Tor.
++  switches->Remove("no-proxy-server");
++  switches->Remove("proxy-auto-detect");
++  switches->Remove("proxy-pac-url");
++  switches->Remove("proxy-bypass-list");
++  // SOCKS5 sends host names to Tor, so no DNS lookup happens locally.
++  switches->Set("proxy-server",
++                "socks5://127.0.0.1:" + std::to_string(socks_port));
++  // Chromium sends localhost, *.localhost, 127.0.0.0/8, ::1, 169.254.0.0/16
++  // and fe80::/10 DIRECT unless "<-loopback>" removes those implicit bypass
++  // rules (net/proxy_resolution/proxy_host_matching_rules.cc). A web page
++  // could then reach services on this computer, and probe its ports, without
++  // Tor. Tor Browser sends them through the proxy as well: 000-tor-browser.js,
++  // network.proxy.no_proxies_on="" and network.proxy.allow_hijacking_localhost
++  // =true (tor-browser#31065). The connection to the proxy itself is not
++  // subject to bypass rules.
++  switches->Set("proxy-bypass-list", "<-loopback>");
++  // The proxy is the one on the command line, whatever a policy, an extension
++  // or a setting says. Tor Browser: 001-base-profile.js,
++  // network.proxy.allow_bypass and network.proxy.failover_direct, locked.
++  switches->Set(kLockProxySwitch, std::string());
++  // Belt and braces: if anything still tries a local lookup, make it fail
++  // instead of leaking the name.
++  switches->Set("host-resolver-rules", kTorModeHostResolverRules);
++}
++
++bool IsHostResolverRulesSetByDavidium(
++    bool direct_mode,
++    std::optional<std::string_view> allow_hosts,
++    std::string_view value) {
++  if (!direct_mode) {
++    return value == kTorModeHostResolverRules;
++  }
++  if (!allow_hosts) {
++    return false;
++  }
++  const std::string rules = BuildDirectModeHostRules(*allow_hosts);
++  return !rules.empty() && value == rules;
++}
++
++bool IsCommaSeparatedSwitchSetByDavidium(std::string_view value,
++                                         std::string_view davidium_value,
++                                         std::string_view allowed_extra) {
++  const auto split = [](std::string_view list) {
++    std::vector<std::string_view> tokens;
++    while (true) {
++      const size_t comma = list.find(',');
++      const std::string_view token = list.substr(0, comma);
++      if (!token.empty()) {
++        tokens.push_back(token);
++      }
++      if (comma == std::string_view::npos) {
++        return tokens;
++      }
++      list.remove_prefix(comma + 1);
++    }
++  };
++  const auto contains = [](const std::vector<std::string_view>& tokens,
++                           std::string_view token) {
++    return std::find(tokens.begin(), tokens.end(), token) != tokens.end();
++  };
++
++  const std::vector<std::string_view> own = split(davidium_value);
++  const std::vector<std::string_view> given = split(value);
++  for (const std::string_view token : given) {
++    if (!contains(own, token) &&
++        (allowed_extra.empty() || token != allowed_extra)) {
++      return false;
++    }
++  }
++  for (const std::string_view token : own) {
++    if (!contains(given, token)) {
++      return false;
++    }
++  }
++  return true;
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
+--- a/chrome/browser/davidium/tor_connection_config.h
++++ b/chrome/browser/davidium/tor_connection_config.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
+ #define CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
+ 
++#include <optional>
+ #include <string>
+ #include <string_view>
+ #include <vector>
+@@ -214,6 +215,118 @@ TorrcResult BuildConnectionTorrc(
+ // every byte that is not printable ASCII (as \xHH).
+ std::string QuoteTorrcValue(std::string_view value);
+ 
++// ---------------------------------------------------------------------------
++// Start-up switches: where traffic goes.
++//
++// The code below decides which command-line switches davidium adds in Tor mode
++// and in direct (no-Tor) mode. It is here, with no dependency on base, so that
++// davidium_unittests covers it; davidium.cc (ApplyEarlyStartupSwitches) runs it
++// on the browser's command line. It is not part of Tor Browser, which has no
++// direct mode; the Tor mode switches follow 000-tor-browser.js (SOCKS proxy,
++// network.proxy.allow_hijacking_localhost) and 001-base-profile.js.
++// ---------------------------------------------------------------------------
++
++// The host-resolver rules of Tor mode: a belt-and-braces rule that makes any
++// local lookup fail instead of leaking the name. Also what the "unsupported
++// command-line flag" prompt compares against (IsHostResolverRulesSetByDavidium).
++inline constexpr char kTorModeHostResolverRules[] =
++    "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost";
++
++// The name of the base::Feature that makes http and ws .onion origins
++// potentially trustworthy (net/base/is_potentially_trustworthy.h). BASE_FEATURE
++// with two arguments names the feature after the C++ symbol without its "k".
++inline constexpr char kOnionTrustFeatureName[] = "OnionPotentiallyTrustworthy";
++
++// Switch that makes the proxy of the command line the only one (see
++// components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
++inline constexpr char kLockProxySwitch[] = "davidium-lock-proxy";
++
++// The part of a command line that ApplyModeSwitches() reads and changes.
++// davidium.cc wraps base::CommandLine in it, tests use a map. A switch given
++// without a value has the value "".
++class SwitchSet {
++ public:
++  virtual ~SwitchSet() = default;
++  virtual bool Has(std::string_view name) const = 0;
++  virtual std::string Get(std::string_view name) const = 0;
++  // Sets the switch, replacing an earlier value (base::CommandLine::
++  // AppendSwitchASCII).
++  virtual void Set(std::string_view name, const std::string& value) = 0;
++  virtual void Remove(std::string_view name) = 0;
++};
++
++// True only if direct (no-Tor) mode was requested: `has_no_tor_switch` is
++// whether --davidium-no-tor is on the command line, `env_value` is the value of
++// DAVIDIUM_TOR (nullopt if the variable is not set). Only the value "0",
++// exactly, turns the mode on with the variable: "00", "false", "" and every
++// other value keep Tor on.
++bool IsDirectModeRequested(bool has_no_tor_switch,
++                           std::optional<std::string_view> env_value);
++
++// Builds the --host-resolver-rules value for direct mode from the value of
++// DAVIDIUM_ALLOW_HOSTS (davidium.h, kAllowHostsEnvVar): "MAP * ~NOTFOUND ,
++// EXCLUDE host , ...". Entries are split at commas and trimmed. An entry that
++// is not a plain lower-case host name (after lower-casing it) is dropped:
++// wildcards, IP literals, names with a port or a path. Duplicates are dropped.
++// Returns an empty string if `allow_hosts` is empty or only white space, which
++// means "no limit". If no entry is valid the rules still block everything
++// ("MAP * ~NOTFOUND"): failing closed is the safe reading of a setting meant to
++// limit access.
++std::string BuildDirectModeHostRules(std::string_view allow_hosts);
++
++// Returns `current` with `value` added at the end of the comma-separated list
++// (what is already there is kept).
++std::string AppendToCommaSeparatedValue(std::string_view current,
++                                        std::string_view value);
++
++// Adds the switches of the mode to `switches`.
++//
++// Direct mode: --no-proxy-server (it overrides the proxy switches already
++// given, which are left alone), no --davidium-lock-proxy, "OnionPotentially
++// Trustworthy" added to --disable-features (merged with an existing value: a
++// .onion name is only trustworthy because Tor authenticates it, so without Tor
++// it must not count as a secure context), and, when `allow_hosts`
++// (DAVIDIUM_ALLOW_HOSTS) gives at least one entry, the host-resolver rules of
++// BuildDirectModeHostRules().
++//
++// Tor mode: the proxy switches of the command line are replaced by the SOCKS5
++// proxy of the bundled Tor on `socks_port` ("<-loopback>" so that loopback goes
++// through it too), --davidium-lock-proxy, and kTorModeHostResolverRules.
++// --disable-features is not touched, and `allow_hosts` is ignored.
++//
++// Nothing here depends on the process type or adds the switches that apply in
++// both modes (--disable-quic and so on); davidium.cc does that.
++void ApplyModeSwitches(bool direct_mode,
++                       std::optional<std::string_view> allow_hosts,
++                       int socks_port,
++                       SwitchSet* switches);
++
++// True if `value` is the --host-resolver-rules value that ApplyModeSwitches()
++// sets, so that the "unsupported command-line flag" warning is not shown for
++// davidium's own switch: kTorModeHostResolverRules in Tor mode; in direct mode
++// the rules BuildDirectModeHostRules() gives for `allow_hosts`, if there are
++// any. The whole value is compared: a user who passes any other value, in
++// direct mode, still gets the warning. In Tor mode a user value is replaced by
++// davidium's, so it never survives.
++bool IsHostResolverRulesSetByDavidium(
++    bool direct_mode,
++    std::optional<std::string_view> allow_hosts,
++    std::string_view value);
++
++// True if `value`, a comma-separated switch value such as the one of
++// --disable-blink-features, is made only of davidium's own tokens: every token
++// of `davidium_value` is in it, and every token in it is either in
++// `davidium_value` or equal to `allowed_extra`. davidium appends its list to
++// whatever the command line already has, so the value is not always exactly the
++// list: a relaunch (the new process starts with the merged switch and merges
++// again) repeats the list, and the MCP launcher passes AutomationControlled
++// first. A token that is neither (a user's own) makes this false, so the
++// "unsupported command-line flag" warning still shows for it. `allowed_extra`
++// may be empty.
++bool IsCommaSeparatedSwitchSetByDavidium(std::string_view value,
++                                         std::string_view davidium_value,
++                                         std::string_view allowed_extra);
++
+ }  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_DAVIDIUM_TOR_CONNECTION_CONFIG_H_
+diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/browser/davidium/tor_connection_config_unittest.cc
+--- a/chrome/browser/davidium/tor_connection_config_unittest.cc
++++ b/chrome/browser/davidium/tor_connection_config_unittest.cc
+@@ -5,7 +5,10 @@
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ 
+ #include <iterator>
++#include <map>
++#include <optional>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ #include "testing/gtest/include/gtest/gtest.h"
+@@ -567,4 +570,346 @@ TEST(DavidiumConnectionNormalizeTest, EnabledInvalidGroupsAreErrors) {
+   EXPECT_EQ("nonsense", stored.bridges.custom_lines);
+ }
+ 
++// ---- Start-up switches ----------------------------------------------------
++
++namespace {
++
++// A command line for ApplyModeSwitches(): switch name -> value.
++class MapSwitchSet : public SwitchSet {
++ public:
++  bool Has(std::string_view name) const override {
++    return switches.count(std::string(name)) > 0;
++  }
++  std::string Get(std::string_view name) const override {
++    auto it = switches.find(std::string(name));
++    return it == switches.end() ? std::string() : it->second;
++  }
++  void Set(std::string_view name, const std::string& value) override {
++    switches[std::string(name)] = value;
++  }
++  void Remove(std::string_view name) override {
++    switches.erase(std::string(name));
++  }
++
++  std::map<std::string, std::string> switches;
++};
++
++using Env = std::optional<std::string_view>;
++
++// What ApplyEarlyStartupSwitches() does with the mode switches, from the same
++// inputs: the switch and the two variables.
++void Apply(bool has_no_tor_switch,
++           Env tor_env,
++           Env allow_hosts,
++           MapSwitchSet* switches,
++           int socks_port = 9250) {
++  ApplyModeSwitches(IsDirectModeRequested(has_no_tor_switch, tor_env),
++                    allow_hosts, socks_port, switches);
++}
++
++}  // namespace
++
++TEST(DavidiumDirectModeRequestTest, OnlyTheSwitchOrExactlyZeroTurnItOn) {
++  EXPECT_FALSE(IsDirectModeRequested(false, std::nullopt));
++  EXPECT_TRUE(IsDirectModeRequested(true, std::nullopt));
++  EXPECT_TRUE(IsDirectModeRequested(true, "1"));
++  EXPECT_TRUE(IsDirectModeRequested(false, "0"));
++  for (const char* value : {"00", "false", "", "1", " 0", "0 ", "0\n", "off",
++                            "no", "-0", "0.0", "true", "TOR"}) {
++    EXPECT_FALSE(IsDirectModeRequested(false, value)) << "[" << value << "]";
++  }
++}
++
++TEST(DavidiumModeSwitchesTest, TorModeSetsTheProxyAndNotTheDirectSwitches) {
++  MapSwitchSet switches;
++  Apply(false, std::nullopt, std::nullopt, &switches);
++  EXPECT_EQ("socks5://127.0.0.1:9250", switches.Get("proxy-server"));
++  EXPECT_EQ("<-loopback>", switches.Get("proxy-bypass-list"));
++  EXPECT_TRUE(switches.Has(kLockProxySwitch));
++  EXPECT_EQ(kTorModeHostResolverRules, switches.Get("host-resolver-rules"));
++  EXPECT_FALSE(switches.Has("no-proxy-server"));
++  // Nothing is added to --disable-features, not even OnionPotentially
++  // Trustworthy.
++  EXPECT_FALSE(switches.Has("disable-features"));
++}
++
++TEST(DavidiumModeSwitchesTest, TorModeUsesTheSocksPort) {
++  MapSwitchSet switches;
++  Apply(false, std::nullopt, std::nullopt, &switches, 9999);
++  EXPECT_EQ("socks5://127.0.0.1:9999", switches.Get("proxy-server"));
++}
++
++TEST(DavidiumModeSwitchesTest, TorModeReplacesUserProxySwitches) {
++  MapSwitchSet switches;
++  switches.Set("no-proxy-server", "");
++  switches.Set("proxy-auto-detect", "");
++  switches.Set("proxy-pac-url", "http://example.com/pac");
++  switches.Set("proxy-bypass-list", "*");
++  switches.Set("proxy-server", "http://203.0.113.1:3128");
++  switches.Set("host-resolver-rules", "MAP * 203.0.113.2");
++  Apply(false, std::nullopt, std::nullopt, &switches);
++  EXPECT_FALSE(switches.Has("no-proxy-server"));
++  EXPECT_FALSE(switches.Has("proxy-auto-detect"));
++  EXPECT_FALSE(switches.Has("proxy-pac-url"));
++  EXPECT_EQ("<-loopback>", switches.Get("proxy-bypass-list"));
++  EXPECT_EQ("socks5://127.0.0.1:9250", switches.Get("proxy-server"));
++  EXPECT_EQ(kTorModeHostResolverRules, switches.Get("host-resolver-rules"));
++}
++
++TEST(DavidiumModeSwitchesTest, TorModeLeavesDisableFeaturesAndIgnoresAllowList) {
++  MapSwitchSet switches;
++  switches.Set("disable-features", "Foo,Bar");
++  Apply(false, std::nullopt, "example.com", &switches);
++  EXPECT_EQ("Foo,Bar", switches.Get("disable-features"));
++  EXPECT_EQ(kTorModeHostResolverRules, switches.Get("host-resolver-rules"));
++  // DAVIDIUM_TOR=00 is not direct mode either.
++  MapSwitchSet other;
++  Apply(false, "00", "example.com", &other);
++  EXPECT_FALSE(other.Has("no-proxy-server"));
++  EXPECT_FALSE(other.Has("disable-features"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeBySwitch) {
++  MapSwitchSet switches;
++  switches.Set(kLockProxySwitch, "");
++  Apply(true, std::nullopt, std::nullopt, &switches);
++  EXPECT_TRUE(switches.Has("no-proxy-server"));
++  EXPECT_FALSE(switches.Has(kLockProxySwitch));
++  EXPECT_EQ("OnionPotentiallyTrustworthy", switches.Get("disable-features"));
++  EXPECT_FALSE(switches.Has("proxy-server"));
++  EXPECT_FALSE(switches.Has("host-resolver-rules"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeByExactlyZero) {
++  MapSwitchSet switches;
++  Apply(false, "0", std::nullopt, &switches);
++  EXPECT_TRUE(switches.Has("no-proxy-server"));
++  EXPECT_EQ("OnionPotentiallyTrustworthy", switches.Get("disable-features"));
++  for (const char* value : {"00", "false", "", "1", "no"}) {
++    MapSwitchSet other;
++    Apply(false, value, std::nullopt, &other);
++    EXPECT_FALSE(other.Has("no-proxy-server")) << "[" << value << "]";
++    EXPECT_FALSE(other.Has("disable-features")) << "[" << value << "]";
++    EXPECT_TRUE(other.Has("proxy-server")) << "[" << value << "]";
++  }
++  MapSwitchSet unset;
++  Apply(false, std::nullopt, std::nullopt, &unset);
++  EXPECT_FALSE(unset.Has("no-proxy-server"));
++  EXPECT_FALSE(unset.Has("disable-features"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeMergesWithDisableFeatures) {
++  MapSwitchSet switches;
++  switches.Set("disable-features", "Foo,Bar");
++  Apply(true, std::nullopt, std::nullopt, &switches);
++  EXPECT_EQ("Foo,Bar,OnionPotentiallyTrustworthy",
++            switches.Get("disable-features"));
++  // An empty value counts as no value: no leading comma.
++  MapSwitchSet empty;
++  empty.Set("disable-features", "");
++  Apply(true, std::nullopt, std::nullopt, &empty);
++  EXPECT_EQ("OnionPotentiallyTrustworthy", empty.Get("disable-features"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeKeepsUserProxySwitchesButNoProxy) {
++  MapSwitchSet switches;
++  switches.Set("proxy-server", "http://203.0.113.1:3128");
++  Apply(true, std::nullopt, std::nullopt, &switches);
++  EXPECT_TRUE(switches.Has("no-proxy-server"));
++  EXPECT_EQ("http://203.0.113.1:3128", switches.Get("proxy-server"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeAllowList) {
++  MapSwitchSet switches;
++  Apply(true, std::nullopt, "Example.COM, b.example.org", &switches);
++  EXPECT_EQ(
++      "MAP * ~NOTFOUND , EXCLUDE example.com , EXCLUDE b.example.org",
++      switches.Get("host-resolver-rules"));
++  // Empty and white space only: no limit.
++  for (const char* value : {"", "   ", " \t\n"}) {
++    MapSwitchSet other;
++    Apply(true, value, std::string_view(value), &other);
++    EXPECT_FALSE(other.Has("host-resolver-rules")) << "[" << value << "]";
++  }
++}
++
++TEST(DavidiumHostRulesTest, NoLimit) {
++  EXPECT_EQ("", BuildDirectModeHostRules(""));
++  EXPECT_EQ("", BuildDirectModeHostRules("  \t\r\n\v\f "));
++}
++
++TEST(DavidiumHostRulesTest, OneHost) {
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE example.com",
++            BuildDirectModeHostRules("example.com"));
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE example.com",
++            BuildDirectModeHostRules("  example.com\t"));
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE localhost",
++            BuildDirectModeHostRules("localhost"));
++}
++
++TEST(DavidiumHostRulesTest, SeveralHostsKeepTheirOrder) {
++  EXPECT_EQ(
++      "MAP * ~NOTFOUND , EXCLUDE b.example , EXCLUDE a.example , "
++      "EXCLUDE c-d.example",
++      BuildDirectModeHostRules("b.example,a.example, c-d.example"));
++  // Empty entries are skipped.
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE a.example , EXCLUDE b.example",
++            BuildDirectModeHostRules(",a.example,, ,b.example,"));
++}
++
++TEST(DavidiumHostRulesTest, DuplicatesAndUpperCase) {
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE example.com",
++            BuildDirectModeHostRules("example.com,EXAMPLE.com, Example.Com"));
++}
++
++TEST(DavidiumHostRulesTest, IpLiteralsAndOtherInvalidEntriesAreDropped) {
++  for (const char* entry :
++       {"127.0.0.1", "1.2.3.4", "127.1", "[::1]", "::1", "2001:db8::1", "*",
++        "*.example.com", "exa?ple.com", "example.com:443", "example.com/path",
++        "http://example.com", "user@example.com", "-a.example", "a-.example",
++        "a..example", "example.com.", ".example.com", "exa mple.com",
++        "ex_ample.com", "1.2.3.4.5", "123", "1e3.0"}) {
++    EXPECT_EQ("MAP * ~NOTFOUND",
++              BuildDirectModeHostRules(entry))
++        << "[" << entry << "]";
++    // Next to a valid host, only the valid host stays.
++    EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE ok.example",
++              BuildDirectModeHostRules(std::string("ok.example,") + entry))
++        << "[" << entry << "]";
++  }
++}
++
++TEST(DavidiumHostRulesTest, LabelAndNameLengthLimits) {
++  const std::string label63(63, 'a');
++  const std::string label64(64, 'a');
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE " + label63 + ".com",
++            BuildDirectModeHostRules(label63 + ".com"));
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules(label64 + ".com"));
++  // 253 characters is the longest name that is allowed.
++  const std::string name253 = label63 + "." + label63 + "." + label63 + "." +
++                               std::string(57, 'b') + ".com";
++  ASSERT_EQ(253u, name253.size());
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE " + name253,
++            BuildDirectModeHostRules(name253));
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules("a" + name253));
++}
++
++TEST(DavidiumHostRulesTest, TheLastLabelNeedsALetter) {
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE 1a.2b",
++            BuildDirectModeHostRules("1a.2b"));
++  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE a.b-1c",
++            BuildDirectModeHostRules("a.b-1c"));
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules("a.12"));
++}
++
++TEST(DavidiumHostRulesTest, AllInvalidFailsClosed) {
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules("*"));
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules("10.0.0.1, 192.0.2.1"));
++  EXPECT_EQ("MAP * ~NOTFOUND", BuildDirectModeHostRules(",,;;"));
++}
++
++TEST(DavidiumHostResolverRulesTest, TorModeValueIsDavidiums) {
++  EXPECT_TRUE(IsHostResolverRulesSetByDavidium(false, std::nullopt,
++                                               kTorModeHostResolverRules));
++  // The allow list means nothing in Tor mode.
++  EXPECT_TRUE(IsHostResolverRulesSetByDavidium(false, "example.com",
++                                               kTorModeHostResolverRules));
++  EXPECT_FALSE(IsHostResolverRulesSetByDavidium(
++      false, std::nullopt, "MAP * ~NOTFOUND , EXCLUDE example.com"));
++}
++
++TEST(DavidiumHostResolverRulesTest, AnyOtherValueIsNotDavidiums) {
++  const std::string tor = kTorModeHostResolverRules;
++  for (const std::string& value :
++       {std::string(), std::string("MAP * 203.0.113.1"),
++        std::string("MAP * ~NOTFOUND"), tor + " ", " " + tor, tor + ",x",
++        std::string("MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"),
++        std::string("MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"),
++        std::string("map * ~notfound , exclude 127.0.0.1 , exclude localhost")}) {
++    EXPECT_FALSE(IsHostResolverRulesSetByDavidium(false, std::nullopt, value))
++        << "[" << value << "]";
++  }
++}
++
++TEST(DavidiumHostResolverRulesTest, DirectModeValueIsTheAllowList) {
++  const std::string rules = BuildDirectModeHostRules("example.com,b.example");
++  EXPECT_TRUE(
++      IsHostResolverRulesSetByDavidium(true, "example.com,b.example", rules));
++  // A different spelling of the same list builds the same rules.
++  EXPECT_TRUE(IsHostResolverRulesSetByDavidium(
++      true, " Example.com , b.example ", rules));
++  // A user value is not davidium's, whatever the list says.
++  EXPECT_FALSE(IsHostResolverRulesSetByDavidium(
++      true, "example.com,b.example", "MAP * 203.0.113.1"));
++  EXPECT_FALSE(IsHostResolverRulesSetByDavidium(
++      true, "example.com,b.example", rules + " , EXCLUDE c.example"));
++  EXPECT_FALSE(IsHostResolverRulesSetByDavidium(
++      true, "example.com,b.example", kTorModeHostResolverRules));
++  // The list of another run does not match.
++  EXPECT_FALSE(IsHostResolverRulesSetByDavidium(true, "c.example", rules));
++}
++
++TEST(DavidiumHostResolverRulesTest, DirectModeWithoutAllowListSetsNoRules) {
++  // davidium sets no rules here, so any value is the user's: the warning stays.
++  for (const Env allow : {Env(), Env(""), Env("   ")}) {
++    EXPECT_FALSE(IsHostResolverRulesSetByDavidium(true, allow, ""));
++    EXPECT_FALSE(IsHostResolverRulesSetByDavidium(
++        true, allow, kTorModeHostResolverRules));
++    EXPECT_FALSE(
++        IsHostResolverRulesSetByDavidium(true, allow, "MAP * 203.0.113.1"));
++  }
++}
++
++TEST(DavidiumHostResolverRulesTest, MatchesWhatApplyModeSwitchesSets) {
++  struct Case {
++    bool direct;
++    Env allow;
++  };
++  for (const Case& c : {Case{false, std::nullopt}, Case{false, Env("a.example")},
++                        Case{true, Env("a.example,b.example")},
++                        Case{true, Env("*")}}) {
++    MapSwitchSet switches;
++    ApplyModeSwitches(c.direct, c.allow, 9250, &switches);
++    EXPECT_TRUE(IsHostResolverRulesSetByDavidium(
++        c.direct, c.allow, switches.Get("host-resolver-rules")));
++  }
++}
++
++TEST(DavidiumCommaSeparatedSwitchTest, OnlyDavidiumTokensMatch) {
++  constexpr char kList[] = "WebXR,WebAuth,Serial";
++  EXPECT_TRUE(IsCommaSeparatedSwitchSetByDavidium(kList, kList, ""));
++  // The list repeated (a relaunch merges again), or in another order.
++  EXPECT_TRUE(IsCommaSeparatedSwitchSetByDavidium(
++      "WebXR,WebAuth,Serial,WebXR,WebAuth,Serial", kList, ""));
++  EXPECT_TRUE(
++      IsCommaSeparatedSwitchSetByDavidium("Serial,WebXR,WebAuth", kList, ""));
++}
++
++TEST(DavidiumCommaSeparatedSwitchTest, LauncherToken) {
++  constexpr char kList[] = "WebXR,WebAuth,Serial";
++  constexpr char kLauncher[] = "AutomationControlled";
++  EXPECT_TRUE(IsCommaSeparatedSwitchSetByDavidium(
++      "AutomationControlled,WebXR,WebAuth,Serial", kList, kLauncher));
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium(
++      "AutomationControlled,WebXR,WebAuth,Serial", kList, ""));
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium(
++      "AutomationControlled,WebXR,WebAuth,Serial,Other", kList, kLauncher));
++}
++
++TEST(DavidiumCommaSeparatedSwitchTest, UserTokensAndMissingTokensWarn) {
++  constexpr char kList[] = "WebXR,WebAuth,Serial";
++  // A token of the user's own, first or last.
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium("Foo,WebXR,WebAuth,Serial",
++                                                   kList, ""));
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium("WebXR,WebAuth,Serial,Foo",
++                                                   kList, ""));
++  // Not the whole davidium list (so not something davidium merged).
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium("WebXR", kList, ""));
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium("", kList, ""));
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium(",", kList, ""));
++  // Whole tokens only, not prefixes.
++  EXPECT_FALSE(IsCommaSeparatedSwitchSetByDavidium("WebXR,WebAuth,SerialX",
++                                                   kList, ""));
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -138,6 +138,7 @@ source_set("impl") {
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_features",
+     "//chrome/browser:browser_process",
++    "//chrome/browser:core",
+     "//chrome/browser:defaults",
+     "//chrome/browser/actor",
+     "//chrome/browser/devtools",
+diff --git a/chrome/browser/ui/startup/bad_flags_prompt.cc b/chrome/browser/ui/startup/bad_flags_prompt.cc
+--- a/chrome/browser/ui/startup/bad_flags_prompt.cc
++++ b/chrome/browser/ui/startup/bad_flags_prompt.cc
+@@ -19,6 +19,7 @@
+ #include "build/build_config.h"
+ #include "cc/base/switches.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
+ #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
+@@ -302,7 +303,12 @@ void ShowBadFlagsPrompt(content::WebContents* web_contents) {
+ // for flags which are not available in about:flags.
+ #if !BUILDFLAG(IS_ANDROID)
+   for (const char* flag : kBadFlags) {
+-    if (base::CommandLine::ForCurrentProcess()->HasSwitch(flag)) {
++    // davidium: skip the switches it sets itself (--host-resolver-rules with
++    // its own value, --disable-blink-features with its fingerprinting list).
++    // Tor Browser shows no such warning. A value the user passed still warns.
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch(flag) &&
++        !davidium::IsStartupSwitchSetByDavidium(
++            *base::CommandLine::ForCurrentProcess(), flag)) {
+       ShowBadFlagsInfoBar(web_contents, IDS_BAD_FLAGS_WARNING_MESSAGE, flag);
+       return;
+     }

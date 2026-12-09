@@ -1,0 +1,23 @@
+# davidium_home_strings.grdp: add the davidium copyright header and name the three strings that are Tor Browser's MPL-2.0 text.
+diff --git a/chrome/app/davidium_home_strings.grdp b/chrome/app/davidium_home_strings.grdp
+--- a/chrome/app/davidium_home_strings.grdp
++++ b/chrome/app/davidium_home_strings.grdp
+@@ -1,10 +1,15 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright 2026 The davidium Authors
++     Use of this source code is governed by a BSD-style license that can be
++     found in the LICENSE file. -->
+ <!-- davidium home page strings (included from generated_resources.grd).
+      The page is chrome://davidium-home/ (chrome/browser/ui/webui/davidium_home).
+-     Two strings follow the wording of Tor Browser 16.0's about:tor page
++     Three strings are the English text of Tor Browser 16.0's about:tor page
+      (toolkit/locales/en-US/toolkit/global/tor-browser.ftl, tor-browser-home-onionize-toggle
+-     and tor-browser-home-duck-duck-go-input, MPL-2.0): the search box placeholder and the
+-     "Onionize" toggle with its tooltip. The rest is davidium's own. -->
++     and tor-browser-home-duck-duck-go-input): IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER, and the
++     label and the tooltip of the "Onionize" toggle (IDS_DAVIDIUM_HOME_ONIONIZE_LABEL and
++     _TITLE). Those three are MPL-2.0, as NOTICE section 5 (item h) says. The rest is
++     davidium's own. -->
+ <grit-part>
+   <message name="IDS_DAVIDIUM_HOME_TITLE" desc="The title of the davidium home page, which is also the new tab page. Shown on the tab.">
+     New Tab

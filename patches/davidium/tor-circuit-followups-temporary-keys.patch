@@ -1,0 +1,493 @@
+# Onion service client auth keys that were not saved survive a Tor restart: the browser keeps them in memory only and adds them to the new Tor with ONION_CLIENT_AUTH_ADD (Tor Browser applies setting changes with SETCONF, so Tor keeps them).
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1070,6 +1070,7 @@ source_set("core") {
+   deps = [
+     "//chrome/browser/davidium:crypto_address_matcher",
+     "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:tor_circuit_table",
+     "//chrome/browser/davidium:tor_connection_config",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -53,6 +53,16 @@ source_set("tor_circuit_table") {
+   public_deps = [ ":tor_control_parse" ]
+ }
+ 
++# The onion service client authorization keys that were not saved, kept in
++# memory so that a new Tor process gets them again. Plain C++ too.
++source_set("onion_auth_temporary_keys") {
++  sources = [
++    "onion_auth_temporary_keys.cc",
++    "onion_auth_temporary_keys.h",
++  ]
++  public_deps = [ ":tor_control_parse" ]
++}
++
+ # Which Onion-Location (response header or <meta>) names an onion service of the
+ # page (Tor Browser's IsValidOnionLocation()). Needs only GURL.
+ source_set("onion_location") {
+@@ -87,6 +97,7 @@ test("davidium_unittests") {
+   sources = [
+     "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
++    "onion_auth_temporary_keys_unittest.cc",
+     "onion_location_unittest.cc",
+     "tor_circuit_table_unittest.cc",
+     "tor_connection_config_unittest.cc",
+@@ -96,6 +107,7 @@ test("davidium_unittests") {
+   deps = [
+     ":crypto_address_matcher",
+     ":exit_country",
++    ":onion_auth_temporary_keys",
+     ":onion_location",
+     ":tor_circuit_table",
+     ":tor_connection_config",
+diff --git a/chrome/browser/davidium/onion_auth.cc b/chrome/browser/davidium/onion_auth.cc
+--- a/chrome/browser/davidium/onion_auth.cc
++++ b/chrome/browser/davidium/onion_auth.cc
+@@ -6,12 +6,17 @@
+ 
+ #include <algorithm>
+ #include <optional>
++#include <string>
+ #include <utility>
+ 
+ #include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
++#include "base/no_destructor.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
+ #include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/onion_auth_temporary_keys.h"
+ #include "chrome/browser/davidium/tor_control.h"
+ #include "chrome/browser/davidium/tor_control_parse.h"
+ #include "chrome/browser/davidium/tor_service.h"
+@@ -20,6 +25,22 @@ namespace davidium {
+ 
+ namespace {
+ 
++// How many times, and how often, the restore of the keys tries to reach a Tor
++// that was just started (its control socket appears a moment after launch).
++constexpr int kMaxRestoreAttempts = 30;
++constexpr base::TimeDelta kRestoreRetryDelay = base::Seconds(1);
++
++// The keys that were added without "remember". Browser process memory only.
++// UI thread only.
++TemporaryOnionAuthKeys& TemporaryKeys() {
++  static base::NoDestructor<TemporaryOnionAuthKeys> keys;
++  return *keys;
++}
++
++// Counts the calls of RestoreTemporaryOnionClientAuthKeys(), so that an
++// attempt that waits to try again stops when a newer restore started.
++int g_restore_generation = 0;
++
+ // The endpoint of the running Tor, or an empty one in direct mode.
+ TorControlEndpoint UsableEndpoint() {
+   if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
+@@ -29,15 +50,27 @@ TorControlEndpoint UsableEndpoint() {
+ }
+ 
+ void OnAddReply(base::OnceCallback<void(OnionAuthResult)> callback,
++                std::string service_id,
++                std::string base64_key,
++                bool permanent,
+                 std::optional<std::vector<ControlReply>> replies) {
+   if (!replies || replies->empty()) {
+     std::move(callback).Run(OnionAuthResult::kUnavailable);
+     return;
+   }
+   // TorControlPort.sys.mjs, onionAuthAdd: 250, 251 and 252 are success.
+-  std::move(callback).Run(OnionClientAuthAddSucceeded(replies->front().status)
+-                              ? OnionAuthResult::kOk
+-                              : OnionAuthResult::kRejected);
++  if (!OnionClientAuthAddSucceeded(replies->front().status)) {
++    std::move(callback).Run(OnionAuthResult::kRejected);
++    return;
++  }
++  // A key that Tor saved to disk needs no copy here; one that it holds in
++  // memory only is kept so that a new Tor process gets it again.
++  if (permanent) {
++    TemporaryKeys().Forget(service_id);
++  } else {
++    TemporaryKeys().Remember(service_id, base64_key);
++  }
++  std::move(callback).Run(OnionAuthResult::kOk);
+ }
+ 
+ void OnRemoveReply(base::OnceCallback<void(OnionAuthResult)> callback,
+@@ -102,8 +135,10 @@ void AddOnionClientAuthKey(std::string_view service_id,
+     std::move(callback).Run(OnionAuthResult::kInvalidAddress);
+     return;
+   }
+-  RunControlCommands(endpoint, {*command},
+-                     base::BindOnce(&OnAddReply, std::move(callback)));
++  RunControlCommands(
++      endpoint, {*command},
++      base::BindOnce(&OnAddReply, std::move(callback),
++                     std::string(service_id), *base64_key, permanent));
+ }
+ 
+ void ListSavedOnionClientAuthKeys(
+@@ -132,8 +167,59 @@ void RemoveOnionClientAuthKey(
+     std::move(callback).Run(OnionAuthResult::kInvalidAddress);
+     return;
+   }
++  // The user asked for the key to go: do not bring it back after a restart,
++  // whatever Tor answers.
++  TemporaryKeys().Forget(std::string(service_id));
+   RunControlCommands(endpoint, {*command},
+                      base::BindOnce(&OnRemoveReply, std::move(callback)));
+ }
+ 
++namespace {
++
++void RestoreAttempt(int generation, int attempts_left);
++
++void OnRestoreReply(int generation,
++                    int attempts_left,
++                    std::optional<std::vector<ControlReply>> replies) {
++  if (generation != g_restore_generation || replies) {
++    // Done (Tor answered every command, whether it took the keys or not), or
++    // a newer restore took over.
++    return;
++  }
++  // No connection: Tor may not have created its control socket yet.
++  if (attempts_left <= 1) {
++    return;
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&RestoreAttempt, generation, attempts_left - 1),
++      kRestoreRetryDelay);
++}
++
++void RestoreAttempt(int generation, int attempts_left) {
++  if (generation != g_restore_generation) {
++    return;
++  }
++  const TorControlEndpoint endpoint = UsableEndpoint();
++  std::vector<std::string> commands = TemporaryKeys().BuildRestoreCommands();
++  if (endpoint.empty() || commands.empty()) {
++    return;
++  }
++  RunControlCommands(endpoint, std::move(commands),
++                     base::BindOnce(&OnRestoreReply, generation, attempts_left));
++}
++
++}  // namespace
++
++void ForgetTemporaryOnionClientAuthKeys() {
++  TemporaryKeys().Clear();
++  // A restore that is waiting for Tor must not add keys that are gone.
++  ++g_restore_generation;
++}
++
++void RestoreTemporaryOnionClientAuthKeys() {
++  const int generation = ++g_restore_generation;
++  RestoreAttempt(generation, kMaxRestoreAttempts);
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_auth.h b/chrome/browser/davidium/onion_auth.h
+--- a/chrome/browser/davidium/onion_auth.h
++++ b/chrome/browser/davidium/onion_auth.h
+@@ -25,6 +25,15 @@ namespace davidium {
+ // tor_service.cc), which is kept between runs like the rest of Tor's data
+ // directory. Neither the keys nor the commands are logged.
+ //
++// davidium restarts Tor when the exit country or the connection settings
++// change, where Tor Browser applies such changes to the running Tor with
++// SETCONF and the keys in its memory stay (TorProvider.sys.mjs, #writeSettings).
++// To give the same result, the browser process keeps the keys that were not
++// saved in memory (onion_auth_temporary_keys.h), and adds them to the new Tor
++// with RestoreTemporaryOnionClientAuthKeys(). They are never written to disk,
++// and are gone when the browser exits or on New Identity, like the keys in Tor
++// (Tor purges them on SIGNAL NEWNYM, see ForgetTemporaryOnionClientAuthKeys()).
++//
+ // Everything here is for Tor mode. In direct (no-Tor) mode there is no Tor to
+ // give keys to: every function reports kUnavailable.
+ //
+@@ -64,7 +73,24 @@ void ListSavedOnionClientAuthKeys(
+     base::OnceCallback<void(OnionAuthResult, std::vector<SavedOnionKey>)>
+         callback);
+ 
+-// Removes the key of `service_id`, and the file it is saved in.
++// Adds the keys that were added without "remember" back to Tor, which was just
++// started again (TorService calls this when a new process is up). Tor creates
++// its control socket a moment after it starts, so this tries again for a while
++// if the connection fails. A later call replaces an earlier one that is still
++// trying. Does nothing in direct mode or if there is no such key.
++void RestoreTemporaryOnionClientAuthKeys();
++
++// Forgets every key that was added without "remember", and cancels a restore
++// that is still trying. TorService calls this on New Identity: Tor drops its
++// own in-memory client authorization keys on SIGNAL NEWNYM (tor 0.4.9
++// hs_client_purge_state() -> purge_ephemeral_client_auth(), which keeps only the
++// entries flagged permanent), so the copy kept here must go too, or a later Tor
++// restart would bring them back. Saved (permanent) keys are not touched.
++void ForgetTemporaryOnionClientAuthKeys();
++
++// Removes the key of `service_id`, and the file it is saved in. A key that was
++// only in memory is forgotten by the browser too, so a Tor restart does not
++// bring it back.
+ void RemoveOnionClientAuthKey(
+     std::string_view service_id,
+     base::OnceCallback<void(OnionAuthResult)> callback);
+diff --git a/chrome/browser/davidium/onion_auth_temporary_keys.cc b/chrome/browser/davidium/onion_auth_temporary_keys.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_auth_temporary_keys.cc
+@@ -0,0 +1,51 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_auth_temporary_keys.h"
++
++#include <algorithm>
++#include <optional>
++
++#include "chrome/browser/davidium/tor_control_parse.h"
++
++namespace davidium {
++
++TemporaryOnionAuthKeys::TemporaryOnionAuthKeys() = default;
++TemporaryOnionAuthKeys::~TemporaryOnionAuthKeys() = default;
++
++void TemporaryOnionAuthKeys::Remember(const std::string& service_id,
++                                      const std::string& base64_key) {
++  Forget(service_id);
++  if (keys_.size() >= kMaxKeys) {
++    keys_.erase(keys_.begin());
++  }
++  keys_.emplace_back(service_id, base64_key);
++}
++
++void TemporaryOnionAuthKeys::Forget(const std::string& service_id) {
++  std::erase_if(keys_, [&](const auto& key) { return key.first == service_id; });
++}
++
++void TemporaryOnionAuthKeys::Clear() {
++  keys_.clear();
++}
++
++std::vector<std::string> TemporaryOnionAuthKeys::BuildRestoreCommands() const {
++  std::vector<std::string> commands;
++  for (const auto& [service_id, base64_key] : keys_) {
++    if (std::optional<std::string> command = BuildOnionClientAuthAdd(
++            service_id, base64_key, /*permanent=*/false)) {
++      commands.push_back(std::move(*command));
++    }
++  }
++  return commands;
++}
++
++bool TemporaryOnionAuthKeys::Contains(const std::string& service_id) const {
++  return std::any_of(keys_.begin(), keys_.end(), [&](const auto& key) {
++    return key.first == service_id;
++  });
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_auth_temporary_keys.h b/chrome/browser/davidium/onion_auth_temporary_keys.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_auth_temporary_keys.h
+@@ -0,0 +1,60 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_ONION_AUTH_TEMPORARY_KEYS_H_
++#define CHROME_BROWSER_DAVIDIUM_ONION_AUTH_TEMPORARY_KEYS_H_
++
++#include <cstddef>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace davidium {
++
++// The onion service client authorization keys that the user did not ask to
++// remember (no "Remember this key"), kept in the memory of the browser process
++// only, never on disk and never logged. Tor keeps such a key in its own memory
++// too, and loses it when it is restarted. Tor Browser changes bridge, proxy and
++// firewall settings of a running Tor with SETCONF (TorProvider.sys.mjs,
++// #writeSettings, called from TorSettings.sys.mjs, #applySettings), so these
++// keys survive a settings change there. davidium applies such a change by
++// restarting Tor, so it adds the keys again with ONION_CLIENT_AUTH_ADD once the
++// new Tor is up (RestoreTemporaryOnionClientAuthKeys() in onion_auth.h). Like
++// the keys in Tor, they are gone when the browser exits. Plain C++ with no
++// dependencies besides the control protocol builders, so it can be tested
++// without building the browser.
++class TemporaryOnionAuthKeys {
++ public:
++  // Most keys kept; adding one more drops the oldest.
++  static constexpr size_t kMaxKeys = 256;
++
++  TemporaryOnionAuthKeys();
++  ~TemporaryOnionAuthKeys();
++
++  // Remembers the key of the onion service `service_id` (56 characters), as
++  // base64 of the 32 raw bytes, replacing an earlier key of the same service.
++  void Remember(const std::string& service_id, const std::string& base64_key);
++
++  // Forgets the key of `service_id`, if there is one.
++  void Forget(const std::string& service_id);
++
++  // Forgets every key.
++  void Clear();
++
++  // The ONION_CLIENT_AUTH_ADD commands (BuildOnionClientAuthAdd(), without
++  // Flags=Permanent) that give Tor all the keys again, oldest first. They hold
++  // the keys: do not log them.
++  std::vector<std::string> BuildRestoreCommands() const;
++
++  size_t size() const { return keys_.size(); }
++  bool Contains(const std::string& service_id) const;
++
++ private:
++  // (service ID, base64 key), oldest first.
++  std::vector<std::pair<std::string, std::string>> keys_;
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_ONION_AUTH_TEMPORARY_KEYS_H_
+diff --git a/chrome/browser/davidium/onion_auth_temporary_keys_unittest.cc b/chrome/browser/davidium/onion_auth_temporary_keys_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_auth_temporary_keys_unittest.cc
+@@ -0,0 +1,95 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_auth_temporary_keys.h"
++
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// 56 characters, as the service ID of a v3 onion address.
++std::string ServiceId(char c) {
++  return std::string(56, c);
++}
++
++constexpr char kKey[] = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
++constexpr char kOtherKey[] = "HB0cGxoZGBcWFRQTEhEQDw4NDAsKCQgHBgUEAwIBAAA=";
++
++std::string AddCommand(const std::string& id, const std::string& key) {
++  return "ONION_CLIENT_AUTH_ADD " + id + " x25519:" + key + "\r\n";
++}
++
++}  // namespace
++
++TEST(TemporaryOnionAuthKeysTest, RestoreCommandsAddEveryKeyWithoutPermanent) {
++  TemporaryOnionAuthKeys keys;
++  EXPECT_TRUE(keys.BuildRestoreCommands().empty());
++  keys.Remember(ServiceId('a'), kKey);
++  keys.Remember(ServiceId('b'), kOtherKey);
++  const std::vector<std::string> commands = keys.BuildRestoreCommands();
++  ASSERT_EQ(2u, commands.size());
++  // Oldest first. A key that is remembered only in memory has no
++  // Flags=Permanent: Tor must not write it to disk.
++  EXPECT_EQ(AddCommand(ServiceId('a'), kKey), commands[0]);
++  EXPECT_EQ(AddCommand(ServiceId('b'), kOtherKey), commands[1]);
++  EXPECT_EQ(std::string::npos, commands[0].find("Permanent"));
++}
++
++TEST(TemporaryOnionAuthKeysTest, RememberReplacesTheKeyOfTheSameService) {
++  TemporaryOnionAuthKeys keys;
++  keys.Remember(ServiceId('a'), kKey);
++  keys.Remember(ServiceId('b'), kKey);
++  keys.Remember(ServiceId('a'), kOtherKey);
++  EXPECT_EQ(2u, keys.size());
++  const std::vector<std::string> commands = keys.BuildRestoreCommands();
++  ASSERT_EQ(2u, commands.size());
++  EXPECT_EQ(AddCommand(ServiceId('b'), kKey), commands[0]);
++  EXPECT_EQ(AddCommand(ServiceId('a'), kOtherKey), commands[1]);
++}
++
++TEST(TemporaryOnionAuthKeysTest, ForgetAndClear) {
++  TemporaryOnionAuthKeys keys;
++  keys.Remember(ServiceId('a'), kKey);
++  keys.Remember(ServiceId('b'), kKey);
++  EXPECT_TRUE(keys.Contains(ServiceId('a')));
++  keys.Forget(ServiceId('a'));
++  EXPECT_FALSE(keys.Contains(ServiceId('a')));
++  EXPECT_TRUE(keys.Contains(ServiceId('b')));
++  keys.Forget(ServiceId('z'));  // Not there: nothing happens.
++  EXPECT_EQ(1u, keys.size());
++  keys.Clear();
++  EXPECT_EQ(0u, keys.size());
++  EXPECT_TRUE(keys.BuildRestoreCommands().empty());
++}
++
++TEST(TemporaryOnionAuthKeysTest, DoesNotRestoreWhatTorWouldRefuse) {
++  TemporaryOnionAuthKeys keys;
++  keys.Remember("not-a-service-id", kKey);
++  keys.Remember(ServiceId('a'), "bad key\r\nSIGNAL SHUTDOWN");
++  keys.Remember(ServiceId('b'), kKey);
++  const std::vector<std::string> commands = keys.BuildRestoreCommands();
++  ASSERT_EQ(1u, commands.size());
++  EXPECT_EQ(AddCommand(ServiceId('b'), kKey), commands[0]);
++}
++
++TEST(TemporaryOnionAuthKeysTest, KeepsAtMostMaxKeys) {
++  TemporaryOnionAuthKeys keys;
++  for (size_t i = 0; i < TemporaryOnionAuthKeys::kMaxKeys + 5; ++i) {
++    std::string id = std::to_string(i);
++    id.insert(0, 56 - id.size(), 'a');
++    keys.Remember(id, kKey);
++  }
++  EXPECT_EQ(TemporaryOnionAuthKeys::kMaxKeys, keys.size());
++  EXPECT_FALSE(keys.Contains(std::string(55, 'a') + "0"));
++  EXPECT_TRUE(keys.Contains(
++      std::string(53, 'a') +
++      std::to_string(TemporaryOnionAuthKeys::kMaxKeys + 4)));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -21,6 +21,7 @@
+ #include "base/task/thread_pool.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
++#include "chrome/browser/davidium/onion_auth.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_circuits.h"
+ #include "chrome/browser/davidium/tor_control.h"
+@@ -177,6 +178,9 @@ void TorService::SetConnectionSettings(
+ }
+ 
+ void TorService::NewCircuits(base::OnceCallback<void(bool)> callback) {
++  // Tor drops the client authorization keys that were not saved on NEWNYM, so
++  // the copy the browser keeps for a restart goes too (see onion_auth.h).
++  ForgetTemporaryOnionClientAuthKeys();
+   if (!started_) {
+     if (callback) {
+       std::move(callback).Run(false);
+@@ -295,6 +299,9 @@ void TorService::OnLaunched(LaunchResult result) {
+   // The circuit display follows the new process (and forgets the old one).
+   if (state_ == State::kRunning) {
+     TorCircuitTracker::Get().Start(control_endpoint_);
++    // The new Tor has none of the onion service keys that the user did not
++    // save; Tor Browser's Tor keeps them across a change of settings.
++    RestoreTemporaryOnionClientAuthKeys();
+   } else {
+     TorCircuitTracker::Get().Stop();
+   }

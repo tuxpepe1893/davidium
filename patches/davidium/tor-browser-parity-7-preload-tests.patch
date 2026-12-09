@@ -1,0 +1,133 @@
+# Tests that turn preloading on hold prefetch::ScopedHonorPreloadingPrefForTesting, since GetPreloadPagesState() ignores the pref otherwise; two tests drop the upstream default-on assumption.
+diff --git a/chrome/browser/offline_pages/background_loader_offliner_unittest.cc b/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
+--- a/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
++++ b/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
+@@ -290,6 +290,9 @@ class BackgroundLoaderOfflinerTest : public testing::Test {
+   void OnCancel(const SavePageRequest& request);
+   void OnCanDownload(bool allowed);
+   content::BrowserTaskEnvironment task_environment_;
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
+   content::RenderViewHostTestEnabler rvhte_;
+   TestingProfile profile_;
+   std::unique_ptr<OfflinerPolicy> policy_;
+@@ -332,6 +335,11 @@ void BackgroundLoaderOfflinerTest::SetUp() {
+   std::unique_ptr<TestLoadTerminationListener> listener =
+       std::make_unique<TestLoadTerminationListener>();
+   load_termination_listener_ = listener.get();
++  // davidium: the registered default is "no preloading" (Inox patch), and the
++  // offliner refuses to load without preloading. Turn it on, as upstream's
++  // default does.
++  prefetch::SetPreloadPagesState(
++      profile()->GetPrefs(), prefetch::PreloadPagesState::kStandardPreloading);
+   model_ = new MockOfflinePageModel();
+   policy_ = std::make_unique<OfflinerPolicy>();
+   offliner_ = std::make_unique<TestBackgroundLoaderOffliner>(
+diff --git a/chrome/browser/policy/test/network_prediction_policy_browsertest.cc b/chrome/browser/policy/test/network_prediction_policy_browsertest.cc
+--- a/chrome/browser/policy/test/network_prediction_policy_browsertest.cc
++++ b/chrome/browser/policy/test/network_prediction_policy_browsertest.cc
+@@ -15,11 +15,15 @@
+ namespace policy {
+ 
+ IN_PROC_BROWSER_TEST_F(PolicyTest, NetworkPrediction) {
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref;
+   PrefService* prefs = chrome_test_utils::GetProfile(this)->GetPrefs();
+ 
+-  // Enabled by default.
++  // davidium: disabled by default (Inox patch, NetworkPredictionOptions::
++  // kDefault is kDisabled).
+   EXPECT_EQ(prefetch::IsSomePreloadingEnabled(*prefs),
+-            content::PreloadingEligibility::kEligible);
++            content::PreloadingEligibility::kPreloadingDisabled);
+ 
+   // Disabled by policy.
+   PolicyMap policies;
+diff --git a/chrome/browser/predictors/loading_predictor_config_unittest.cc b/chrome/browser/predictors/loading_predictor_config_unittest.cc
+--- a/chrome/browser/predictors/loading_predictor_config_unittest.cc
++++ b/chrome/browser/predictors/loading_predictor_config_unittest.cc
+@@ -23,6 +23,9 @@ class LoadingPredictorConfigTest : public testing::Test {
+ 
+  private:
+   content::BrowserTaskEnvironment task_environment_;
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
+   TestingProfile profile_;
+ };
+ 
+diff --git a/chrome/browser/predictors/loading_predictor_unittest.cc b/chrome/browser/predictors/loading_predictor_unittest.cc
+--- a/chrome/browser/predictors/loading_predictor_unittest.cc
++++ b/chrome/browser/predictors/loading_predictor_unittest.cc
+@@ -171,6 +171,10 @@ class LoadingPredictorPreconnectTest : public LoadingPredictorTest {
+  protected:
+   void SetPreference() override;
+ 
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
++
+   raw_ptr<StrictMock<MockPreconnectManager>> mock_preconnect_manager_;
+ };
+ 
+diff --git a/chrome/browser/prefetch/prefetch_browsertest.cc b/chrome/browser/prefetch/prefetch_browsertest.cc
+--- a/chrome/browser/prefetch/prefetch_browsertest.cc
++++ b/chrome/browser/prefetch/prefetch_browsertest.cc
+@@ -84,6 +84,11 @@ class PrefetchBrowserTest : public InProcessBrowserTest {
+     EXPECT_TRUE(ui_test_utils::NavigateToURL(browser, url));
+     return expected_title == title_watcher.WaitAndGetTitle();
+   }
++
++ private:
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
+ };
+ 
+ // When initiated from the renderer, prefetch should be allowed regardless of
+diff --git a/chrome/browser/prefs/pref_functional_browsertest.cc b/chrome/browser/prefs/pref_functional_browsertest.cc
+--- a/chrome/browser/prefs/pref_functional_browsertest.cc
++++ b/chrome/browser/prefs/pref_functional_browsertest.cc
+@@ -262,11 +262,9 @@ IN_PROC_BROWSER_TEST_F(PrefsFunctionalTest, TestHomepagePrefs) {
+ IN_PROC_BROWSER_TEST_F(PrefsFunctionalTest, PRE_TestPrivacySecurityPrefs) {
+   PrefService* prefs = browser()->GetProfile()->GetPrefs();
+ 
+-  static_assert(prefetch::NetworkPredictionOptions::kDefault !=
+-                    prefetch::NetworkPredictionOptions::kDisabled,
+-                "PrefsFunctionalTest.TestPrivacySecurityPrefs relies on "
+-                "predictive network actions being enabled by default.");
+-  EXPECT_EQ(prefetch::PreloadPagesState::kStandardPreloading,
++  // davidium: preloading is always off (see prefetch::GetPreloadPagesState()),
++  // and the default is kDisabled (Inox patch).
++  EXPECT_EQ(prefetch::PreloadPagesState::kNoPreloading,
+             prefetch::GetPreloadPagesState(*prefs));
+   prefetch::SetPreloadPagesState(prefs,
+                                  prefetch::PreloadPagesState::kNoPreloading);
+diff --git a/chrome/browser/preloading/prerender/omnibox_prerender_browsertest.cc b/chrome/browser/preloading/prerender/omnibox_prerender_browsertest.cc
+--- a/chrome/browser/preloading/prerender/omnibox_prerender_browsertest.cc
++++ b/chrome/browser/preloading/prerender/omnibox_prerender_browsertest.cc
+@@ -118,6 +118,9 @@ class OmniboxPrerenderBrowserTest : public PlatformBrowserTest {
+   }
+ 
+  private:
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
+   base::ScopedMockElapsedTimersForTest test_timer_;
+   content::test::PrerenderTestHelper prerender_helper_;
+   test::ScopedPrewarmFeatureList scoped_prewarm_feature_list_{
+diff --git a/chrome/browser/preloading/prerender/prerender_browsertest.cc b/chrome/browser/preloading/prerender/prerender_browsertest.cc
+--- a/chrome/browser/preloading/prerender/prerender_browsertest.cc
++++ b/chrome/browser/preloading/prerender/prerender_browsertest.cc
+@@ -125,6 +125,9 @@ class PrerenderBrowserTest : public PlatformBrowserTest {
+                                         bool should_be_activated);
+ 
+  private:
++  // davidium: preloading is always off unless a test asks for the pref to be
++  // read again, see prefetch::GetPreloadPagesState().
++  prefetch::ScopedHonorPreloadingPrefForTesting honor_preloading_pref_;
+   content::test::PrerenderTestHelper prerender_helper_;
+   test::ScopedPrewarmFeatureList scoped_prewarm_feature_list_{
+       test::ScopedPrewarmFeatureList::PrewarmState::kDisabled};

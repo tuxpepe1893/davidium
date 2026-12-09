@@ -1,0 +1,61 @@
+# About page (chrome://settings/help): the GPL-3.0 section 5(d) legal notices (copyright, no warranty, redistribution under the GPL, link to chrome://credits and the source address) below Chromium's own lines.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -59,6 +59,16 @@
+     <message name="IDS_SETTINGS_ABOUT_PAGE_LEARN_MORE_SYSTEM_REQUIREMENTS" desc="The accessibility label for a 'Learn more' link next to an error message about how the user's operating system is not supported.">
+       Learn more about system requirements
+     </message>
++    <!-- davidium: the legal notices that GPL-3.0 section 5(d) asks an interactive program to show
++         (copyright, no warranty, that the program may be redistributed under the GPL, and how to read
++         the license). The browser binary is conveyed under the GPL-3.0 as a whole (NOTICE, section 2).
++         Shown below the Chromium copyright and license lines of chrome://settings/help. -->
++    <message name="IDS_SETTINGS_ABOUT_PAGE_DAVIDIUM_COPYRIGHT" desc="Copyright line of davidium on the About page, shown below the copyright line of Chromium.">
++      Copyright 2026 The davidium Authors.
++    </message>
++    <message name="IDS_SETTINGS_ABOUT_PAGE_DAVIDIUM_LICENSE" desc="Legal notice on the About page, below the copyright line of davidium. The browser is free software that anyone may pass on under the GNU General Public License version 3, and it comes with no warranty. The first link opens chrome://credits, which has the text of the license; the second link is the address of the source code. Keep the link texts as they are.">
++      davidium is free software: you may redistribute it under the terms of the GNU General Public License, version 3. It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law. The license text is at <ph name="BEGIN_LINK_CREDITS">&lt;a target="_blank" href="$1" aria-description="$3"&gt;</ph>chrome://credits<ph name="END_LINK_CREDITS">&lt;/a&gt;</ph>. The source code is at <ph name="BEGIN_LINK_SOURCE">&lt;a target="_blank" href="$2" aria-description="$3"&gt;</ph>https://github.com/tuxpepe1893/davidium<ph name="END_LINK_SOURCE">&lt;/a&gt;</ph>.
++    </message>
+     <if expr="not is_chromeos">
+       <message name="IDS_SETTINGS_ABOUT_PAGE_RELAUNCH" desc="The label for the relaunch button that relaunches the browser once update is complete">
+         Relaunch
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -113,6 +113,10 @@ export function getHtml(this: SettingsAboutPageElement) {
+     <div class="info-section">
+       <div class="secondary">$i18nRaw{aboutProductLicense}</div>
+     </div>
++    <div class="info-section">
++      <div class="secondary">$i18n{aboutDavidiumCopyright}</div>
++      <div class="secondary">$i18nRaw{aboutDavidiumLicense}</div>
++    </div>
+ <if expr="_google_chrome or _is_chrome_for_testing_branded">
+     <div class="secondary">
+       <a id="tos" href="$i18n{aboutTermsURL}">$i18n{aboutProductTos}</a>
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -381,6 +381,22 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
+       l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB));
+   html_source->AddString("aboutProductLicense", license);
+ 
++  // davidium: the Appropriate Legal Notices of GPL-3.0 section 5(d), shown
++  // below Chromium's copyright and license lines: copyright, no warranty,
++  // that the browser may be redistributed under the GPL, and where to read the
++  // license (chrome://credits, which has its text) and the source code
++  // (NOTICE, section 3). The browser binary is conveyed under the GPL-3.0 as a
++  // whole (NOTICE, section 2).
++  html_source->AddString(
++      "aboutDavidiumCopyright",
++      l10n_util::GetStringUTF16(IDS_SETTINGS_ABOUT_PAGE_DAVIDIUM_COPYRIGHT));
++  html_source->AddString(
++      "aboutDavidiumLicense",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_ABOUT_PAGE_DAVIDIUM_LICENSE, chrome::kChromeUICreditsURL16,
++          u"https://github.com/tuxpepe1893/davidium",
++          l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB)));
++
+   html_source->AddBoolean("aboutObsoleteNowOrSoon",
+                           ObsoleteSystem::IsObsoleteNowOrSoon());
+   html_source->AddBoolean("aboutObsoleteEndOfTheLine",
