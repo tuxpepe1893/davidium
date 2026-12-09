@@ -404,7 +404,9 @@ ship with it.
    same policy Tor Browser sends for Standard, Safer and Safest. Its policy
    tables are copied from SecurityLevel.sys.mjs (MPL-2.0, section 5, branch
    tor-browser-153.9.0esr-16.0-1), which the patch's comment names; MPL-2.0
-   allows that in a GPL-3.0 patch (section 3.3).
+   allows that in a GPL-3.0 patch (section 3.3). The corresponding source of
+   the bundled extension is the tag above plus this patch, which is in this
+   repository.
 
 6.3 uBlock Origin Lite 2026.1204.2038
    Release asset https://github.com/uBlockOrigin/uBOL-home/releases/download/
@@ -438,10 +440,13 @@ ship with it.
    maintainers' license; the rest of those licenses were not individually
    checked, and the list in ruleset-details.json is the record of which
    lists are used. davidium turns the stock rulesets on by default.
-   Modified by davidium:
-   docker/components/patches/ubol-complete-filtering.patch (GPL-3.0; first written 2026-11-05, changed 2026-12-09 by the Git
-   history), applied to js/mode-manager.js and js/ruleset-manager.js: it makes
-   complete filtering the default mode and turns on every stock ruleset.
+   Modified by davidium: docker/components/patches/
+   ubol-complete-filtering.patch (GPL-3.0; first written 2026-11-05, changed
+   2026-12-09, the dates of the Git history of that file), applied at build
+   time to js/mode-manager.js and js/ruleset-manager.js. It makes complete
+   filtering the default mode and turns on every stock ruleset. The
+   corresponding source of the bundled extension is the upstream source
+   named above plus this patch, which is in this repository.
 
 6.4 Flatpak: other components (flatpak/io.github.tuxpepe1893.Davidium.yml)
    - zypak v2025.09 (https://github.com/refi64/zypak), built from source.
@@ -475,9 +480,6 @@ ship with it.
      builds them, with their licenses and sources
      (https://github.com/flathub/org.chromium.Chromium.BaseApp,
      https://gitlab.com/freedesktop-sdk/freedesktop-sdk).
-   The Flatpak currently installs LICENSE and NOTICE; it must also install
-   LICENSES/ for this notice to be complete (see the open issues of this
-   repository).
 
 
 7. Other packages in the container image

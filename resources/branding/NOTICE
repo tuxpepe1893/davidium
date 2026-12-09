@@ -3,9 +3,20 @@ Davidium app icon
 Original eagle artwork and export tooling: Davidium contributors, 2026.
 Distributed under this repository's BSD-3-Clause license.
 
-The three-part blue ring geometry and palette derive from:
+The three-part blue ring geometry and palette are copied from (the three ring
+paths and their colors are unchanged; the white disc and the blue center are
+redrawn as circles of the same size):
 https://chromium.googlesource.com/chromium/src/+/main/chrome/app/theme/chromium/product_logo.svg
 Retrieved 2026-11-05. Copyright The Chromium Authors.
-Chromium's BSD license is reproduced in LICENSE.chromium.
+Chromium's BSD license is reproduced in LICENSE.chromium (the same text as
+LICENSES/BSD-3-Clause-Chromium.txt in the repository root).
 
-All raster/native exports contain the same adapted artwork.
+That license does not give any right to Google's or Chromium's trademarks or
+logos. davidium is not affiliated with, sponsored by or endorsed by Google LLC
+or the Chromium Project.
+
+The macOS SVG and all raster/native exports contain the same adapted artwork.
+The repository's root NOTICE (section 4.11) lists this icon with the other
+upstream works. Copies of the exported icons, which cannot carry a notice
+themselves, are covered by this file and by that entry; keep both when you
+redistribute them.

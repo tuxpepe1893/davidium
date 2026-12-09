@@ -3,6 +3,7 @@ name: Bundled component updates
 # Fails when a bundled component pinned in docker/components.env (NoScript, uBlock
 # Origin Lite) is older than its latest release. A failed run is the reminder to
 # update the pin. The script only reads; it changes nothing.
+# Tor and libevent are NOT checked yet (tracked in issue #28).
 on:
   schedule:
     - cron: '17 5 * * 1'

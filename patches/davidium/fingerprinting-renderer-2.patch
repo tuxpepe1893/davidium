@@ -1,0 +1,546 @@
+# Renderer, timing and client hint follow-ups to fingerprinting-renderer.patch, after Tor Browser 16.0 (RFP): maxTouchPoints 5, Date resolution 16667us with jitter, MouseEvent screen point = client point, no screen change events, ResizeObserver device pixel box and Sec-CH-Prefers-Color-Scheme/page color scheme follow the spoofed values, no high entropy UA metadata.
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -4141,6 +4141,23 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
+       preferred_color_scheme = ToBlinkPreferredColorScheme(
+           effective_page_colors.preferred_color_scheme);
+     }
++    // davidium: web content always gets the light preferred color scheme,
++    // whatever the system or browser theme is. Tor Browser does the same with
++    // RFPTarget::CSSPrefersColorScheme: dom/base/Document.cpp,
++    // Document::PreferredColorScheme() returns ColorScheme::Light, and
++    // widget/nsXPLookAndFeel.cpp, LookAndFeel::ColorSchemeForStyle() uses it
++    // for pages that support both schemes ("color-scheme: light dark") and for
++    // pages that do not say. A page that only supports dark ("color-scheme:
++    // dark") still renders dark, in Tor Browser and here, as the page asked
++    // for it. This value feeds the prefers-color-scheme media feature (also
++    // spoofed in Blink for the same documents), the used color scheme of the
++    // page and the Sec-CH-Prefers-Color-Scheme client hint. WebUI (chrome://,
++    // devtools://) keeps following the browser theme, like Tor Browser's
++    // system principal; that is the same test Blink uses for its spoofing
++    // (LocalFrame::ShouldSpoofWebExposedValues()).
++    if (!security_principal.IsWebUI()) {
++      preferred_color_scheme = blink::mojom::PreferredColorScheme::kLight;
++    }
+   }
+   // Update the preferred root scrollbar color based on the lightness level of
+   // the toolbar's color.
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -637,6 +637,16 @@ std::string GetPlatformForUAMetadata() {
+ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+   if (base::FeatureList::IsEnabled(blink::features::kReducedSystemInfo))
+     only_low_entropy_ch = true;
++  // davidium: Tor Browser sends and exposes no client hints. RemoveClientHints
++  // (ungoogled-chromium's add-flag-to-remove-client-hints.patch, enabled by
++  // davidium::AppendFingerprintingSwitches) keeps every Sec-CH-UA-* header off
++  // the wire and navigator.userAgentData empty. As a second line of defense the
++  // high entropy values (full version list, architecture, bitness, model,
++  // WoW64, form factors, platform version) are then not even computed, so no
++  // other consumer of this metadata (DevTools, workers, the renderer) can see
++  // the kernel version or the CPU of the machine.
++  if (base::FeatureList::IsEnabled(blink::features::kRemoveClientHints))
++    only_low_entropy_ch = true;
+   blink::UserAgentMetadata metadata;
+ 
+   // Low entropy client hints.
+diff --git a/gin/time_clamper.cc b/gin/time_clamper.cc
+--- a/gin/time_clamper.cc
++++ b/gin/time_clamper.cc
+@@ -4,17 +4,19 @@
+ 
+ #include "gin/time_clamper.h"
+ 
+-#include "build/build_config.h"
+-
+ namespace gin {
+ 
+-// As site isolation is enabled on desktop platforms, we can safely provide
+-// more timing resolution. Jittering is still enabled everywhere.
+-#if BUILDFLAG(IS_ANDROID)
++// davidium: JavaScript time (Date.now(), new Date(), Temporal.Now) has the
++// same resolution as Tor Browser's reduced timer precision for contexts that
++// resist fingerprinting, on every platform. Tor Browser clamps to
++// max(RFP_TIME_ATOM_MS * 1000, privacy.resistFingerprinting.
++// reduceTimerPrecision.microseconds) = max(16667, 1000) microseconds and adds
++// jitter (RandomMidpoint): toolkit/components/resistfingerprinting/
++// nsRFPService.cpp, TimerResolution() and ReduceTimePrecisionImpl(), used for
++// Date through js/src/builtin/Date.cpp NowAsMillis(). This is the same
++// resolution blink::TimeClamper uses for performance.now()
++// (TimeClamper::kRfpResolutionMicroseconds), so the two clocks agree.
+ // static
+-const int64_t TimeClamper::kResolutionMicros = 100;
+-#else
+-const int64_t TimeClamper::kResolutionMicros = 5;
+-#endif
++const int64_t TimeClamper::kResolutionMicros = 16667;
+ 
+ }  // namespace gin
+diff --git a/gin/time_clamper.h b/gin/time_clamper.h
+--- a/gin/time_clamper.h
++++ b/gin/time_clamper.h
+@@ -37,20 +37,12 @@ class GIN_EXPORT TimeClamper {
+   // Clamps a time to millisecond precision. The return value is in milliseconds
+   // relative to unix-epoch (which is what JS uses).
+   inline int64_t ClampToMillis(base::Time time) const {
+-    // Adding jitter is non-trivial, only use it if necessary.
+-    // ClampTimeResolution() adjusts the time to land on `kResolutionMicros`
+-    // boundaries, and either uses the current `kResolutionMicros` boundary, or
+-    // the next one. Because `kResolutionMicros` is smaller than 1ms, and this
+-    // function returns millisecond accuracy, ClampTimeResolution() is only
+-    // necessary when within `kResolutionMicros` of the next millisecond.
++    // davidium: `kResolutionMicros` is far larger than a millisecond, so the
++    // time always goes through ClampTimeResolution(), and the result is
++    // truncated to whole milliseconds like SpiderMonkey's TimeClip() does for
++    // Date (js/src/builtin/Date.cpp, NowAsMillis()).
+     const int64_t now_micros =
+         (time - base::Time::UnixEpoch()).InMicroseconds();
+-    const int64_t micros = now_micros % 1000;
+-    // abs() is necessary for devices with times before unix-epoch (most likely
+-    // configured incorrectly).
+-    if (abs(micros) + kResolutionMicros < 1000) {
+-      return now_micros / 1000;
+-    }
+     return ClampTimeResolution(now_micros) / 1000;
+   }
+ 
+diff --git a/gin/time_clamper_unittest.cc b/gin/time_clamper_unittest.cc
+--- a/gin/time_clamper_unittest.cc
++++ b/gin/time_clamper_unittest.cc
+@@ -4,68 +4,96 @@
+ 
+ #include "gin/time_clamper.h"
+ 
++#include <stdint.h>
++
+ #include "base/time/time.h"
+-#include "build/build_config.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+ namespace gin {
+ 
++// davidium: the clamper uses Tor Browser's reduced timer resolution on every
++// platform (nsRFPService.cpp, TimerResolution(): 16667 microseconds). The
++// thresholds below belong to TimeClamper(1): for each interval of
++// kResolutionMicros the threshold is MurmurHash3(interval_start ^ secret)
++// scaled to [0, kResolutionMicros]. They were computed with the algorithm in
++// time_clamper.h; if the algorithm or the resolution changes, recompute them.
++//
++//   interval start (us)   threshold (us)
++//                    0        11741
++//                16667        13580
++constexpr int64_t kThreshold0 = 11741;
++constexpr int64_t kThreshold1 = 13580;
++
++TEST(TimeClamperTest, ResolutionMatchesTorBrowser) {
++  ASSERT_EQ(16667, TimeClamper::kResolutionMicros);
++}
++
+ TEST(TimeClamperTest, CurrentClockTimeMilliseconds) {
+   TimeClamper clamper(1);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(base::Time::UnixEpoch()));
++  EXPECT_EQ(0, clamper.ClampToMillis(base::Time::UnixEpoch()));
+ 
+   // 1 us after unix epoch should round to 0.
+   base::Time time = base::Time::UnixEpoch() + base::Microseconds(1);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
+-
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-         base::Microseconds(TimeClamper::kResolutionMicros - 1);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
++  EXPECT_EQ(0, clamper.ClampToMillis(time));
+ 
++  // A whole millisecond is still inside the first interval, below the
++  // threshold, so it does not round up.
+   time = base::Time::UnixEpoch() + base::Milliseconds(1);
+-  EXPECT_EQ(1u, clamper.ClampToMillis(time));
++  EXPECT_EQ(0, clamper.ClampToMillis(time));
++
++  // The start of the next interval is 16.667 ms, which is truncated to 16.
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros);
++  EXPECT_EQ(16, clamper.ClampToMillis(time));
+ }
+ 
+-#if !BUILDFLAG(IS_ANDROID)
+ TEST(TimeClamperTest, CurrentClockTimeMillisecondsThreshold) {
+-  // This test assumes a time clamp of 5. If the clamp changes the time values
+-  // will need to be adjusted.
+-  ASSERT_EQ(5, TimeClamper::kResolutionMicros);
+   TimeClamper clamper(1);
+-  base::Time time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-                    base::Microseconds(TimeClamper::kResolutionMicros);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
+-
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-         base::Microseconds(TimeClamper::kResolutionMicros) +
+-         base::Microseconds(1);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
+-
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-         base::Microseconds(TimeClamper::kResolutionMicros) +
+-         base::Microseconds(2);
+-  EXPECT_EQ(1u, clamper.ClampToMillis(time));
++
++  // First interval: [0, 16667). Below the threshold the time rounds down to
++  // 0 ms, from the threshold on it rounds up to 16667 us = 16 ms.
++  base::Time time =
++      base::Time::UnixEpoch() + base::Microseconds(kThreshold0 - 1);
++  EXPECT_EQ(0, clamper.ClampToMillis(time));
++
++  time = base::Time::UnixEpoch() + base::Microseconds(kThreshold0);
++  EXPECT_EQ(16, clamper.ClampToMillis(time));
++
++  // The end of the first interval is the same value as rounding up.
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros - 1);
++  EXPECT_EQ(16, clamper.ClampToMillis(time));
++
++  // Second interval: [16667, 33334). Rounds down to 16 ms, or up to
++  // 33334 us = 33 ms.
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1 - 1);
++  EXPECT_EQ(16, clamper.ClampToMillis(time));
++
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1);
++  EXPECT_EQ(33, clamper.ClampToMillis(time));
+ }
+ 
+ TEST(TimeClamperTest, CurrentClockTimeMillisecondsThresholdNegative) {
+-  // This test assumes a time clamp of 5. If the clamp changes the time values
+-  // will need to be adjusted.
+-  // be adjusted.
+-  ASSERT_EQ(5, TimeClamper::kResolutionMicros);
+   TimeClamper clamper(1);
+-  base::Time time = base::Time::UnixEpoch() + base::Milliseconds(-1) +
+-                    base::Microseconds(TimeClamper::kResolutionMicros);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
+-
+-  time = base::Time::UnixEpoch() + base::Milliseconds(-1) +
+-         base::Microseconds(TimeClamper::kResolutionMicros) -
+-         base::Microseconds(1);
+-  EXPECT_EQ(0u, clamper.ClampToMillis(time));
+-
+-  time = base::Time::UnixEpoch() + base::Milliseconds(-1) +
+-         base::Microseconds(TimeClamper::kResolutionMicros) -
+-         base::Microseconds(2);
+-  EXPECT_EQ(static_cast<int64_t>(-1), clamper.ClampToMillis(time));
++
++  // Times before the epoch are clamped as the mirrored positive time and the
++  // result is truncated towards zero, like for positive times.
++  base::Time time =
++      base::Time::UnixEpoch() - base::Microseconds(kThreshold0 - 1);
++  EXPECT_EQ(0, clamper.ClampToMillis(time));
++
++  time = base::Time::UnixEpoch() - base::Microseconds(kThreshold0);
++  EXPECT_EQ(-16, clamper.ClampToMillis(time));
++
++  time = base::Time::UnixEpoch() -
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1 - 1);
++  EXPECT_EQ(-16, clamper.ClampToMillis(time));
++
++  time = base::Time::UnixEpoch() -
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1);
++  EXPECT_EQ(-33, clamper.ClampToMillis(time));
+ }
+ 
+ TEST(TimeClamperTest, CurrentClockTimeMillisecondsHighResolution) {
+@@ -75,25 +103,46 @@ TEST(TimeClamperTest, CurrentClockTimeMillisecondsHighResolution) {
+   base::Time time = base::Time::UnixEpoch() + base::Microseconds(1);
+   EXPECT_EQ(0, clamper.ClampToMillisHighResolution(time));
+ 
+-  time = base::Time::UnixEpoch() +
+-         base::Microseconds(TimeClamper::kResolutionMicros);
+-  EXPECT_EQ(0.005, clamper.ClampToMillisHighResolution(time));
++  time = base::Time::UnixEpoch() + base::Microseconds(kThreshold0 - 1);
++  EXPECT_EQ(0, clamper.ClampToMillisHighResolution(time));
+ 
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-         base::Microseconds(TimeClamper::kResolutionMicros - 1);
+-  EXPECT_EQ(0.995, clamper.ClampToMillisHighResolution(time));
++  // The high resolution value keeps the fraction of the clamped time.
++  time = base::Time::UnixEpoch() + base::Microseconds(kThreshold0);
++  EXPECT_DOUBLE_EQ(16.667, clamper.ClampToMillisHighResolution(time));
+ 
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1) -
+-         base::Microseconds(TimeClamper::kResolutionMicros - 3);
+-  EXPECT_EQ(1, clamper.ClampToMillisHighResolution(time));
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1 - 1);
++  EXPECT_DOUBLE_EQ(16.667, clamper.ClampToMillisHighResolution(time));
+ 
+-  time = base::Time::UnixEpoch() + base::Milliseconds(1);
+-  EXPECT_EQ(1, clamper.ClampToMillisHighResolution(time));
++  time = base::Time::UnixEpoch() +
++         base::Microseconds(TimeClamper::kResolutionMicros + kThreshold1);
++  EXPECT_DOUBLE_EQ(33.334, clamper.ClampToMillisHighResolution(time));
++}
+ 
+-  time =
+-      base::Time::UnixEpoch() + base::Milliseconds(1) + base::Microseconds(1);
+-  EXPECT_EQ(1.005, clamper.ClampToMillisHighResolution(time));
++TEST(TimeClamperTest, TimeStaysCoarseAndNeverGoesBackwards) {
++  // Walk through one second in steps of 100 us. The clamped time never moves
++  // backwards and only takes about 60 distinct values (one per 16.667 ms),
++  // whatever the secret is.
++  for (uint64_t secret : {uint64_t{1}, uint64_t{0x9E3779B97F4A7C15}}) {
++    TimeClamper clamper(secret);
++    // An arbitrary date, so the test does not start on an interval boundary.
++    const base::Time start = base::Time::UnixEpoch() +
++                             base::Days(20000) + base::Microseconds(12345);
++    int64_t previous = clamper.ClampToMillis(start);
++    int changes = 0;
++    for (int i = 1; i <= 10000; ++i) {
++      const base::Time time = start + base::Microseconds(100) * i;
++      const int64_t clamped = clamper.ClampToMillis(time);
++      EXPECT_GE(clamped, previous);
++      if (clamped != previous) {
++        ++changes;
++      }
++      previous = clamped;
++    }
++    // 1 s / 16.667 ms = 59.99 intervals.
++    EXPECT_GE(changes, 55);
++    EXPECT_LE(changes, 65);
++  }
+ }
+-#endif
+ 
+ }  // namespace gin
+diff --git a/third_party/blink/renderer/core/events/mouse_event.cc b/third_party/blink/renderer/core/events/mouse_event.cc
+--- a/third_party/blink/renderer/core/events/mouse_event.cc
++++ b/third_party/blink/renderer/core/events/mouse_event.cc
+@@ -219,6 +219,20 @@ void MouseEvent::SetCoordinatesFromWebPointerProperties(
+     client_point = gfx::ScalePoint(frame_point, inverse_zoom_factor);
+   }
+ 
++  // davidium: screenX/screenY must not reveal the window position. Tor
++  // Browser answers with the client coordinates instead (dom/events/
++  // MouseEvent.cpp, MouseEvent::ScreenPoint, RFPTarget::MouseEventScreenPoint:
++  // "Sanitize to something sort of like client coords"). The substitution is
++  // made when the event is built, so every event type created from the
++  // browser's input (mouse, pointer, wheel, drag and the click synthesized from
++  // a gesture) and everything copied from it (coalesced and predicted pointer
++  // events) only ever holds the sanitized point. Events that a page creates
++  // itself carry the values the page passed in.
++  if (dom_window && dom_window->GetFrame() &&
++      dom_window->GetFrame()->ShouldSpoofWebExposedValues()) {
++    screen_point = client_point;
++  }
++
+   initializer->setScreenX(screen_point.x());
+   initializer->setScreenY(screen_point.y());
+   initializer->setClientX(client_point.x());
+diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_party/blink/renderer/core/events/navigator_events.cc
+--- a/third_party/blink/renderer/core/events/navigator_events.cc
++++ b/third_party/blink/renderer/core/events/navigator_events.cc
+@@ -37,9 +37,25 @@
+ 
+ namespace blink {
+ 
++namespace {
++constexpr int32_t kSpoofedMaxTouchPoints = 5;
++}  // namespace
++
+ int32_t NavigatorEvents::maxTouchPoints(Navigator& navigator) {
+   LocalDOMWindow* window = navigator.DomWindow();
+-  return window ? window->GetFrame()->GetSettings()->GetMaxTouchPoints() : 0;
++  if (!window) {
++    return 0;
++  }
++  // davidium: Tor Browser spoofs navigator.maxTouchPoints with
++  // RFPTarget::MaxTouchPoints (dom/base/Navigator.cpp, Navigator::
++  // MaxTouchPoints, which returns SPOOFED_MAX_TOUCH_POINTS). The Linux value
++  // is 5 (toolkit/components/resistfingerprinting/nsRFPService.h; 10 on
++  // Windows, 0 on macOS, 5 on Android). davidium is Linux only. WebUI
++  // documents get the real value, like Tor Browser's system principal.
++  if (window->GetFrame()->ShouldSpoofWebExposedValues()) {
++    return kSpoofedMaxTouchPoints;
++  }
++  return window->GetFrame()->GetSettings()->GetMaxTouchPoints();
+ }
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -111,6 +111,7 @@
+ #include "third_party/blink/renderer/core/exported/web_settings_impl.h"
+ #include "third_party/blink/renderer/core/exported/web_view_impl.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_metrics_aggregator.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+ #include "third_party/blink/renderer/core/frame/remote_frame_client.h"
+@@ -5619,8 +5620,17 @@ void WebFrameWidgetImpl::DidUpdateSurfaceAndScreen(
+         screen->UpdateDisplayId(original_screen_infos.current().display_id);
+         CoreInitializer::GetInstance().DidUpdateScreens(
+             *local_frame->GetFrame(), original_screen_infos);
+-        if (window_screen_has_changed)
++        // davidium: the screen properties a page can read are spoofed (see
++        // LocalFrame::ShouldSpoofWebExposedValues()), so a change of the real
++        // display (another monitor, resolution or scale factor) must not be
++        // announced: the event would tell a page that the user moved the
++        // window, or plugged a display in, when nothing it can read changed.
++        // Tor Browser has no such event (Firefox does not implement
++        // Screen.onchange).
++        if (window_screen_has_changed &&
++            !local_frame->GetFrame()->ShouldSpoofWebExposedValues()) {
+           screen->DispatchEvent(*Event::Create(event_type_names::kChange));
++        }
+         if (color_gamut_changed) {
+           local_frame->GetFrame()
+               ->GetDocument()
+diff --git a/third_party/blink/renderer/core/resize_observer/resize_observation.cc b/third_party/blink/renderer/core/resize_observer/resize_observation.cc
+--- a/third_party/blink/renderer/core/resize_observer/resize_observation.cc
++++ b/third_party/blink/renderer/core/resize_observer/resize_observation.cc
+@@ -37,7 +37,7 @@ gfx::SizeF ComputeZoomAdjustedSVGBox(ResizeObserverBoxOptions box_option,
+       const gfx::SizeF scaled_bounding_box_size(
+           gfx::ScaleSize(bounding_box_size, style.EffectiveZoom()));
+       return gfx::SizeF(
+-          ResizeObserverUtilities::ComputeSnappedDevicePixelContentBox(
++          ResizeObserverUtilities::ComputeWebExposedDevicePixelContentBox(
+               scaled_bounding_box_size, layout_object, style));
+     }
+   }
+diff --git a/third_party/blink/renderer/core/resize_observer/resize_observer_entry.cc b/third_party/blink/renderer/core/resize_observer/resize_observer_entry.cc
+--- a/third_party/blink/renderer/core/resize_observer/resize_observer_entry.cc
++++ b/third_party/blink/renderer/core/resize_observer/resize_observer_entry.cc
+@@ -103,7 +103,7 @@ void ResizeObserverEntry::PopulateFromSVGChild(
+   const gfx::SizeF scaled_bounding_box_size(
+       gfx::ScaleSize(bounding_box_size, style.EffectiveZoom()));
+   gfx::SizeF snapped_device_pixel_content_box(
+-      ResizeObserverUtilities::ComputeSnappedDevicePixelContentBox(
++      ResizeObserverUtilities::ComputeWebExposedDevicePixelContentBox(
+           scaled_bounding_box_size, layout_object, style));
+   device_pixel_content_box_size.push_back(
+       ResizeObserverSize::Create(snapped_device_pixel_content_box.width(),
+diff --git a/third_party/blink/renderer/core/resize_observer/resize_observer_test.cc b/third_party/blink/renderer/core/resize_observer/resize_observer_test.cc
+--- a/third_party/blink/renderer/core/resize_observer/resize_observer_test.cc
++++ b/third_party/blink/renderer/core/resize_observer/resize_observer_test.cc
+@@ -167,15 +167,19 @@ TEST_F(ResizeObserverUnitTest, ResizeObserverDOMDevicePixelContentBox) {
+   ASSERT_TRUE(dom_dp_observation->ObservationSizeOutOfSync());
+   ASSERT_TRUE(dom_dp_nested_observation->ObservationSizeOutOfSync());
+ 
+-  // Target size is correct
++  // Target size is correct. davidium: a device pixel is a spoofed one, as
++  // window.devicePixelRatio is 2 at 100% zoom whatever the display is (see
++  // LocalFrame::WebExposedDevicePixelRatio()), so the sizes are doubled
++  // compared with the real device pixels of this test (a device scale factor
++  // of 1): 100 * 2 and (50 * 3) * 2.
+   LogicalSize size = dom_dp_observation->ComputeTargetSize();
+-  ASSERT_EQ(size.inline_size, 100);
+-  ASSERT_EQ(size.block_size, 100);
++  ASSERT_EQ(size.inline_size, 200);
++  ASSERT_EQ(size.block_size, 200);
+   dom_dp_observation->SetObservationSize(size);
+ 
+   size = dom_dp_nested_observation->ComputeTargetSize();
+-  ASSERT_EQ(size.inline_size, 150);
+-  ASSERT_EQ(size.block_size, 90);
++  ASSERT_EQ(size.inline_size, 300);
++  ASSERT_EQ(size.block_size, 180);
+   dom_dp_nested_observation->SetObservationSize(size);
+ 
+   // Target size is in sync
+diff --git a/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.cc b/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.cc
+--- a/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.cc
++++ b/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h"
+ 
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/geometry/dom_rect_read_only.h"
+ #include "third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h"
+ #include "third_party/blink/renderer/core/layout/geometry/logical_offset.h"
+@@ -52,7 +53,7 @@ gfx::SizeF ResizeObserverUtilities::ComputeZoomAdjustedBox(
+       const LogicalSize size = ToLogicalSize(
+           layout_box.PhysicalContentBoxRect().size, style.GetWritingMode());
+       return gfx::SizeF(
+-          ComputeSnappedDevicePixelContentBox(size, layout_box, style));
++          ComputeWebExposedDevicePixelContentBox(size, layout_box, style));
+     }
+     default:
+       NOTREACHED();
+@@ -79,6 +80,51 @@ gfx::Size ResizeObserverUtilities::ComputeSnappedDevicePixelContentBox(
+       layout_object, style);
+ }
+ 
++// static
++gfx::Size ResizeObserverUtilities::ComputeWebExposedDevicePixelContentBox(
++    LogicalSize box_size,
++    const LayoutObject& layout_object,
++    const ComputedStyle& style) {
++  const LocalFrame* frame = layout_object.GetFrame();
++  if (!frame || !frame->ShouldSpoofWebExposedValues()) {
++    return ComputeSnappedDevicePixelContentBox(box_size, layout_object, style);
++  }
++  // Layout units are real physical pixels: CSS pixels times the layout zoom
++  // factor of the frame (device scale factor and page zoom). A page sees
++  // window.devicePixelRatio == WebExposedDevicePixelRatio(), so one CSS pixel
++  // is that many device pixels to it. Tor Browser does not do this
++  // (dom/base/ResizeObserver.cpp, ResizeObserver::CalculateBoxSize reports real
++  // device pixels); it is done here so that the device pixel content box
++  // divided by the content box never reveals a ratio other than the spoofed
++  // window.devicePixelRatio.
++  const float layout_zoom = frame->LayoutZoomFactor();
++  if (layout_zoom <= 0) {
++    return ComputeSnappedDevicePixelContentBox(box_size, layout_object, style);
++  }
++  const float scale =
++      static_cast<float>(frame->WebExposedDevicePixelRatio()) / layout_zoom;
++  const LogicalOffset paint_offset = ComputePaintOffset(layout_object, style);
++  return gfx::Size(
++      SnapSizeToPixel(
++          LayoutUnit::FromFloatRound(box_size.inline_size.ToFloat() * scale),
++          LayoutUnit::FromFloatRound(paint_offset.inline_offset.ToFloat() *
++                                     scale)),
++      SnapSizeToPixel(
++          LayoutUnit::FromFloatRound(box_size.block_size.ToFloat() * scale),
++          LayoutUnit::FromFloatRound(paint_offset.block_offset.ToFloat() *
++                                     scale)));
++}
++
++// static
++gfx::Size ResizeObserverUtilities::ComputeWebExposedDevicePixelContentBox(
++    const gfx::SizeF& box_size,
++    const LayoutObject& layout_object,
++    const ComputedStyle& style) {
++  return ComputeWebExposedDevicePixelContentBox(
++      LogicalSize(LayoutUnit(box_size.width()), LayoutUnit(box_size.height())),
++      layout_object, style);
++}
++
+ DOMRectReadOnly* ResizeObserverUtilities::ZoomAdjustedPhysicalRect(
+     PhysicalRect content_rect,
+     const ComputedStyle& style) {
+diff --git a/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h b/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h
+--- a/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h
++++ b/third_party/blink/renderer/core/resize_observer/resize_observer_utilities.h
+@@ -44,6 +44,22 @@ class CORE_EXPORT ResizeObserverUtilities {
+       const LayoutObject& layout_object,
+       const ComputedStyle& style);
+ 
++  // davidium: like ComputeSnappedDevicePixelContentBox(), but for what a page
++  // may read. window.devicePixelRatio is spoofed (LocalFrame::
++  // WebExposedDevicePixelRatio()), so a device pixel here is a spoofed one:
++  // the layout size is rescaled from the real physical pixels to the spoofed
++  // ratio before it is snapped. Without spoofing this is the same as
++  // ComputeSnappedDevicePixelContentBox(). Only ResizeObserver uses it:
++  // painting needs the real device pixels.
++  static gfx::Size ComputeWebExposedDevicePixelContentBox(
++      LogicalSize box_size,
++      const LayoutObject& layout_object,
++      const ComputedStyle& style);
++  static gfx::Size ComputeWebExposedDevicePixelContentBox(
++      const gfx::SizeF& box_size,
++      const LayoutObject& layout_object,
++      const ComputedStyle& style);
++
+   static DOMRectReadOnly* ZoomAdjustedPhysicalRect(PhysicalRect content_rect,
+                                                    const ComputedStyle& style);
+ };
