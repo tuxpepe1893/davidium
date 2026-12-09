@@ -1,0 +1,2050 @@
+# Tor Browser UI parity: Onion-Location button, security level toolbar button, crypto address copy warning
+diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/davidium_ui_strings.grdp
+@@ -0,0 +1,51 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- davidium user interface strings that follow Tor Browser 16.0 (included from
++     generated_resources.grd). The English wording is Tor Browser's (MPL-2.0):
++       - the ".onion available" button: toolkit/modules/TorStrings.sys.mjs, onionLocation;
++       - the security level button and panel: toolkit/locales/en-US/toolkit/global/
++         base-browser.ftl, security-level-*;
++       - the crypto address warning: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
++         crypto-safety-prompt-*. -->
++<grit-part>
++  <!-- Onion-Location button in the address bar. -->
++  <message name="IDS_DAVIDIUM_ONION_AVAILABLE" desc="Text of the button in the address bar that appears when the site says that it also has an onion service (a version of the site on the Tor network, with an address that ends in .onion). Clicking it opens the onion version of the page.">
++    .onion available
++  </message>
++
++  <!-- Security level button and panel. -->
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_NAME" desc="Name of the toolbar button that shows the security level (Standard, Safer or Safest) and opens a panel about it.">
++    Security level
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_TOOLTIP" desc="Tooltip of the toolbar button that shows the security level. The placeholder is the name of the level: Standard, Safer or Safest.">
++    Security level: <ph name="LEVEL">$1<ex>Safer</ex></ph>
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_PANEL_HEADING" desc="Heading of the panel that opens from the security level toolbar button.">
++    Security level
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_STANDARD" desc="Summary of the Standard security level in the security level panel.">
++    All browser and website features are enabled.
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_SAFER" desc="Summary of the Safer security level in the security level panel.">
++    Disables website features that are often dangerous, causing some sites to lose functionality.
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_SAFEST" desc="Summary of the Safest security level in the security level panel.">
++    Only allows website features required for static sites and basic services. These changes affect images, media, and scripts.
++  </message>
++  <message name="IDS_DAVIDIUM_SECURITY_LEVEL_OPEN_SETTINGS" desc="Button of the security level panel that opens the browser settings page where the security level is changed.">
++    Settings…
++  </message>
++
++  <!-- Warning about a cryptocurrency address copied from a site that is not secure. -->
++  <message name="IDS_DAVIDIUM_CRYPTO_WARNING_TITLE" desc="Title of the warning shown when the user copies text that looks like a cryptocurrency address from a web page that was loaded without encryption (http).">
++    Cryptocurrency address copied from an insecure website
++  </message>
++  <message name="IDS_DAVIDIUM_CRYPTO_WARNING_BODY" desc="Text of the warning shown when the user copies text that looks like a cryptocurrency address from a web page that was loaded without encryption (http). The first placeholder is the copied address (shortened if long), the second the host name of the page. A circuit is a path through the Tor network.">
++    The copied text (<ph name="ADDRESS">$1<ex>bc1qw508d6qejxtdg4y5r3zarvary0c5xw7k</ex></ph>) appears to be a cryptocurrency address. Since the connection to <ph name="HOST">$2<ex>example.com</ex></ph> is not secure, the address may have been modified and should not be trusted. You can try establishing a secure connection by reconnecting with a new circuit.
++  </message>
++  <message name="IDS_DAVIDIUM_CRYPTO_WARNING_RELOAD" desc="Button of the cryptocurrency address warning that makes the site use a new Tor circuit (a new path through the Tor network) and reloads the tab.">
++    Reload Tab with a New Circuit
++  </message>
++  <message name="IDS_DAVIDIUM_CRYPTO_WARNING_DISMISS" desc="Button of the cryptocurrency address warning that closes it and does nothing else.">
++    Dismiss Warning
++  </message>
++</grit-part>
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -292,6 +292,9 @@ are declared in tools/grit/grit_args.gni.
+       <!-- davidium home page strings -->
+       <part file="davidium_home_strings.grdp" />
+ 
++      <!-- davidium user interface strings that follow Tor Browser -->
++      <part file="davidium_ui_strings.grdp" />
++
+       <!-- Glic specific strings -->
+       <part file="glic_strings.grdp" />
+ 
+diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_resources.grd.gritdeps
+--- a/chrome/app/generated_resources.grd.gritdeps
++++ b/chrome/app/generated_resources.grd.gritdeps
+@@ -8,6 +8,7 @@ chrome/app/certificate_manager.grdp
+ chrome/app/chromeos_shared_strings.grdp
+ chrome/app/chromeos_strings.grdp
+ chrome/app/davidium_home_strings.grdp
++chrome/app/davidium_ui_strings.grdp
+ chrome/app/extensions_strings.grdp
+ chrome/app/glic_strings.grdp
+ chrome/app/gmc_strings.grdp
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -102,6 +102,10 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "credit_card_old.icon",
+     "cursor_spark.icon",
+     "cut_menu_old.icon",
++    "davidium_onion_location.icon",
++    "davidium_security_level_safer.icon",
++    "davidium_security_level_safest.icon",
++    "davidium_security_level_standard.icon",
+     "default_touch_favicon_custom.icon",
+     "default_touch_favicon_mask_custom.icon",
+     "delete.icon",
+diff --git a/chrome/app/vector_icons/davidium_onion_location.icon b/chrome/app/vector_icons/davidium_onion_location.icon
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/vector_icons/davidium_onion_location.icon
+@@ -0,0 +1,31 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// An onion: the ".onion available" button of the address bar. Drawn for
++// davidium. An outline of the bulb with a pointed top, and the middle layer
++// filled.
++CANVAS_DIMENSIONS, 20,
++FILL_RULE_NONZERO,
++MOVE_TO, 10, 1.6,
++CUBIC_TO, 10.9, 3.4, 12.2, 4.6, 13.8, 5.7,
++CUBIC_TO, 15.9, 7.2, 16.9, 9.1, 16.9, 11.3,
++CUBIC_TO, 16.9, 15.1, 13.9, 18.4, 10, 18.4,
++CUBIC_TO, 6.1, 18.4, 3.1, 15.1, 3.1, 11.3,
++CUBIC_TO, 3.1, 9.1, 4.1, 7.2, 6.2, 5.7,
++CUBIC_TO, 7.8, 4.6, 9.1, 3.4, 10, 1.6,
++CLOSE,
++MOVE_TO, 10, 4.4,
++CUBIC_TO, 9.2, 5.6, 8.2, 6.5, 7.3, 7.2,
++CUBIC_TO, 5.9, 8.2, 4.9, 9.5, 4.9, 11.3,
++CUBIC_TO, 4.9, 14.1, 7, 16.6, 10, 16.6,
++CUBIC_TO, 13, 16.6, 15.1, 14.1, 15.1, 11.3,
++CUBIC_TO, 15.1, 9.5, 14.1, 8.2, 12.7, 7.2,
++CUBIC_TO, 11.8, 6.5, 10.8, 5.6, 10, 4.4,
++CLOSE,
++MOVE_TO, 10, 7.8,
++CUBIC_TO, 11.9, 9, 12.4, 10.2, 12.4, 11.7,
++CUBIC_TO, 12.4, 13.4, 11.4, 14.7, 10, 14.7,
++CUBIC_TO, 8.6, 14.7, 7.6, 13.4, 7.6, 11.7,
++CUBIC_TO, 7.6, 10.2, 8.1, 9, 10, 7.8,
++CLOSE
+diff --git a/chrome/app/vector_icons/davidium_security_level_safer.icon b/chrome/app/vector_icons/davidium_security_level_safer.icon
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/vector_icons/davidium_security_level_safer.icon
+@@ -0,0 +1,27 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A shield outline with its left half filled: the Safer security level. Drawn
++// for davidium.
++CANVAS_DIMENSIONS, 20,
++FILL_RULE_NONZERO,
++MOVE_TO, 10, 1.8,
++LINE_TO, 16.6, 4.4,
++LINE_TO, 16.6, 9.6,
++CUBIC_TO, 16.6, 13.9, 13.8, 16.9, 10, 18.2,
++CUBIC_TO, 6.2, 16.9, 3.4, 13.9, 3.4, 9.6,
++LINE_TO, 3.4, 4.4,
++CLOSE,
++MOVE_TO, 10, 3.6,
++LINE_TO, 5.2, 5.6,
++LINE_TO, 5.2, 9.6,
++CUBIC_TO, 5.2, 12.9, 7.2, 15.2, 10, 16.4,
++CUBIC_TO, 12.8, 15.2, 14.8, 12.9, 14.8, 9.6,
++LINE_TO, 14.8, 5.6,
++CLOSE,
++MOVE_TO, 10, 3.6,
++LINE_TO, 5.2, 5.6,
++LINE_TO, 5.2, 9.6,
++CUBIC_TO, 5.2, 12.9, 7.2, 15.2, 10, 16.4,
++CLOSE
+diff --git a/chrome/app/vector_icons/davidium_security_level_safest.icon b/chrome/app/vector_icons/davidium_security_level_safest.icon
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/vector_icons/davidium_security_level_safest.icon
+@@ -0,0 +1,14 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A solid shield: the Safest security level. Drawn for davidium.
++CANVAS_DIMENSIONS, 20,
++FILL_RULE_NONZERO,
++MOVE_TO, 10, 1.8,
++LINE_TO, 16.6, 4.4,
++LINE_TO, 16.6, 9.6,
++CUBIC_TO, 16.6, 13.9, 13.8, 16.9, 10, 18.2,
++CUBIC_TO, 6.2, 16.9, 3.4, 13.9, 3.4, 9.6,
++LINE_TO, 3.4, 4.4,
++CLOSE
+diff --git a/chrome/app/vector_icons/davidium_security_level_standard.icon b/chrome/app/vector_icons/davidium_security_level_standard.icon
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/vector_icons/davidium_security_level_standard.icon
+@@ -0,0 +1,21 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A shield outline: the Standard security level. Drawn for davidium.
++CANVAS_DIMENSIONS, 20,
++FILL_RULE_NONZERO,
++MOVE_TO, 10, 1.8,
++LINE_TO, 16.6, 4.4,
++LINE_TO, 16.6, 9.6,
++CUBIC_TO, 16.6, 13.9, 13.8, 16.9, 10, 18.2,
++CUBIC_TO, 6.2, 16.9, 3.4, 13.9, 3.4, 9.6,
++LINE_TO, 3.4, 4.4,
++CLOSE,
++MOVE_TO, 10, 3.6,
++LINE_TO, 5.2, 5.6,
++LINE_TO, 5.2, 9.6,
++CUBIC_TO, 5.2, 12.9, 7.2, 15.2, 10, 16.4,
++CUBIC_TO, 12.8, 15.2, 14.8, 12.9, 14.8, 9.6,
++LINE_TO, 14.8, 5.6,
++CLOSE
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1023,6 +1023,8 @@ source_set("core") {
+     "davidium/onion_auth_prompt.h",
+     "davidium/onion_auth_throttle.cc",
+     "davidium/onion_auth_throttle.h",
++    "davidium/onion_location_tab_helper.cc",
++    "davidium/onion_location_tab_helper.h",
+     "davidium/tor_circuits.cc",
+     "davidium/tor_circuits.h",
+     "davidium/tor_control.cc",
+@@ -1066,7 +1068,9 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//chrome/browser/davidium:crypto_address_matcher",
+     "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:tor_circuit_table",
+     "//chrome/browser/davidium:tor_connection_config",
+     "//chrome/browser/davidium:tor_control_parse",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -210,6 +210,9 @@
+ #include "chrome/browser/ui/blocked_content/blocked_window_params.h"
+ #include "chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/ui/davidium/crypto_address_warning.h"  // nogncheck
++#endif
+ #include "chrome/browser/ui/login/http_auth_coordinator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -8366,6 +8369,12 @@ void ChromeContentBrowserClient::IsClipboardCopyAllowedByPolicy(
+     IsClipboardCopyAllowedCallback callback) {
+   glic::OnBeforeClipboardCopy(source);
+ 
++  // davidium: Tor Browser's warning about a cryptocurrency address copied from
++  // a page that is not encrypted. It only looks; the copy goes on.
++#if !BUILDFLAG(IS_ANDROID)
++  davidium::MaybeWarnAboutCopiedCryptoAddress(source, metadata, data);
++#endif
++
+ #if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+   enterprise_data_protection::IsClipboardCopyAllowedByPolicy(
+       source, metadata, data, std::move(callback));
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -53,18 +53,41 @@ source_set("tor_circuit_table") {
+   public_deps = [ ":tor_control_parse" ]
+ }
+ 
++# Which Onion-Location (response header or <meta>) names an onion service of the
++# page (Tor Browser's IsValidOnionLocation()). Needs only GURL.
++source_set("onion_location") {
++  sources = [
++    "onion_location.cc",
++    "onion_location.h",
++  ]
++  public_deps = [ "//url" ]
++}
++
++# Whether copied text looks like a cryptocurrency address (Tor Browser's crypto
++# safety warning). Plain C++ with no dependencies at all.
++source_set("crypto_address_matcher") {
++  sources = [
++    "crypto_address_matcher.cc",
++    "crypto_address_matcher.h",
++  ]
++}
++
+ # Small, fast tests for davidium code that has no browser dependencies:
+ #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
+ test("davidium_unittests") {
+   sources = [
++    "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
++    "onion_location_unittest.cc",
+     "tor_circuit_table_unittest.cc",
+     "tor_connection_config_unittest.cc",
+     "tor_control_parse_unittest.cc",
+     "tor_pt_config_unittest.cc",
+   ]
+   deps = [
++    ":crypto_address_matcher",
+     ":exit_country",
++    ":onion_location",
+     ":tor_circuit_table",
+     ":tor_connection_config",
+     ":tor_control_parse",
+diff --git a/chrome/browser/davidium/crypto_address_matcher.cc b/chrome/browser/davidium/crypto_address_matcher.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/crypto_address_matcher.cc
+@@ -0,0 +1,238 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// The address patterns below are Tor Browser 16.0's (branch
++// tor-browser-153.9.0esr-16.0-1), browser/components/cryptosafety/
++// CryptoSafetyParent.sys.mjs, looksLikeCryptoAddress():
++//   Copyright (c) 2020, The Tor Project, Inc.
++// written here as character checks (the regular expressions are quoted in the
++// comments) so that no regular expression engine is needed. The Bech32
++// checksum follows browser/components/cryptosafety/Bech32Decode.sys.mjs, which
++// is adapted from the reference implementation https://github.com/sipa/bech32:
++//   Copyright (c) 2017 Pieter Wuille, MIT License.
++
++#include "chrome/browser/davidium/crypto_address_matcher.h"
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace davidium {
++
++namespace {
++
++bool IsDigit(char16_t c) {
++  return c >= u'0' && c <= u'9';
++}
++
++bool IsHex(char16_t c) {
++  return IsDigit(c) || (c >= u'a' && c <= u'f') || (c >= u'A' && c <= u'F');
++}
++
++bool IsAlnum(char16_t c) {
++  return IsDigit(c) || (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z');
++}
++
++// [1-9A-HJ-NP-Za-km-z]: the Base58 alphabet.
++bool IsBase58(char16_t c) {
++  if (c >= u'1' && c <= u'9') {
++    return true;
++  }
++  if (c >= u'A' && c <= u'Z') {
++    return c != u'I' && c != u'O';
++  }
++  if (c >= u'a' && c <= u'z') {
++    return c != u'l';
++  }
++  return false;
++}
++
++template <typename Predicate>
++bool AllOf(std::u16string_view s, Predicate predicate) {
++  for (char16_t c : s) {
++    if (!predicate(c)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++// /^[13][a-km-zA-HJ-NP-Z1-9]{25,39}$/ (P2PKH and P2SH addresses). The class is
++// the Base58 alphabet; "a-km-z" and "A-HJ-NP-Z" are written out in the regular
++// expression, so IsBase58() describes it exactly.
++bool IsBitcoin(std::u16string_view s) {
++  if (s.size() < 26 || s.size() > 40) {
++    return false;
++  }
++  if (s[0] != u'1' && s[0] != u'3') {
++    return false;
++  }
++  return AllOf(s.substr(1), IsBase58);
++}
++
++// /^0x[a-fA-F0-9]{40}$/ (Ethereum).
++bool IsEthereum(std::u16string_view s) {
++  return s.size() == 42 && s[0] == u'0' && s[1] == u'x' &&
++         AllOf(s.substr(2), IsHex);
++}
++
++// /^t1[a-zA-Z0-9]{33}$/ (Zcash t-addresses).
++bool IsZcash(std::u16string_view s) {
++  return s.size() == 35 && s[0] == u't' && s[1] == u'1' &&
++         AllOf(s.substr(2), IsAlnum);
++}
++
++// /^4(?:[0-9AB]|[1-9A-HJ-NP-Za-km-z]{12}(?:[1-9A-HJ-NP-Za-km-z]{30})?)
++//    [1-9A-HJ-NP-Za-km-z]{93}$/ (Monero standard, integrated and 256-bit
++// integrated addresses).
++bool IsMonero(std::u16string_view s) {
++  if (s.empty() || s[0] != u'4') {
++    return false;
++  }
++  const std::u16string_view rest = s.substr(1);
++  // 4, one of [0-9AB], then 93 Base58 characters.
++  if (rest.size() == 94 &&
++      (IsDigit(rest[0]) || rest[0] == u'A' || rest[0] == u'B') &&
++      AllOf(rest.substr(1), IsBase58)) {
++    return true;
++  }
++  // 4, 12 Base58 characters, optionally 30 more, then 93 Base58 characters.
++  if (rest.size() == 12 + 93 || rest.size() == 12 + 30 + 93) {
++    return AllOf(rest, IsBase58);
++  }
++  return false;
++}
++
++// Bech32Decode.sys.mjs.
++constexpr std::string_view kBech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
++constexpr std::array<uint32_t, 5> kBech32Generator = {
++    0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3};
++
++uint32_t Bech32Polymod(const std::vector<uint8_t>& values) {
++  uint32_t chk = 1;
++  for (uint8_t value : values) {
++    const uint32_t top = chk >> 25;
++    chk = ((chk & 0x1ffffff) << 5) ^ value;
++    for (size_t i = 0; i < kBech32Generator.size(); ++i) {
++      if ((top >> i) & 1) {
++        chk ^= kBech32Generator[i];
++      }
++    }
++  }
++  return chk;
++}
++
++bool IsBech32(std::u16string_view s) {
++  bool has_lower = false;
++  bool has_upper = false;
++  for (char16_t c : s) {
++    if (c < 33 || c > 126) {
++      return false;
++    }
++    if (c >= u'a' && c <= u'z') {
++      has_lower = true;
++    }
++    if (c >= u'A' && c <= u'Z') {
++      has_upper = true;
++    }
++  }
++  if (has_lower && has_upper) {
++    return false;
++  }
++  std::string lowered;
++  lowered.reserve(s.size());
++  for (char16_t c : s) {
++    lowered.push_back(static_cast<char>(
++        (c >= u'A' && c <= u'Z') ? c - u'A' + u'a' : c));
++  }
++  const size_t pos = lowered.rfind('1');
++  if (pos == std::string::npos || pos < 1 || pos + 7 > lowered.size() ||
++      lowered.size() > 90) {
++    return false;
++  }
++  // The values to check: the human readable part expanded, a zero, and the
++  // data part with its checksum.
++  std::vector<uint8_t> values;
++  values.reserve(pos * 2 + 1 + (lowered.size() - pos - 1));
++  for (size_t i = 0; i < pos; ++i) {
++    values.push_back(static_cast<uint8_t>(lowered[i]) >> 5);
++  }
++  values.push_back(0);
++  for (size_t i = 0; i < pos; ++i) {
++    values.push_back(static_cast<uint8_t>(lowered[i]) & 31);
++  }
++  for (size_t i = pos + 1; i < lowered.size(); ++i) {
++    const size_t d = kBech32Charset.find(lowered[i]);
++    if (d == std::string_view::npos) {
++      return false;
++    }
++    values.push_back(static_cast<uint8_t>(d));
++  }
++  return Bech32Polymod(values) == 1;
++}
++
++// JavaScript's \s: the characters of the WhiteSpace and LineTerminator
++// productions.
++bool IsJsWhitespace(char16_t c) {
++  switch (c) {
++    case u'\t':
++    case u'\n':
++    case u'\v':
++    case u'\f':
++    case u'\r':
++    case u' ':
++    case 0x00a0:
++    case 0x1680:
++    case 0x2028:
++    case 0x2029:
++    case 0x202f:
++    case 0x205f:
++    case 0x3000:
++    case 0xfeff:
++      return true;
++    default:
++      return c >= 0x2000 && c <= 0x200a;
++  }
++}
++
++}  // namespace
++
++bool LooksLikeCryptoAddress(std::u16string_view address) {
++  return IsBitcoin(address) || IsBech32(address) || IsEthereum(address) ||
++         IsZcash(address) || IsMonero(address);
++}
++
++std::u16string RemoveWhitespace(std::u16string_view text) {
++  std::u16string result;
++  result.reserve(text.size());
++  for (char16_t c : text) {
++    if (!IsJsWhitespace(c)) {
++      result.push_back(c);
++    }
++  }
++  return result;
++}
++
++std::optional<std::u16string> CryptoAddressFromCopiedText(
++    std::u16string_view text) {
++  std::u16string address = RemoveWhitespace(text);
++  if (address.empty() || !LooksLikeCryptoAddress(address)) {
++    return std::nullopt;
++  }
++  return address;
++}
++
++std::u16string TruncateAddressForDisplay(std::u16string_view address) {
++  constexpr size_t kMaxLength = 32;
++  if (address.size() <= kMaxLength) {
++    return std::u16string(address);
++  }
++  std::u16string result(address.substr(0, kMaxLength));
++  result.push_back(u'…');
++  return result;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/crypto_address_matcher.h b/chrome/browser/davidium/crypto_address_matcher.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/crypto_address_matcher.h
+@@ -0,0 +1,40 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// Derived from Tor Browser 16.0, browser/components/cryptosafety/
++// CryptoSafetyParent.sys.mjs and Bech32Decode.sys.mjs
++// (Copyright (c) 2020, The Tor Project, Inc.; MPL-2.0). See
++// crypto_address_matcher.cc.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CRYPTO_ADDRESS_MATCHER_H_
++#define CHROME_BROWSER_DAVIDIUM_CRYPTO_ADDRESS_MATCHER_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace davidium {
++
++// True if `address` (with no white space) looks like a cryptocurrency address:
++// a Bitcoin P2PKH or P2SH address, a Bech32 address with a valid checksum, an
++// Ethereum address, a Zcash t-address, or a Monero standard, integrated or
++// 256-bit integrated address. Tor Browser's looksLikeCryptoAddress().
++bool LooksLikeCryptoAddress(std::u16string_view address);
++
++// Copied text with all its white space removed, as Tor Browser does before it
++// asks whether the text looks like an address (`data.replace(/\s+/g, "")`).
++std::u16string RemoveWhitespace(std::u16string_view text);
++
++// Returns the text without white space if it looks like a cryptocurrency
++// address, otherwise nothing.
++std::optional<std::u16string> CryptoAddressFromCopiedText(
++    std::u16string_view text);
++
++// The address as the warning shows it: the first 32 characters and an
++// ellipsis if it is longer.
++std::u16string TruncateAddressForDisplay(std::u16string_view address);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CRYPTO_ADDRESS_MATCHER_H_
+diff --git a/chrome/browser/davidium/crypto_address_matcher_unittest.cc b/chrome/browser/davidium/crypto_address_matcher_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/crypto_address_matcher_unittest.cc
+@@ -0,0 +1,148 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/crypto_address_matcher.h"
++
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// Example addresses of each kind (well known public addresses and the BIP-173
++// test vectors).
++constexpr char16_t kBitcoinP2pkh[] = u"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
++constexpr char16_t kBitcoinP2sh[] = u"3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
++constexpr char16_t kBech32[] = u"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
++constexpr char16_t kBech32Upper[] = u"BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4";
++constexpr char16_t kBech32Testnet[] =
++    u"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
++constexpr char16_t kEthereum[] = u"0x52908400098527886E0F7030069857D2E4169EE7";
++constexpr char16_t kZcash[] = u"t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs";
++constexpr char16_t kMonero[] =
++    u"44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2"
++    u"VBBEt7f2wfn3RVGQBEP3A";
++
++}  // namespace
++
++TEST(CryptoAddressMatcherTest, Bitcoin) {
++  EXPECT_TRUE(LooksLikeCryptoAddress(kBitcoinP2pkh));
++  EXPECT_TRUE(LooksLikeCryptoAddress(kBitcoinP2sh));
++  // The Base58 alphabet has no 0, O, I or l.
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfN0"));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNl"));
++  // Starts with 1 or 3.
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"2A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"));
++  // 25 to 39 characters after the first one.
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"1" + std::u16string(25, u'2')));
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"1" + std::u16string(39, u'2')));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"1" + std::u16string(24, u'2')));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"1" + std::u16string(40, u'2')));
++}
++
++TEST(CryptoAddressMatcherTest, Bech32) {
++  EXPECT_TRUE(LooksLikeCryptoAddress(kBech32));
++  EXPECT_TRUE(LooksLikeCryptoAddress(kBech32Upper));
++  EXPECT_TRUE(LooksLikeCryptoAddress(kBech32Testnet));
++  // A character changed: the checksum fails.
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5"));
++  // Mixed case.
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"Bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"));
++  // A character outside the Bech32 alphabet ("b") in the data part.
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3tb"));
++  // Too short a data part (the checksum alone is six characters).
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"bc1qqqqqq"));
++  // No separator.
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"qpzry9x8gf2tvdw0s3jn54khce6mua7l"));
++  // BIP-173 valid string with an empty data part.
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"A12UEL5L"));
++}
++
++TEST(CryptoAddressMatcherTest, Ethereum) {
++  EXPECT_TRUE(LooksLikeCryptoAddress(kEthereum));
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"0x5290840009852788"));  // Too short.
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"0x52908400098527886E0F7030069857D2E4169EEG"));
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"52908400098527886E0F7030069857D2E4169EE700"));
++  EXPECT_FALSE(
++      LooksLikeCryptoAddress(u"0X52908400098527886E0F7030069857D2E4169EE7"));
++}
++
++TEST(CryptoAddressMatcherTest, Zcash) {
++  EXPECT_TRUE(LooksLikeCryptoAddress(kZcash));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"t2Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs"));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLb"));
++}
++
++TEST(CryptoAddressMatcherTest, Monero) {
++  EXPECT_TRUE(LooksLikeCryptoAddress(kMonero));
++  // 4, 12 characters, then 93: an integrated address.
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"4" + std::u16string(105, u'2')));
++  // 4, 12 + 30 characters, then 93: a 256-bit integrated address.
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"4" + std::u16string(135, u'2')));
++  // 4, [0-9AB], 93: the 95 character form.
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"4B" + std::u16string(93, u'2')));
++  EXPECT_TRUE(LooksLikeCryptoAddress(u"40" + std::u16string(93, u'2')));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"4C" + std::u16string(93, u'2')));
++  // Wrong lengths.
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"4" + std::u16string(104, u'2')));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"4" + std::u16string(136, u'2')));
++  // Not Base58 (a 0 in the middle of the 12 + 93 form).
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"4" + std::u16string(50, u'2') + u"0" +
++                                      std::u16string(54, u'2')));
++}
++
++TEST(CryptoAddressMatcherTest, OrdinaryTextIsNotAnAddress) {
++  EXPECT_FALSE(LooksLikeCryptoAddress(u""));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"hello"));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"https://example.com/"));
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"The quick brown fox"));
++  // Not ASCII.
++  EXPECT_FALSE(LooksLikeCryptoAddress(u"0x52908400098527886E0F7030069857D2E41"
++                                      u"69EE٣"));
++}
++
++TEST(CryptoAddressMatcherTest, RemovesWhiteSpace) {
++  EXPECT_EQ(u"abc", RemoveWhitespace(u" a b\tc\r\n"));
++  // Unicode spaces that JavaScript's \s matches.
++  EXPECT_EQ(u"ab", RemoveWhitespace(u"a b 　﻿"));
++  EXPECT_EQ(u"a​b", RemoveWhitespace(u"a​b"));  // Zero width space.
++}
++
++TEST(CryptoAddressMatcherTest, CopiedText) {
++  // Selecting an address often copies the white space around it.
++  auto from_padded = CryptoAddressFromCopiedText(u"  \n1A1zP1eP5QGefi2DMPTfTL5S"
++                                                 u"Lmv7DivfNa\n ");
++  ASSERT_TRUE(from_padded.has_value());
++  EXPECT_EQ(kBitcoinP2pkh, *from_padded);
++  // A line-wrapped address.
++  auto wrapped = CryptoAddressFromCopiedText(
++      u"0x5290840009852788\n6E0F7030069857D2E4169EE7");
++  ASSERT_TRUE(wrapped.has_value());
++  EXPECT_EQ(kEthereum, *wrapped);
++  EXPECT_FALSE(CryptoAddressFromCopiedText(u"").has_value());
++  EXPECT_FALSE(CryptoAddressFromCopiedText(u"  \n ").has_value());
++  EXPECT_FALSE(CryptoAddressFromCopiedText(u"some words").has_value());
++}
++
++TEST(CryptoAddressMatcherTest, TruncatesForDisplay) {
++  EXPECT_EQ(u"1A1zP1eP5QGefi2DMPTfTL5SLmv7Divf\u2026",
++            TruncateAddressForDisplay(kBitcoinP2pkh));
++  EXPECT_EQ(u"short", TruncateAddressForDisplay(u"short"));
++  EXPECT_EQ(std::u16string(32, u'a'),
++            TruncateAddressForDisplay(std::u16string(32, u'a')));
++  EXPECT_EQ(std::u16string(32, u'a') + u"…",
++            TruncateAddressForDisplay(std::u16string(33, u'a')));
++  EXPECT_EQ(std::u16string(u"44AFFq5kSiGBoZ4NMDwYtN18obc8AemS…"),
++            TruncateAddressForDisplay(kMonero));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_location.cc b/chrome/browser/davidium/onion_location.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_location.cc
+@@ -0,0 +1,100 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_location.h"
++
++#include <string>
++#include <string_view>
++
++namespace davidium {
++
++namespace {
++
++constexpr std::string_view kOnionSuffix = ".onion";
++
++bool EndsWithOnion(std::string_view host) {
++  return host.size() >= kOnionSuffix.size() &&
++         host.substr(host.size() - kOnionSuffix.size()) == kOnionSuffix;
++}
++
++bool IsAsciiAlpha(char c) {
++  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++}
++
++bool IsAsciiWhitespace(char c) {
++  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
++}
++
++// The base domain of `host`: its last two labels. ".onion" is not an ordinary
++// registry, but Tor Browser's effective TLD service also gives the last two
++// labels for it, and fails for a host with a single label.
++std::string_view BaseDomain(std::string_view host) {
++  const size_t last_dot = host.rfind('.');
++  if (last_dot == std::string_view::npos || last_dot == 0) {
++    return std::string_view();
++  }
++  const size_t second_dot = host.rfind('.', last_dot - 1);
++  if (second_dot == std::string_view::npos) {
++    return host;
++  }
++  return host.substr(second_dot + 1);
++}
++
++}  // namespace
++
++std::optional<GURL> ParseOnionLocation(const GURL& document_url,
++                                       std::string_view value) {
++  // Current URI.
++  if (!document_url.is_valid() || !document_url.SchemeIs("https")) {
++    return std::nullopt;
++  }
++  if (EndsWithOnion(document_url.host())) {
++    // Already in the .onion site.
++    return std::nullopt;
++  }
++
++  // Target URI.
++  while (!value.empty() && IsAsciiWhitespace(value.front())) {
++    value.remove_prefix(1);
++  }
++  while (!value.empty() && IsAsciiWhitespace(value.back())) {
++    value.remove_suffix(1);
++  }
++  if (value.empty()) {
++    return std::nullopt;
++  }
++  GURL onion_location{std::string(value)};
++  if (!onion_location.is_valid() || !onion_location.SchemeIsHTTPOrHTTPS()) {
++    return std::nullopt;
++  }
++  const std::string_view base_domain = BaseDomain(onion_location.host());
++  if (base_domain.empty() || !EndsWithOnion(base_domain)) {
++    return std::nullopt;
++  }
++
++  // Ignore v2: 16 characters and ".onion".
++  if (base_domain.size() == 22) {
++    bool base32 = true;
++    for (char c : base_domain.substr(0, 16)) {
++      base32 = base32 && (IsAsciiAlpha(c) || (c >= '2' && c <= '7'));
++    }
++    if (base32) {
++      return std::nullopt;
++    }
++  }
++  return onion_location;
++}
++
++GURL OnionLocationTarget(const GURL& onion_location, const GURL& document_url) {
++  // JavaScript's URL.hash is empty both for no fragment and for a lone "#".
++  if (!onion_location.ref().empty() || document_url.ref().empty()) {
++    return onion_location;
++  }
++  GURL::Replacements replacements;
++  const std::string ref(document_url.ref());
++  replacements.SetRefStr(ref);
++  return onion_location.ReplaceComponents(replacements);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_location.h b/chrome/browser/davidium/onion_location.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_location.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_H_
++#define CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_H_
++
++#include <optional>
++#include <string_view>
++
++#include "url/gurl.h"
++
++namespace davidium {
++
++// The "Onion-Location" header of a page (or <meta http-equiv="onion-location">)
++// names the onion service version of the site. This is Tor Browser's
++// IsValidOnionLocation() in dom/base/Document.cpp (16.0): it returns the
++// location if
++//  - `document_url` is an https URL whose host is not a .onion host,
++//  - `value` (surrounding white space removed) is an absolute http or https
++//    URL, and
++//  - the base domain of its host (the last two labels) ends in ".onion", and is
++//    not the 16 character name of a v2 onion service (v2 services are gone).
++// The URL is returned as the site wrote it, with its path and query.
++std::optional<GURL> ParseOnionLocation(const GURL& document_url,
++                                       std::string_view value);
++
++// The URL to load when the user chooses to visit the onion location of the
++// page at `document_url`. Tor Browser (OnionLocationChild.sys.mjs, receiving
++// "OnionLocation:Refresh") keeps the fragment of the page if the onion location
++// has none, as a Location change would.
++GURL OnionLocationTarget(const GURL& onion_location, const GURL& document_url);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_H_
+diff --git a/chrome/browser/davidium/onion_location_tab_helper.cc b/chrome/browser/davidium/onion_location_tab_helper.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_location_tab_helper.cc
+@@ -0,0 +1,157 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_location_tab_helper.h"
++
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/onion_location.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/page.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "net/http/http_response_headers.h"
++#include "ui/base/page_transition_types.h"
++
++namespace davidium {
++
++namespace {
++
++// Tor Browser: dom/base/Document.cpp reads the "onion-location" header in
++// StartDocumentLoad(), and ProcessMETATag() stores any <meta http-equiv>
++// element the same way, so both name the location.
++constexpr char kOnionLocationHeader[] = "Onion-Location";
++
++// The content of every <meta http-equiv="onion-location"> in document order.
++// Runs in an isolated world: the page cannot see or change it.
++constexpr char16_t kReadMetaTagsScript[] =
++    u"Array.from(document.querySelectorAll("
++    u"'meta[http-equiv=\"onion-location\" i]'))"
++    u".map(function(m){return m.getAttribute('content')||'';})";
++
++}  // namespace
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(OnionLocationTabHelper);
++
++OnionLocationTabHelper::OnionLocationTabHelper(
++    content::WebContents* web_contents)
++    : content::WebContentsObserver(web_contents),
++      content::WebContentsUserData<OnionLocationTabHelper>(*web_contents) {}
++
++OnionLocationTabHelper::~OnionLocationTabHelper() = default;
++
++base::CallbackListSubscription OnionLocationTabHelper::AddChangedCallback(
++    base::RepeatingClosure callback) {
++  return changed_callbacks_.Add(std::move(callback));
++}
++
++void OnionLocationTabHelper::SetOnionLocation(
++    std::optional<GURL> onion_location) {
++  if (onion_location_ == onion_location) {
++    return;
++  }
++  onion_location_ = std::move(onion_location);
++  changed_callbacks_.Notify();
++}
++
++void OnionLocationTabHelper::DidFinishNavigation(
++    content::NavigationHandle* navigation_handle) {
++  // A fragment or history API navigation keeps the document, and with it the
++  // onion location (Document::mOnionLocationURI lives as long as the document).
++  if (!navigation_handle->IsInPrimaryMainFrame() ||
++      !navigation_handle->HasCommitted() ||
++      navigation_handle->IsSameDocument()) {
++    return;
++  }
++  ++navigation_id_;
++  std::optional<GURL> onion_location;
++  if (!IsDirectMode(*base::CommandLine::ForCurrentProcess()) &&
++      !navigation_handle->IsErrorPage()) {
++    const net::HttpResponseHeaders* headers =
++        navigation_handle->GetResponseHeaders();
++    std::optional<std::string> value;
++    if (headers) {
++      value = headers->GetNormalizedHeader(kOnionLocationHeader);
++    }
++    if (value) {
++      onion_location = ParseOnionLocation(navigation_handle->GetURL(), *value);
++    }
++  }
++  SetOnionLocation(std::move(onion_location));
++}
++
++void OnionLocationTabHelper::DOMContentLoaded(
++    content::RenderFrameHost* render_frame_host) {
++  if (render_frame_host == web_contents()->GetPrimaryMainFrame()) {
++    CheckMetaTags();
++  }
++}
++
++void OnionLocationTabHelper::DocumentOnLoadCompletedInPrimaryMainFrame() {
++  // A <meta> element added by a script after DOMContentLoaded.
++  CheckMetaTags();
++}
++
++void OnionLocationTabHelper::CheckMetaTags() {
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return;
++  }
++  content::RenderFrameHost* frame = web_contents()->GetPrimaryMainFrame();
++  // Only https pages can name an onion location, so do not run a script in
++  // others.
++  if (!frame->IsRenderFrameLive() ||
++      !frame->GetLastCommittedURL().SchemeIs("https")) {
++    return;
++  }
++  frame->ExecuteJavaScriptInIsolatedWorld(
++      kReadMetaTagsScript,
++      base::BindOnce(&OnionLocationTabHelper::OnMetaTags,
++                     weak_ptr_factory_.GetWeakPtr(), navigation_id_),
++      ISOLATED_WORLD_ID_CHROME_INTERNAL);
++}
++
++void OnionLocationTabHelper::OnMetaTags(int navigation_id,
++                                        base::Value result) {
++  if (navigation_id != navigation_id_ || !result.is_list()) {
++    return;
++  }
++  const GURL document_url =
++      web_contents()->GetPrimaryMainFrame()->GetLastCommittedURL();
++  // The last valid element wins (Document::SetHeaderData() replaces the stored
++  // value, and an invalid one does not clear the location). A <meta> also
++  // overrides the header.
++  std::optional<GURL> onion_location = onion_location_;
++  for (const base::Value& content : result.GetList()) {
++    if (!content.is_string()) {
++      continue;
++    }
++    if (auto location = ParseOnionLocation(document_url, content.GetString())) {
++      onion_location = std::move(location);
++    }
++  }
++  SetOnionLocation(std::move(onion_location));
++}
++
++void OnionLocationTabHelper::VisitOnionLocation() {
++  if (!onion_location_) {
++    return;
++  }
++  const GURL target = OnionLocationTarget(
++      *onion_location_,
++      web_contents()->GetPrimaryMainFrame()->GetLastCommittedURL());
++  content::NavigationController::LoadURLParams params(target);
++  params.transition_type = ui::PAGE_TRANSITION_LINK;
++  params.should_replace_current_entry = true;
++  web_contents()->GetController().LoadURLWithParams(params);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_location_tab_helper.h b/chrome/browser/davidium/onion_location_tab_helper.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_location_tab_helper.h
+@@ -0,0 +1,75 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_TAB_HELPER_H_
++#define CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_TAB_HELPER_H_
++
++#include <optional>
++
++#include "base/callback_list.h"
++#include "base/functional/callback_forward.h"
++#include "base/memory/weak_ptr.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++// Finds the onion location of the page of a tab: the Onion-Location response
++// header or a <meta http-equiv="onion-location"> of an https page, as Tor
++// Browser's Document.cpp does (see ParseOnionLocation() in onion_location.h).
++// The location bar shows a ".onion available" button while there is one.
++//
++// Tor Browser 16.0 has no automatic redirect: the old
++// privacy.prioritizeonions.enabled is gone (the pref name is only kept for the
++// one-time notification), so the page is only offered, never redirected.
++//
++// Does nothing in direct (no-Tor) mode: onion services need Tor.
++class OnionLocationTabHelper
++    : public content::WebContentsObserver,
++      public content::WebContentsUserData<OnionLocationTabHelper> {
++ public:
++  ~OnionLocationTabHelper() override;
++
++  // The onion location of the current page, if it has one.
++  const std::optional<GURL>& onion_location() const { return onion_location_; }
++
++  // Runs `callback` whenever onion_location() changes.
++  base::CallbackListSubscription AddChangedCallback(
++      base::RepeatingClosure callback);
++
++  // Loads the onion location in place of the page (replacing its history
++  // entry, like Tor Browser's refresh to the location with no delay), keeping
++  // the fragment of the page if the location has none.
++  void VisitOnionLocation();
++
++  // content::WebContentsObserver:
++  void DidFinishNavigation(
++      content::NavigationHandle* navigation_handle) override;
++  void DOMContentLoaded(content::RenderFrameHost* render_frame_host) override;
++  void DocumentOnLoadCompletedInPrimaryMainFrame() override;
++
++ private:
++  friend class content::WebContentsUserData<OnionLocationTabHelper>;
++  explicit OnionLocationTabHelper(content::WebContents* web_contents);
++
++  // Reads the <meta> elements of the page (the header is read in
++  // DidFinishNavigation()); the last valid one wins, as in Tor Browser.
++  void CheckMetaTags();
++  void OnMetaTags(int navigation_id, base::Value result);
++  void SetOnionLocation(std::optional<GURL> onion_location);
++
++  std::optional<GURL> onion_location_;
++  // Counts committed document changes, so a late reply about a previous page
++  // is ignored.
++  int navigation_id_ = 0;
++  base::RepeatingClosureList changed_callbacks_;
++  base::WeakPtrFactory<OnionLocationTabHelper> weak_ptr_factory_{this};
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_ONION_LOCATION_TAB_HELPER_H_
+diff --git a/chrome/browser/davidium/onion_location_unittest.cc b/chrome/browser/davidium/onion_location_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_location_unittest.cc
+@@ -0,0 +1,104 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_location.h"
++
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++// A v3 onion service name: 56 base32 characters.
++constexpr char kV3[] =
++    "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd";
++
++std::string OnionUrl(const std::string& rest = "/") {
++  return std::string("http://") + kV3 + ".onion" + rest;
++}
++
++}  // namespace
++
++TEST(OnionLocationTest, AcceptsHeaderWithPathAndQuery) {
++  const GURL doc("https://example.com/page");
++  const auto result =
++      ParseOnionLocation(doc, OnionUrl("/some/path?q=1&r=2"));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(OnionUrl("/some/path?q=1&r=2"), result->spec());
++}
++
++TEST(OnionLocationTest, AcceptsHttpsOnionAndSubdomains) {
++  const GURL doc("https://example.com/");
++  EXPECT_TRUE(ParseOnionLocation(
++      doc, std::string("https://www.") + kV3 + ".onion/"));
++  EXPECT_TRUE(ParseOnionLocation(doc, "http://short.onion/"));
++}
++
++TEST(OnionLocationTest, TrimsWhiteSpace) {
++  const GURL doc("https://example.com/");
++  EXPECT_TRUE(ParseOnionLocation(doc, "  " + OnionUrl() + " \t"));
++}
++
++TEST(OnionLocationTest, DocumentMustBeHttps) {
++  EXPECT_FALSE(ParseOnionLocation(GURL("http://example.com/"), OnionUrl()));
++  EXPECT_FALSE(ParseOnionLocation(GURL("ftp://example.com/"), OnionUrl()));
++  EXPECT_FALSE(ParseOnionLocation(GURL("about:blank"), OnionUrl()));
++  EXPECT_FALSE(ParseOnionLocation(GURL(), OnionUrl()));
++}
++
++TEST(OnionLocationTest, DocumentMustNotBeOnion) {
++  EXPECT_FALSE(ParseOnionLocation(
++      GURL(std::string("https://") + kV3 + ".onion/"), OnionUrl()));
++}
++
++TEST(OnionLocationTest, TargetMustBeAbsoluteHttpOrHttpsOnion) {
++  const GURL doc("https://example.com/");
++  EXPECT_FALSE(ParseOnionLocation(doc, ""));
++  EXPECT_FALSE(ParseOnionLocation(doc, "   "));
++  EXPECT_FALSE(ParseOnionLocation(doc, "/relative/path"));
++  EXPECT_FALSE(ParseOnionLocation(doc, "https://example.com/"));
++  EXPECT_FALSE(ParseOnionLocation(doc, "https://example.com/x.onion"));
++  EXPECT_FALSE(
++      ParseOnionLocation(doc, std::string("ftp://") + kV3 + ".onion/"));
++  EXPECT_FALSE(ParseOnionLocation(
++      doc, std::string("javascript:alert(1)//") + kV3 + ".onion"));
++  // A host with a single label has no base domain.
++  EXPECT_FALSE(ParseOnionLocation(doc, "http://onion/"));
++  // The .onion must end the host, not a label of it.
++  EXPECT_FALSE(ParseOnionLocation(
++      doc, std::string("http://") + kV3 + ".onion.example.com/"));
++  EXPECT_FALSE(
++      ParseOnionLocation(doc, std::string("http://") + kV3 + ".onion./"));
++}
++
++TEST(OnionLocationTest, IgnoresV2Names) {
++  const GURL doc("https://example.com/");
++  // 16 characters of a-z and 2-7.
++  EXPECT_FALSE(ParseOnionLocation(doc, "http://expyuzz4wqqyqhjn.onion/"));
++  EXPECT_FALSE(ParseOnionLocation(doc, "http://www.expyuzz4wqqyqhjn.onion/"));
++  // 16 characters but with a character outside the base32 set (0, 1, 8, 9).
++  EXPECT_TRUE(ParseOnionLocation(doc, "http://expyuzz4wqqyqhj1.onion/"));
++  // Other lengths are fine.
++  EXPECT_TRUE(ParseOnionLocation(doc, "http://expyuzz4wqqyqhjnn.onion/"));
++}
++
++TEST(OnionLocationTest, TargetKeepsFragmentOfThePage) {
++  const GURL onion(OnionUrl("/a"));
++  EXPECT_EQ(OnionUrl("/a#section"),
++            OnionLocationTarget(onion, GURL("https://example.com/p#section"))
++                .spec());
++  // The onion location's own fragment wins.
++  EXPECT_EQ(OnionUrl("/a#mine"),
++            OnionLocationTarget(GURL(OnionUrl("/a#mine")),
++                                GURL("https://example.com/p#section"))
++                .spec());
++  // No fragment on either.
++  EXPECT_EQ(OnionUrl("/a"),
++            OnionLocationTarget(onion, GURL("https://example.com/p")).spec());
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+--- a/chrome/browser/ui/davidium/BUILD.gn
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -13,6 +13,7 @@ source_set("davidium") {
+     "new_identity.h",
+   ]
+   deps = [
++    ":crypto_address_warning",
+     ":tor_circuit_dialog",
+     "//base",
+     "//chrome/app:generated_resources",
+@@ -55,3 +56,25 @@ source_set("tor_circuit_dialog") {
+     "//url",
+   ]
+ }
++
++# The warning about a cryptocurrency address copied from a page that is not
++# encrypted (Tor Browser's crypto safety warning).
++source_set("crypto_address_warning") {
++  sources = [
++    "crypto_address_warning.cc",
++    "crypto_address_warning.h",
++  ]
++  deps = [
++    "//base",
++    "//chrome/app:generated_resources",
++    "//chrome/browser:browser_process",
++    "//chrome/browser:core",
++    "//chrome/browser/davidium:crypto_address_matcher",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/dialogs:browser_dialogs",
++    "//content/public/browser",
++    "//ui/base",
++    "//ui/base/clipboard",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/ui/davidium/crypto_address_warning.cc b/chrome/browser/ui/davidium/crypto_address_warning.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/davidium/crypto_address_warning.cc
+@@ -0,0 +1,166 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/davidium/crypto_address_warning.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/davidium/circuit_isolation.h"
++#include "chrome/browser/davidium/crypto_address_matcher.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/clipboard_types.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/reload_type.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_user_data.h"
++#include "ui/base/clipboard/clipboard_format_type.h"
++#include "ui/base/clipboard/clipboard_metadata.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/models/dialog_model.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++// Remembers that the warning is open in a tab, so that copying again does not
++// pile up more of them (Tor Browser's prompt is modal, so there is only one).
++class CryptoWarningState
++    : public content::WebContentsUserData<CryptoWarningState> {
++ public:
++  ~CryptoWarningState() override = default;
++
++  bool showing() const { return showing_; }
++  void set_showing(bool showing) { showing_ = showing; }
++
++ private:
++  friend class content::WebContentsUserData<CryptoWarningState>;
++  explicit CryptoWarningState(content::WebContents* web_contents)
++      : content::WebContentsUserData<CryptoWarningState>(*web_contents) {}
++
++  bool showing_ = false;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(CryptoWarningState);
++
++bool IsOnionHost(const GURL& url) {
++  return base::EndsWith(url.host(), ".onion",
++                        base::CompareCase::INSENSITIVE_ASCII);
++}
++
++// Tor Browser: CryptoSafetyParent.sys.mjs, receiveMessage(), the button
++// "Reload Tab with a New Circuit": TorDomainIsolator.newCircuitForBrowser(),
++// which gives the first-party site of the tab new SOCKS credentials (new
++// circuit) and reloads the tab. This is the same as the new circuit button of
++// the circuit dialog.
++void ReloadWithNewCircuit(base::WeakPtr<content::WebContents> web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  const GURL url = web_contents->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  NewCircuitForSite(
++      Profile::FromBrowserContext(web_contents->GetBrowserContext()), url);
++  web_contents->GetController().Reload(content::ReloadType::BYPASSING_CACHE,
++                                       /*check_for_repost=*/true);
++}
++
++void OnWarningClosed(base::WeakPtr<content::WebContents> web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  if (auto* state = CryptoWarningState::FromWebContents(web_contents.get())) {
++    state->set_showing(false);
++  }
++}
++
++void ShowWarning(base::WeakPtr<content::WebContents> web_contents,
++                 std::u16string address,
++                 std::string host) {
++  if (!web_contents) {
++    return;
++  }
++  CryptoWarningState::CreateForWebContents(web_contents.get());
++  CryptoWarningState* state =
++      CryptoWarningState::FromWebContents(web_contents.get());
++  if (state->showing()) {
++    return;
++  }
++  state->set_showing(true);
++
++  // Tor Browser: tor-browser.ftl, crypto-safety-prompt-title, -body,
++  // -reload-button and -dismiss-button.
++  ui::DialogModel::Builder builder;
++  builder.SetTitle(l10n_util::GetStringUTF16(IDS_DAVIDIUM_CRYPTO_WARNING_TITLE));
++  builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringFUTF16(
++      IDS_DAVIDIUM_CRYPTO_WARNING_BODY, TruncateAddressForDisplay(address),
++      base::UTF8ToUTF16(host))));
++  builder.AddOkButton(
++      base::BindOnce(&ReloadWithNewCircuit, web_contents),
++      ui::DialogModel::Button::Params().SetLabel(
++          l10n_util::GetStringUTF16(IDS_DAVIDIUM_CRYPTO_WARNING_RELOAD)));
++  builder.AddCancelButton(
++      base::DoNothing(),
++      ui::DialogModel::Button::Params().SetLabel(
++          l10n_util::GetStringUTF16(IDS_DAVIDIUM_CRYPTO_WARNING_DISMISS)));
++  builder.SetDialogDestroyingCallback(
++      base::BindOnce(&OnWarningClosed, web_contents));
++  chrome::ShowTabModal(builder.Build(), web_contents.get());
++}
++
++}  // namespace
++
++void MaybeWarnAboutCopiedCryptoAddress(
++    const content::ClipboardEndpoint& source,
++    const ui::ClipboardMetadata& metadata,
++    const content::ClipboardPasteData& data) {
++  // Tor Browser: CryptoSafetyChild.sys.mjs, handleEvent(): only plain http
++  // pages that are not onion sites (an onion site is end to end encrypted).
++  if (data.text.empty() ||
++      metadata.format_type != ui::ClipboardFormatType::PlainTextType() ||
++      IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return;
++  }
++  content::RenderFrameHost* frame = source.render_frame_host();
++  content::WebContents* web_contents = source.web_contents();
++  if (!frame || !web_contents) {
++    return;
++  }
++  const GURL url = frame->GetLastCommittedURL();
++  if (!url.SchemeIs("http") || IsOnionHost(url)) {
++    return;
++  }
++  // Tor Browser: CryptoSafetyParent.sys.mjs, looksLikeCryptoAddress() of the
++  // text with its white space removed.
++  std::optional<std::u16string> address =
++      CryptoAddressFromCopiedText(data.text);
++  if (!address) {
++    return;
++  }
++  // Tor Browser waits for the next cycle so that the copy has reached the
++  // clipboard before it asks; this also keeps the dialog out of the write.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&ShowWarning, web_contents->GetWeakPtr(),
++                     std::move(*address), std::string(url.host())));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/davidium/crypto_address_warning.h b/chrome/browser/ui/davidium/crypto_address_warning.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/davidium/crypto_address_warning.h
+@@ -0,0 +1,43 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_DAVIDIUM_CRYPTO_ADDRESS_WARNING_H_
++#define CHROME_BROWSER_UI_DAVIDIUM_CRYPTO_ADDRESS_WARNING_H_
++
++namespace content {
++class ClipboardEndpoint;
++struct ClipboardPasteData;
++}  // namespace content
++
++namespace ui {
++struct ClipboardMetadata;
++}  // namespace ui
++
++namespace davidium {
++
++// Tor Browser's crypto safety warning (browser/components/cryptosafety/
++// CryptoSafetyChild.sys.mjs and CryptoSafetyParent.sys.mjs, 16.0). When a page
++// that was loaded over plain http (and is not a .onion page) puts text on the
++// clipboard that looks like a cryptocurrency address (crypto_address_matcher.h),
++// a tab dialog warns that the address may have been changed on the way (a
++// malicious exit relay can rewrite an unencrypted page) and offers to reload
++// the tab with a new Tor circuit.
++//
++// Call this from the browser's clipboard write hook
++// (ContentBrowserClient::IsClipboardCopyAllowedByPolicy) with the text that the
++// page is about to write. It only reads the arguments; the write goes on. Tor
++// Browser reacts to the "copy" and "cut" events of the page, davidium to every
++// write of plain text by a page, which includes buttons that copy an address
++// with a script.
++//
++// Does nothing in direct (no-Tor) mode: the threat is an exit relay, and there
++// is no circuit to renew.
++void MaybeWarnAboutCopiedCryptoAddress(
++    const content::ClipboardEndpoint& source,
++    const ui::ClipboardMetadata& metadata,
++    const content::ClipboardPasteData& data);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_DAVIDIUM_CRYPTO_ADDRESS_WARNING_H_
+diff --git a/chrome/browser/ui/tabs/tab_features.cc b/chrome/browser/ui/tabs/tab_features.cc
+--- a/chrome/browser/ui/tabs/tab_features.cc
++++ b/chrome/browser/ui/tabs/tab_features.cc
+@@ -36,6 +36,7 @@
+ #include "chrome/browser/contextual_cueing/features.h"
+ #include "chrome/browser/contextual_search/contextual_search_cue_tab_state.h"
+ #include "chrome/browser/contextual_search/contextual_search_cue_target.h"
++#include "chrome/browser/davidium/onion_location_tab_helper.h"  // nogncheck
+ #include "chrome/browser/dictation/features.h"
+ #include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
+ #include "chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.h"
+@@ -463,6 +464,10 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
+     HistoryTabHelper::GetOrCreateForWebContents(tab.GetContents());
+   }
+ 
++  // davidium: finds the Onion-Location of the page (the ".onion available"
++  // button of the location bar).
++  davidium::OnionLocationTabHelper::CreateForWebContents(tab.GetContents());
++
+   webapps::InstallableManager::CreateForWebContents(tab.GetContents());
+ 
+   if (optimization_guide::features::IsOptimizationHintsEnabled()) {
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -15,6 +15,7 @@ source_set("location_bar") {
+     public += [
+       "content_setting_image_view.h",
+       "custom_tab_bar_view.h",
++      "davidium_onion_location_view.h",
+       "lens_overlay_homework_page_action_controller.h",
+       "location_bar_bubble_delegate_view.h",
+       "location_bar_layout.h",
+@@ -87,6 +88,7 @@ source_set("impl") {
+     sources += [
+       "content_setting_image_view.cc",
+       "custom_tab_bar_view.cc",
++      "davidium_onion_location_view.cc",
+       "lens_overlay_homework_page_action_controller.cc",
+       "location_bar_bubble_delegate_view.cc",
+       "location_bar_layout.cc",
+diff --git a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.cc
+@@ -0,0 +1,108 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
++
++#include "base/functional/bind.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/davidium/onion_location_tab_helper.h"  // nogncheck
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/font_list.h"
++#include "ui/views/accessibility/view_accessibility.h"
++
++namespace {
++
++constexpr auto kForegroundColorId = kColorOmniboxIconForeground;
++
++}  // namespace
++
++DavidiumOnionLocationView::DavidiumOnionLocationView(
++    IconLabelBubbleView::Delegate* delegate,
++    const gfx::FontList& font_list)
++    : IconLabelBubbleView(font_list, delegate) {
++  // Tor Browser: OnionLocationParent.setEnabled() sets the label to
++  // TorStrings.onionLocation.onionAvailable.
++  const std::u16string text =
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_ONION_AVAILABLE);
++  SetLabel(text, text);
++  image_container_view()->SetFlipCanvasOnPaintForRTLUI(false);
++  GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++  SetVisible(false);
++  GetViewAccessibility().SetIsIgnored(true);
++}
++
++DavidiumOnionLocationView::~DavidiumOnionLocationView() = default;
++
++void DavidiumOnionLocationView::Update(content::WebContents* web_contents,
++                                       bool force_hide) {
++  force_hide_ = force_hide;
++  if (web_contents_.get() != web_contents) {
++    web_contents_ = web_contents ? web_contents->GetWeakPtr()
++                                 : base::WeakPtr<content::WebContents>();
++    subscription_ = base::CallbackListSubscription();
++    if (web_contents) {
++      if (auto* helper = davidium::OnionLocationTabHelper::FromWebContents(
++              web_contents)) {
++        subscription_ = helper->AddChangedCallback(base::BindRepeating(
++            &DavidiumOnionLocationView::Refresh, base::Unretained(this)));
++      }
++    }
++  }
++  Refresh();
++}
++
++void DavidiumOnionLocationView::Refresh() {
++  davidium::OnionLocationTabHelper* helper =
++      web_contents_ ? davidium::OnionLocationTabHelper::FromWebContents(
++                          web_contents_.get())
++                    : nullptr;
++  const bool visible =
++      !force_hide_ && helper && helper->onion_location().has_value();
++  if (visible == GetVisible()) {
++    return;
++  }
++  if (visible) {
++    UpdateIcon();
++  }
++  SetVisible(visible);
++  GetViewAccessibility().SetIsIgnored(!visible);
++  PreferredSizeChanged();
++}
++
++void DavidiumOnionLocationView::OnThemeChanged() {
++  IconLabelBubbleView::OnThemeChanged();
++  UpdateIcon();
++}
++
++bool DavidiumOnionLocationView::ShouldShowSeparator() const {
++  return false;
++}
++
++bool DavidiumOnionLocationView::ShowBubble(const ui::Event& event) {
++  // Tor Browser: OnionLocationParent.buttonClick() and redirect() send
++  // "OnionLocation:Refresh", which loads the onion location in the tab.
++  if (web_contents_) {
++    if (auto* helper = davidium::OnionLocationTabHelper::FromWebContents(
++            web_contents_.get())) {
++      helper->VisitOnionLocation();
++    }
++  }
++  // No bubble is shown.
++  return false;
++}
++
++void DavidiumOnionLocationView::UpdateIcon() {
++  SetImageModel(ui::ImageModel::FromVectorIcon(
++      kDavidiumOnionLocationIcon, kForegroundColorId,
++      GetLayoutConstant(LayoutConstant::kLocationBarTrailingIconSize)));
++}
++
++BEGIN_METADATA(DavidiumOnionLocationView)
++END_METADATA
+diff --git a/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_onion_location_view.h
+@@ -0,0 +1,56 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_ONION_LOCATION_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_ONION_LOCATION_VIEW_H_
++
++#include "base/callback_list.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++namespace content {
++class WebContents;
++}
++
++namespace gfx {
++class FontList;
++}
++
++// The ".onion available" button of the location bar. It is shown while the page
++// of the tab names an onion service of the site (OnionLocationTabHelper), and
++// opens that onion page in the tab. This is Tor Browser 16.0's button
++// (browser/components/onionservices/OnionLocationParent.sys.mjs,
++// onionlocation-urlbar.inc.xhtml), an icon and the label ".onion available".
++class DavidiumOnionLocationView : public IconLabelBubbleView {
++  METADATA_HEADER(DavidiumOnionLocationView, IconLabelBubbleView)
++
++ public:
++  DavidiumOnionLocationView(IconLabelBubbleView::Delegate* delegate,
++                            const gfx::FontList& font_list);
++  DavidiumOnionLocationView(const DavidiumOnionLocationView&) = delete;
++  DavidiumOnionLocationView& operator=(const DavidiumOnionLocationView&) =
++      delete;
++  ~DavidiumOnionLocationView() override;
++
++  // Shows the button if `web_contents` has an onion location and `force_hide`
++  // is false (the user is typing in the address bar); hides it otherwise.
++  // `web_contents` may be null.
++  void Update(content::WebContents* web_contents, bool force_hide);
++
++  // IconLabelBubbleView:
++  void OnThemeChanged() override;
++  bool ShouldShowSeparator() const override;
++  bool ShowBubble(const ui::Event& event) override;
++
++ private:
++  void Refresh();
++  void UpdateIcon();
++
++  base::WeakPtr<content::WebContents> web_contents_;
++  bool force_hide_ = false;
++  base::CallbackListSubscription subscription_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_ONION_LOCATION_VIEW_H_
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -62,6 +62,7 @@
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
++#include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
+ #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
+@@ -472,6 +473,10 @@ void LocationBarView::Init() {
+     content_setting_views_.push_back(AddChildView(std::move(image_view)));
+   }
+ 
++  // davidium: the ".onion available" button (Tor Browser's onion-location-box).
++  onion_location_view_ = AddChildView(
++      std::make_unique<DavidiumOnionLocationView>(this, page_action_font_list));
++
+   std::vector<actions::ActionItem*> page_action_items = {};
+   if (browser_) {
+     page_action_items = page_actions::GetActivePageActionItems(*browser_);
+@@ -928,6 +933,8 @@ void LocationBarView::Layout(PassKey) {
+     add_trailing_decoration(view, intra_item_padding,
+                             /*edge_padding=*/trailing_decorations_edge_padding);
+   }
++  add_trailing_decoration(onion_location_view_, kContentSettingIntraItemPadding,
++                          /*edge_padding=*/trailing_decorations_edge_padding);
+ 
+   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
+@@ -1384,6 +1391,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+   for (ContentSettingImageView* content_setting_view : content_setting_views_) {
+     trailing_width += IncrementalMinimumWidth(content_setting_view);
+   }
++  trailing_width += IncrementalMinimumWidth(onion_location_view_);
+ 
+   return trailing_width;
+ }
+@@ -1549,6 +1557,12 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
+   if (page_action_controller) {
+     page_action_controller->SetShouldHidePageActions(should_hide_page_actions);
+   }
++
++  // davidium: the onion location button hides with the page action icons.
++  if (onion_location_view_) {
++    onion_location_view_->Update(browser_ ? GetWebContents() : nullptr,
++                                 should_hide_page_actions);
++  }
+ }
+ 
+ void LocationBarView::RefreshClearAllButtonIcon() {
+@@ -2202,6 +2216,7 @@ void LocationBarView::OnTouchUiChanged() {
+   for (ContentSettingImageView* view : content_setting_views_) {
+     view->SetFontList(font_list);
+   }
++  onion_location_view_->SetFontList(font_list);
+   location_icon_view_->Update(/*suppress_animations=*/false,
+                               ShouldUsePopupOpenAppearance());
+   PreferredSizeChanged();
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -55,6 +55,7 @@
+ class BrowserWindowInterface;
+ class CommandUpdater;
+ class ContentSettingBubbleModelDelegate;
++class DavidiumOnionLocationView;
+ class OmniboxController;
+ class OmniboxContextMenu;
+ enum class OmniboxPart;
+@@ -600,6 +601,9 @@ class LocationBarView
+   // The content setting views.
+   ContentSettingViews content_setting_views_;
+ 
++  // davidium: the ".onion available" button.
++  raw_ptr<DavidiumOnionLocationView> onion_location_view_ = nullptr;
++
+   // The container for page action icons.
+   raw_ptr<page_actions::PageActionContainerView> page_action_container_ =
+       nullptr;
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -176,6 +176,8 @@ source_set("impl") {
+     "chrome_labs/chrome_labs_coordinator.cc",
+     "chrome_labs/chrome_labs_item_view.cc",
+     "chrome_labs/chrome_labs_view_controller.cc",
++    "davidium_security_level_button.cc",
++    "davidium_security_level_button.h",
+     "download_button_views.cc",
+     "download_button_views.h",
+     "home_button.cc",
+@@ -287,6 +289,7 @@ source_set("impl") {
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/color:mixers",
+     "//chrome/browser/ui/customize_chrome",
++    "//chrome/browser/ui/dialogs:browser_dialogs",
+     "//chrome/browser/ui/extensions",
+     "//chrome/browser/ui/hats",
+     "//chrome/browser/ui/omnibox",
+diff --git a/chrome/browser/ui/views/toolbar/davidium_security_level_button.cc b/chrome/browser/ui/views/toolbar/davidium_security_level_button.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/toolbar/davidium_security_level_button.cc
+@@ -0,0 +1,158 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/toolbar/davidium_security_level_button.h"
++
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/interaction/browser_elements.h"
++#include "chrome/grit/branded_strings.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/prefs/pref_service.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/gfx/vector_icon_types.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button_controller.h"
++#include "ui/views/view_class_properties.h"
++
++DEFINE_ELEMENT_IDENTIFIER_VALUE(kDavidiumSecurityLevelButtonElementId);
++
++namespace {
++
++// The settings page that has the security level (chrome://settings/system).
++constexpr char kSecurityLevelSettingsSubPage[] = "system";
++
++// The level stored in Local State, clamped to the three that exist.
++int StoredLevel() {
++  PrefService* local_state = g_browser_process->local_state();
++  if (!local_state) {
++    return davidium::kSecurityLevelSafe;
++  }
++  const int level = local_state->GetInteger(davidium::kSecurityLevelPref);
++  if (level < davidium::kSecurityLevelSafe ||
++      level > davidium::kSecurityLevelSafest) {
++    return davidium::kSecurityLevelSafe;
++  }
++  return level;
++}
++
++// Tor Browser: securityLevelButton.css, one shield per level
++// (security-level-standard.svg and the others). These are davidium's own.
++const gfx::VectorIcon& LevelIcon(int level) {
++  switch (level) {
++    case davidium::kSecurityLevelSafer:
++      return kDavidiumSecurityLevelSaferIcon;
++    case davidium::kSecurityLevelSafest:
++      return kDavidiumSecurityLevelSafestIcon;
++    default:
++      return kDavidiumSecurityLevelStandardIcon;
++  }
++}
++
++// The name of the level, as the settings page names it.
++int LevelNameId(int level) {
++  switch (level) {
++    case davidium::kSecurityLevelSafer:
++      return IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFER;
++    case davidium::kSecurityLevelSafest:
++      return IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFEST;
++    default:
++      return IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_STANDARD;
++  }
++}
++
++// Tor Browser: securityLevel.js, SecurityLevelPanel._configUIFromPrefs() (the
++// "security-level-summary-*" strings).
++int LevelSummaryId(int level) {
++  switch (level) {
++    case davidium::kSecurityLevelSafer:
++      return IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_SAFER;
++    case davidium::kSecurityLevelSafest:
++      return IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_SAFEST;
++    default:
++      return IDS_DAVIDIUM_SECURITY_LEVEL_SUMMARY_STANDARD;
++  }
++}
++
++// Tor Browser: SecurityLevelPanel.openSecuritySettings().
++void OpenSecuritySettings(base::WeakPtr<BrowserWindowInterface> browser) {
++  if (browser) {
++    chrome::ShowSettingsSubPage(browser.get(), kSecurityLevelSettingsSubPage);
++  }
++}
++
++}  // namespace
++
++DavidiumSecurityLevelButton::DavidiumSecurityLevelButton(
++    BrowserWindowInterface* browser)
++    : ToolbarButton(base::BindRepeating(&DavidiumSecurityLevelButton::OnPressed,
++                                        base::Unretained(this))),
++      browser_(browser) {
++  SetProperty(views::kElementIdentifierKey,
++              kDavidiumSecurityLevelButtonElementId);
++  button_controller()->set_notify_action(
++      views::ButtonController::NotifyAction::kOnPress);
++  GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kDialog);
++  // The shields point the same way in right to left languages.
++  SetFlipCanvasOnPaintForRTLUI(false);
++  if (PrefService* local_state = g_browser_process->local_state()) {
++    local_state_registrar_.Init(local_state);
++    local_state_registrar_.Add(
++        davidium::kSecurityLevelPref,
++        base::BindRepeating(&DavidiumSecurityLevelButton::UpdateLevel,
++                            base::Unretained(this)));
++  }
++  UpdateLevel();
++}
++
++DavidiumSecurityLevelButton::~DavidiumSecurityLevelButton() = default;
++
++void DavidiumSecurityLevelButton::UpdateLevel() {
++  const int level = StoredLevel();
++  SetVectorIcon(LevelIcon(level));
++  // Tor Browser: security-level-toolbar-button-*, a label "Security level" and
++  // a tooltip "Security level: <level>".
++  GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_NAME));
++  SetTooltipText(l10n_util::GetStringFUTF16(
++      IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_TOOLTIP,
++      l10n_util::GetStringUTF16(LevelNameId(level))));
++}
++
++void DavidiumSecurityLevelButton::OnPressed() {
++  const int level = StoredLevel();
++  ui::DialogModel::Builder builder;
++  builder.SetTitle(
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_SECURITY_LEVEL_PANEL_HEADING));
++  builder.AddParagraph(
++      ui::DialogModelLabel(l10n_util::GetStringUTF16(LevelSummaryId(level))),
++      l10n_util::GetStringUTF16(LevelNameId(level)));
++  if (level != davidium::GetStartupSecurityLevel()) {
++    // The level applies at the next start (see davidium.h).
++    builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringFUTF16(
++        IDS_SETTINGS_DAVIDIUM_SECURITY_RESTART_NOTE,
++        l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME))));
++  }
++  // Tor Browser's panel has a "Settings…" button and no other.
++  builder.AddOkButton(
++      base::BindOnce(&OpenSecuritySettings, browser_->GetWeakPtr()),
++      ui::DialogModel::Button::Params().SetLabel(l10n_util::GetStringUTF16(
++          IDS_DAVIDIUM_SECURITY_LEVEL_OPEN_SETTINGS)));
++  chrome::ShowBubble(BrowserElements::From(browser_)->GetContext(),
++                     kDavidiumSecurityLevelButtonElementId, builder.Build());
++}
++
++BEGIN_METADATA(DavidiumSecurityLevelButton)
++END_METADATA
+diff --git a/chrome/browser/ui/views/toolbar/davidium_security_level_button.h b/chrome/browser/ui/views/toolbar/davidium_security_level_button.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/toolbar/davidium_security_level_button.h
+@@ -0,0 +1,49 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TOOLBAR_DAVIDIUM_SECURITY_LEVEL_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_TOOLBAR_DAVIDIUM_SECURITY_LEVEL_BUTTON_H_
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "ui/base/interaction/element_identifier.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++class BrowserWindowInterface;
++
++DECLARE_ELEMENT_IDENTIFIER_VALUE(kDavidiumSecurityLevelButtonElementId);
++
++// The security level button of the toolbar. It shows a shield for the level
++// (Standard, Safer or Safest) and opens a panel with the level, what it does
++// and a button that opens the settings where the level is changed. This is Tor
++// Browser 16.0's button and panel (browser/components/securitylevel/content/
++// securityLevel.js, securityLevelButton.inc.xhtml, securityLevelPanel.inc.xhtml),
++// which sit just after the address bar in its default toolbar
++// (CustomizableUI.sys.mjs, "security-level-button").
++//
++// The level is the one stored in Local State (davidium.security_level). That
++// is the one the user chose; it applies after a restart, and the panel says so
++// when the running browser still has another one. Tor Browser's "custom" level
++// (for hand edited preferences) does not exist here.
++class DavidiumSecurityLevelButton : public ToolbarButton {
++  METADATA_HEADER(DavidiumSecurityLevelButton, ToolbarButton)
++
++ public:
++  explicit DavidiumSecurityLevelButton(BrowserWindowInterface* browser);
++  DavidiumSecurityLevelButton(const DavidiumSecurityLevelButton&) = delete;
++  DavidiumSecurityLevelButton& operator=(const DavidiumSecurityLevelButton&) =
++      delete;
++  ~DavidiumSecurityLevelButton() override;
++
++ private:
++  void OnPressed();
++  // Updates the icon and the tooltip to the stored level.
++  void UpdateLevel();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  PrefChangeRegistrar local_state_registrar_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TOOLBAR_DAVIDIUM_SECURITY_LEVEL_BUTTON_H_
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -104,6 +104,7 @@
+ #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
+ #include "chrome/browser/ui/views/toolbar/back_forward_button.h"
+ #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
++#include "chrome/browser/ui/views/toolbar/davidium_security_level_button.h"
+ #include "chrome/browser/ui/views/toolbar/chrome_labs/chrome_labs_coordinator.h"
+ #include "chrome/browser/ui/views/toolbar/home_button.h"
+ #include "chrome/browser/ui/views/toolbar/overflow_menu.h"
+@@ -483,6 +484,10 @@ void ToolbarView::Init() {
+     location_bar_ = toolbar_webview_->GetLocationBar();
+   }
+ 
++  // davidium: the security level button, just after the address bar as in Tor
++  // Browser's toolbar (CustomizableUI.sys.mjs, "security-level-button").
++  AddChildView(std::make_unique<DavidiumSecurityLevelButton>(browser_));
++
+   bool is_glic_left_of_profile =
+       features::kGlicToolbarButtonLocationParam.Get() ==
+           features::GlicToolbarButtonLocation::kLeftOfProfileChip ||
