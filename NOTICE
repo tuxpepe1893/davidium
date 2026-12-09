@@ -93,7 +93,7 @@ one binary is:
     patches (patches/series and the files it lists), the scripts that
     control compilation and installation (docker/build/, Dockerfile,
     docker-compose.yml, flags.gn, downloads.ini, the lists in the top
-    directory, flatpak/ and macos/), the patches and pins for the bundled
+    directory and flatpak/), the patches and pins for the bundled
     extensions (docker/components/, docker/components.env) and this file.
  b. The Chromium source archive named by chromium_version.txt and
     downloads.ini: chromium-<chromium_version>-lite.tar.xz from
@@ -127,7 +127,7 @@ binary without either was not built by the davidium Authors from a release.
 
 The license texts that must accompany the binary are in LICENSES/ (the GPL
 text is LICENSES/GPL-3.0.txt). The scripts that make the release archive
-(docker/build/build.sh), the macOS package (macos/package.sh) and the
+(docker/build/build.sh) and the
 Flatpak copy LICENSE, NOTICE and LICENSES/ into the package (the Flatpak
 installs them in /app/share/licenses/io.github.tuxpepe1893.Davidium/). A
 package that leaves them out is not complete. A browser built from this
@@ -483,16 +483,6 @@ ship with it.
       /usr/share/doc/davidium/tor-LICENSE.txt. The geoip and geoip6 files
       are the ones of the Tor source archive (see below). The image does
       not use Ubuntu's "tor" and "tor-geoipdb" packages.
-    - macOS: macos/build-tor.sh builds Tor 0.4.9.17 (the LICENSE text in
-      LICENSES/ is that of 0.4.9.18; the 0.4.9.17 file was not compared)
-      without --enable-gpl and
-      links libevent 2.1.13-stable (BSD-3-Clause) and OpenSSL 3.5.9
-      (Apache-2.0) statically, with the system zlib. The statically linked
-      OpenSSL means Tor's LICENSE sentence applies: "This product includes
-      software developed by the OpenSSL Project for use in the OpenSSL
-      Toolkit (http://www.openssl.org/)". The texts are in
-      LICENSES/BSD-3-Clause-libevent.txt, LICENSES/Apache-2.0.txt and
-      LICENSES/BSD-3-Clause-Tor.txt.
    The geoip and geoip6 files (tor/geoip and tor/geoip6 next to the browser;
    src/config/geoip and geoip6 in Tor's source) are the IPFire Location database (https://location.ipfire.org/) converted by
    Tor's geoip-db-tool, unmodified. License: CC BY-SA 4.0. The vendor named in

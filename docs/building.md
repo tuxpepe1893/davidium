@@ -2,7 +2,7 @@
 
 davidium is built on Linux, in Docker. The build runs in Docker. On the host you need Docker, plus `python3` if you build the Flatpak and Flatpak to install it. This repository holds patches and build tooling, not the Chromium source: the build downloads Chromium, patches it and compiles it.
 
-macOS and Windows are not supported. The scripts in `macos/` are not maintained.
+macOS and Windows are not supported.
 
 ## What you need
 

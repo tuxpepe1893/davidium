@@ -15,7 +15,7 @@ That license does not give any right to Google's or Chromium's trademarks or
 logos. davidium is not affiliated with, sponsored by or endorsed by Google LLC
 or the Chromium Project.
 
-The macOS SVG and all raster/native exports contain the same adapted artwork.
+All raster exports and the scalable SVG contain the same adapted artwork.
 The repository's root NOTICE (section 4.11) lists this icon with the other
 upstream works. Copies of the exported icons, which cannot carry a notice
 themselves, are covered by this file and by that entry; keep both when you

@@ -4,7 +4,7 @@ davidium is a privacy browser. It is [ungoogled-chromium](https://github.com/ung
 
 Tor is a trademark of The Tor Project; all rights reserved. https://torproject.org. This product is not endorsed or sponsored by, or affiliated with, the Tor Project. Not affiliated with Google, Mozilla or the ungoogled-chromium project. See [NOTICE](NOTICE).
 
-There are no releases yet. You build davidium yourself (see [Install and run](#install-and-run)). Linux on x86_64 is the target. The `macos/` scripts are not maintained, and Windows is not supported.
+There are no releases yet. You build davidium yourself (see [Install and run](#install-and-run)). Linux on x86_64 is the target. macOS and Windows are not supported.
 
 ## What it does
 

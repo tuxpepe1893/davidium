@@ -33,7 +33,7 @@ Never post your IP address, MCP bearer tokens or anything else you do not want p
 
 ## Out of scope
 
-* macOS and Windows. davidium supports Linux. The scripts in `macos/` are not maintained and there is nothing for Windows.
+* macOS and Windows. davidium supports Linux only.
 * Problems that belong to upstream projects (Chromium, Tor, NoScript, uBlock Origin Lite). Report them to those projects, as above.
 * Sites that do not work over Tor or with the stricter security levels. This is expected. Try the Standard level, or ask the site to support Tor users.
 * Pages that cannot reach `localhost`, links that do not open an external application (`mailto:` and others), TLS-intercepting proxies and locally installed certificate authorities that are not trusted, and sites that need Widevine or WebCodecs. These are blocked or not built on purpose, as in Tor Browser.

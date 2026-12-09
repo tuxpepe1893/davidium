@@ -36,7 +36,7 @@ def make_repo(root, patch_body='+new line\n'):
             'domain_substitution.list': 'a.c\n',
             'patches/series': 'davidium/p1.patch\n',
             'patches/davidium/p1.patch': '--- a/a.c\n+++ b/a.c\n@@ -1 +1,2 @@\n x\n' + patch_body,
-            'resources/branding/macos/davidium.icns': 'icns',
+            'resources/branding/linux/hicolor/16x16/apps/davidium.png': 'png',
             'docker/build/apply_branding.py': (HERE / 'apply_branding.py').read_text(),
     }.items():
         write(root / name, text)
@@ -96,7 +96,7 @@ class Keys(unittest.TestCase):
 
     def test_branding_belongs_to_the_patches_key(self):
         before = ss.keys(self.repo)['patches']
-        write(self.repo / 'resources/branding/macos/davidium.icns', 'other icon')
+        write(self.repo / 'resources/branding/linux/hicolor/16x16/apps/davidium.png', 'other icon')
         self.assertNotEqual(before, ss.keys(self.repo)['patches'])
 
 

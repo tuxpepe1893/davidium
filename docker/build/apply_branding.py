@@ -8,9 +8,8 @@ Replaces Chromium's app icons with davidium's (resources/branding).
 Usage: apply_branding.py CHROMIUM_SRC [BRANDING_DIR]
 
 Binary files cannot be carried in the text patches under patches/, so the build
-copies them over the source tree after the patches are applied. macOS also needs
-patches/davidium/branding-use-app-icns.patch, which makes the app use app.icns
-instead of Chromium's prebuilt icon catalog.
+copies them over the source tree after the patches are applied. davidium is built
+for Linux only, so only the PNG icons Linux uses are replaced.
 """
 
 import re
@@ -22,10 +21,7 @@ from pathlib import Path
 def plan(src, branding):
     """[(source, destination)] for every icon the build replaces."""
     theme = src / 'chrome' / 'app' / 'theme' / 'chromium'
-    pairs = [
-        (branding / 'macos' / 'davidium.icns', theme / 'mac' / 'app.icns'),
-        (branding / 'windows' / 'davidium.ico', theme / 'win' / 'chromium.ico'),
-    ]
+    pairs = []
 
     # Linux and cross-platform window icons: product_logo_<size>.png, taken from the
     # hicolor icon set. The "_mono" ones are single-colour tray icons and stay as they are.

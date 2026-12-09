@@ -27,7 +27,6 @@ trap 'rm -rf "$tmp"' EXIT
 
 repo=$tmp/repo
 mkdir -p "$repo/docker/build" "$repo/docker/components" "$repo/docker/mcp" "$repo/patches/davidium" \
-  "$repo/resources/branding/macos" "$repo/resources/branding/windows" \
   "$repo/resources/branding/linux/hicolor/16x16/apps" "$tmp/bin"
 cp -r "$ROOT/utils" "$repo/utils"
 cp "$HERE/build.sh" "$HERE/source_state.py" "$HERE/apply_branding.py" "$repo/docker/build/"
@@ -43,8 +42,6 @@ echo notice >"$repo/NOTICE"
 mkdir -p "$repo/LICENSES" && echo gpl >"$repo/LICENSES/GPL-3.0.txt"
 echo mcp >"$repo/docker/mcp/davidium_mcp.py"
 echo icon >"$repo/resources/branding/linux/hicolor/icon"
-echo icns >"$repo/resources/branding/macos/davidium.icns"
-echo ico >"$repo/resources/branding/windows/davidium.ico"
 echo png16 >"$repo/resources/branding/linux/hicolor/16x16/apps/davidium.png"
 cat >"$repo/docker/components/build_components.py" <<'EOF'
 import sys
@@ -54,14 +51,12 @@ EOF
 
 # The fake upstream tree. All files are old, like the ones of a tarball.
 up=$tmp/chromium
-mkdir -p "$up/chrome/app/theme/chromium/mac" "$up/chrome/app/theme/chromium/win" "$up/third_party"
+mkdir -p "$up/chrome/app/theme/chromium" "$up/third_party"
 printf '#include "c.h"\nint a(void){return 1; /* https://www.google.com/a */}\n' >"$up/a.c"
 printf 'int b(void){return 2;}\n' >"$up/b.c"
 printf '#define C 3 /* google.com */\n' >"$up/c.h"
 printf 'int d(void){return 4; /* google.com */}\n' >"$up/d.c"
 printf 'int e(void){return 5;}\n' >"$up/e.c"
-echo orig >"$up/chrome/app/theme/chromium/mac/app.icns"
-echo orig >"$up/chrome/app/theme/chromium/win/chromium.ico"
 echo orig >"$up/chrome/app/theme/chromium/product_logo_16.png"
 echo keep >"$up/third_party/keep.txt"
 find "$up" -exec touch -h -d @1577836800 {} +
