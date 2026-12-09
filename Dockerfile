@@ -11,8 +11,9 @@
 #   runtime    The finished browser with Tor, noVNC and the MCP server. Needs
 #              the build output in build/work/dist (made by the build service).
 #              Tor is built from source in the tor-build stage (the same version
-#              and options as the Flatpak), and the fonts are the Tor Browser font
-#              set (fonts stage, the list of the Flatpak manifest).
+#              and options as the Flatpak), the fonts are the Tor Browser font
+#              set (fonts stage, the list of the Flatpak manifest), and the en-US
+#              spell-check dictionary is the one of the Flatpak (dictionary stage).
 #
 # The build runs on linux/amd64 hosts. It builds the amd64 browser by default and can
 # cross-compile the Linux arm64 browser (TARGET_CPU=arm64, see docker/build/build.sh).
@@ -163,6 +164,39 @@ RUN python3 -I /src/docker/runtime/fetch-fonts.py \
       --fonts-dir /out/fonts --licenses-dir /out/licenses
 
 # ---------------------------------------------------------------------------
+# The en-US spell-check dictionary, the way flatpak/io.github.tuxpepe1893.Davidium.yml (module
+# spellcheck-dictionary) ships it. Chromium downloads dictionaries from Google, which davidium
+# turns off, so the browser carries the one it needs; Tor Browser does the same. It is
+# en-US-10-2.bdic of Chromium's hunspell_dictionaries repository, at the revision that
+# Chromium's DEPS pins for this Chromium version (src/third_party/hunspell_dictionaries).
+# The repository serves a file as base64 text only, so it is decoded here and checked against
+# the SHA-256 of the decoded file. The browser reads <exe dir>/Dictionaries/en-US-10-2.bdic.
+# README_en_US.txt carries the notices of the word list (SCOWL and Ispell, among others) and
+# is installed as the license text. Keep the values in step with the manifest;
+# docker/components/check_updates.py compares them.
+FROM ${UBUNTU} AS dictionary
+
+ARG HUNSPELL_REVISION=eb106bd524eea61487644fffeec0d229fa41791a
+ARG HUNSPELL_EN_US_FILE=en-US-10-2.bdic
+ARG HUNSPELL_EN_US_SHA256=b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13
+ARG HUNSPELL_EN_US_README_SHA256=168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates coreutils curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN base="https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/+/${HUNSPELL_REVISION}" \
+ && curl -fsSL "${base}/${HUNSPELL_EN_US_FILE}?format=TEXT" -o /tmp/dictionary.base64 \
+ && base64 -d /tmp/dictionary.base64 >"/tmp/${HUNSPELL_EN_US_FILE}" \
+ && echo "${HUNSPELL_EN_US_SHA256}  /tmp/${HUNSPELL_EN_US_FILE}" | sha256sum -c - \
+ && curl -fsSL "${base}/README_en_US.txt?format=TEXT" -o /tmp/readme.base64 \
+ && base64 -d /tmp/readme.base64 >/tmp/README_en_US.txt \
+ && echo "${HUNSPELL_EN_US_README_SHA256}  /tmp/README_en_US.txt" | sha256sum -c - \
+ && install -Dm644 "/tmp/${HUNSPELL_EN_US_FILE}" "/out/Dictionaries/${HUNSPELL_EN_US_FILE}" \
+ && install -Dm644 /tmp/README_en_US.txt /out/licenses/hunspell-en_US-README.txt \
+ && rm -f /tmp/dictionary.base64 /tmp/readme.base64 "/tmp/${HUNSPELL_EN_US_FILE}" /tmp/README_en_US.txt
+
+# ---------------------------------------------------------------------------
 FROM ${UBUNTU} AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -188,12 +222,15 @@ RUN userdel -r ubuntu 2>/dev/null || true \
  && chmod 1777 /tmp/.X11-unix \
  && chown davidium:davidium /data /ram
 
-# The browser looks for tor/, mcp/ and davidium-extensions/ next to its binary.
+# The browser looks for tor/, mcp/, davidium-extensions/ and Dictionaries/ next to its binary.
 # tor/ is the one built above, never one from the build output.
 COPY build/work/dist/davidium/ /opt/davidium/
 RUN rm -rf /opt/davidium/tor
 COPY --from=tor-build /out/tor/ /opt/davidium/tor/
 COPY --from=tor-build /out/licenses/ /usr/share/doc/davidium/
+# The spell-check dictionary (en-US only) and its license text. See the dictionary stage.
+COPY --from=dictionary /out/Dictionaries/ /opt/davidium/Dictionaries/
+COPY --from=dictionary /out/licenses/ /usr/share/doc/davidium/
 RUN chmod 4755 /opt/davidium/chrome_sandbox 2>/dev/null || true
 
 # Fonts: only the Tor Browser set (143 files) is visible, through a fontconfig file that
