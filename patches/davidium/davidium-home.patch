@@ -1,0 +1,1292 @@
+# chrome://davidium-home: local home and new tab page (from Tor Browser about:tor), no network
+diff --git a/chrome/app/davidium_home_strings.grdp b/chrome/app/davidium_home_strings.grdp
+new file mode 100644
+--- /dev/null
++++ b/chrome/app/davidium_home_strings.grdp
+@@ -0,0 +1,45 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- davidium home page strings (included from generated_resources.grd).
++     The page is chrome://davidium-home/ (chrome/browser/ui/webui/davidium_home).
++     Two strings follow the wording of Tor Browser 16.0's about:tor page
++     (toolkit/locales/en-US/toolkit/global/tor-browser.ftl, tor-browser-home-onionize-toggle
++     and tor-browser-home-duck-duck-go-input, MPL-2.0): the search box placeholder and the
++     "Onionize" toggle with its tooltip. The rest is davidium's own. -->
++<grit-part>
++  <message name="IDS_DAVIDIUM_HOME_TITLE" desc="The title of the davidium home page, which is also the new tab page. Shown on the tab.">
++    New Tab
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_HEADING" desc="The big heading of the davidium home page: the name of the browser.">
++    davidium
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_TAGLINE" desc="A short line under the heading of the davidium home page.">
++    Browse privately.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER" desc="Placeholder text of the search box on the davidium home page. The search goes to the DuckDuckGo search engine.">
++    Search with DuckDuckGo
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_SEARCH_LABEL" desc="Accessible name of the search box on the davidium home page.">
++    Search the web with DuckDuckGo
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_ONIONIZE_LABEL" desc="Label of a toggle next to the search box on the davidium home page. When it is on, the search goes to DuckDuckGo's onion site (a Tor hidden service) instead of its normal web site.">
++    Onionize
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_ONIONIZE_TITLE" desc="Tooltip of the Onionize toggle next to the search box on the davidium home page.">
++    Search using the onion site
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_CONNECTED" desc="Status line on the davidium home page when the bundled Tor client has finished connecting to the Tor network. All of the browser's traffic goes through it.">
++    Connected to Tor. Your traffic goes through the Tor network.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_CONNECTING" desc="Status line on the davidium home page while the bundled Tor client is still connecting to the Tor network. The number is how far it has got, from 0 to 99.">
++    Connecting to Tor… <ph name="PERCENT">$1<ex>45</ex></ph>%
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_FAILED" desc="Status line on the davidium home page when the bundled Tor client could not start or stopped. Pages cannot load until it runs.">
++    Tor is not running, so pages cannot load. Open Settings, System for details.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_STATUS_DIRECT" desc="Status line on the davidium home page when the browser was started in direct mode, which does not use Tor. Websites can see the user's real IP address.">
++    Tor is off: this session is in direct mode, so websites can see your real IP address.
++  </message>
++  <message name="IDS_DAVIDIUM_HOME_INTRO" desc="A sentence at the bottom of the davidium home page.">
++    Every session starts empty and is erased when you quit.
++  </message>
++</grit-part>
+diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_resources.grd.gritdeps
+--- a/chrome/app/generated_resources.grd.gritdeps
++++ b/chrome/app/generated_resources.grd.gritdeps
+@@ -7,6 +7,7 @@ chrome/app/bookmarks_strings.grdp
+ chrome/app/certificate_manager.grdp
+ chrome/app/chromeos_shared_strings.grdp
+ chrome/app/chromeos_strings.grdp
++chrome/app/davidium_home_strings.grdp
+ chrome/app/extensions_strings.grdp
+ chrome/app/glic_strings.grdp
+ chrome/app/gmc_strings.grdp
+diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
+--- a/chrome/browser/davidium/davidium.h
++++ b/chrome/browser/davidium/davidium.h
+@@ -91,9 +91,14 @@ inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
+ // effect in Tor mode. See BuildDirectModeHostRules().
+ inline constexpr char kAllowHostsEnvVar[] = "DAVIDIUM_ALLOW_HOSTS";
+ 
+-// Start page and home page, like Tor Browser's about:tor: the new tab page,
+-// which is local and searches with DuckDuckGo.
+-inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
++// Home page, like Tor Browser's about:tor (browser.startup.homepage in
++// browser/app/profile/000-tor-browser.js): davidium's own local page
++// (chrome/browser/ui/webui/davidium_home), which searches DuckDuckGo and makes
++// no network request by itself. The new tab page is the same page:
++// chrome://newtab/ is rewritten to it (chrome/browser/search/search.cc), and
++// "Use the New Tab page" is on by default (browser_ui_prefs.cc), so the home
++// button opens it.
++inline constexpr char kDefaultHomepage[] = "chrome://davidium-home/";
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+ 
+diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
+ #include "chrome/browser/supervised_user/supervised_user_url_filtering_service_factory.h"
+ #include "chrome/common/url_constants.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "components/google/core/common/google_util.h"
+ #include "components/search/ntp_features.h"
+ #include "components/search/search.h"
+@@ -39,7 +40,6 @@
+ #if BUILDFLAG(IS_ANDROID)
+ #include "base/android/device_info.h"
+ #include "chrome/browser/flags/android/chrome_feature_list.h"
+-#include "chrome/common/webui_url_constants.h"
+ #else
+ #include "chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.h"
+ #endif
+@@ -177,9 +177,8 @@ struct NewTabURLDetails {
+       return NewTabURLDetails(GURL(), NEW_TAB_URL_INCOGNITO);
+     }
+ 
+-    const bool default_is_google = DefaultSearchProviderIsGoogle(profile);
+-
+ #if BUILDFLAG(IS_ANDROID)
++    const bool default_is_google = DefaultSearchProviderIsGoogle(profile);
+     const bool is_desktop_android = IsWebUiNtpEnabledForDesktopAndroid();
+     GURL local_url(
+         is_desktop_android ? chrome::ChromeUINewTabPageURLAsGURL() : GURL());
+@@ -197,9 +196,12 @@ struct NewTabURLDetails {
+       }
+     }
+ #else
+-    const GURL local_url(default_is_google
+-                             ? chrome::ChromeUINewTabPageURLAsGURL()
+-                             : GURL(chrome::kChromeUINewTabPageThirdPartyURL));
++    // davidium: the new tab page and the home page are davidium's own local
++    // page, in place of Tor Browser's about:tor
++    // (chrome/browser/ui/webui/davidium_home). It searches DuckDuckGo and makes
++    // no network request by itself. Incognito and Guest keep their own new tab
++    // page (above).
++    const GURL local_url(chrome::kChromeUIDavidiumHomeURL);
+ #endif
+     return NewTabURLDetails(local_url, NEW_TAB_URL_VALID);
+   }
+@@ -264,7 +266,10 @@ bool IsNTPURL(const GURL& url) {
+          url.host() == chrome::kChromeUINewTabHost;
+ #else
+   return NewTabPageUI::IsNewTabPageOrigin(url) ||
+-         NewTabPageThirdPartyUI::IsNewTabPageOrigin(url);
++         NewTabPageThirdPartyUI::IsNewTabPageOrigin(url) ||
++         // davidium: the home page is the new tab page.
++         (url.SchemeIs(content::kChromeUIScheme) &&
++          url.host() == chrome::kChromeUIDavidiumHomeHost);
+ #endif
+ }
+ 
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -943,6 +943,7 @@ if (!is_android) {
+       "//chrome/browser/ui/web_applications",
+       "//chrome/browser/ui/web_applications:launch_utils",
+       "//chrome/browser/ui/webui",
++      "//chrome/browser/ui/webui/davidium_home",
+       "//chrome/browser/ui/window_feature_controller",
+       "//chrome/browser/ui/zoom",
+       "//chrome/browser/upgrade_detector",
+diff --git a/chrome/browser/ui/browser_ui_prefs.cc b/chrome/browser/ui/browser_ui_prefs.cc
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -122,9 +122,9 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(prefs::kSessionRestoreInfoBarTimesShown, 0);
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ 
+-  // davidium: the home page is the local new tab page (chrome://newtab/). With
+-  // DuckDuckGo as the default search engine that is the local third-party NTP
+-  // (chrome://new-tab-page-third-party/), which makes no network requests.
++  // davidium: the home page is the new tab page (chrome://newtab/), which is
++  // davidium's own local page, chrome://davidium-home/ (the counterpart of Tor
++  // Browser's about:tor). It makes no network requests by itself.
+   registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
+                                 pref_registration_flags);
+   registry->RegisterBooleanPref(prefs::kShowHomeButton, true,
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/ui/webui/context_hub/context_hub_ui.h"
+ #include "chrome/browser/ui/webui/crashes/crashes_ui.h"
+ #include "chrome/browser/ui/webui/data_sharing_internals/data_sharing_internals_ui.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_ui.h"  // nogncheck
+ #include "chrome/browser/ui/webui/device_log/device_log_ui.h"
+ #include "chrome/browser/ui/webui/download_internals/download_internals_ui.h"
+ #include "chrome/browser/ui/webui/engagement/site_engagement_ui.h"
+@@ -333,6 +334,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<SyncInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<TranslateInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<UngoogledFirstRunUIConfig>());
++  map.AddWebUIConfig(std::make_unique<davidium::DavidiumHomeUIConfig>());
+   map.AddWebUIConfig(std::make_unique<UsbInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<user_actions_ui::UserActionsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<VersionUIConfig>());
+diff --git a/chrome/browser/ui/webui/davidium_home/BUILD.gn b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+@@ -0,0 +1,69 @@
++# Copyright 2026 The davidium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//testing/test.gni")
++
++assert(!is_android)
++
++# What the home page says about Tor, from the state the browser already has.
++# Plain C++ with no dependencies, so it can be tested without building the
++# browser.
++source_set("davidium_home_status") {
++  sources = [
++    "davidium_home_status.cc",
++    "davidium_home_status.h",
++  ]
++}
++
++# The files of the home page (HTML, CSS, JavaScript, logo), compiled in. Plain C++
++# with no dependencies, so that the tests below can check them.
++source_set("davidium_home_assets") {
++  sources = [
++    "davidium_home_assets.cc",
++    "davidium_home_assets.h",
++  ]
++}
++
++# chrome://davidium-home/: davidium's home page and new tab page.
++source_set("davidium_home") {
++  sources = [
++    "davidium_home_handler.cc",
++    "davidium_home_handler.h",
++    "davidium_home_ui.cc",
++    "davidium_home_ui.h",
++  ]
++  public_deps = [
++    "//chrome/common",
++    "//content/public/browser",
++  ]
++  deps = [
++    ":davidium_home_assets",
++    ":davidium_home_status",
++    "//base",
++    "//chrome/app:generated_resources",
++    "//chrome/browser:browser_process",
++    "//chrome/browser:core",
++    "//services/network/public/mojom",
++    "//ui/base",
++    "//ui/webui",
++  ]
++}
++
++# Small, fast tests that need no browser:
++#   ninja -C out/Default davidium_home_unittests && out/Default/davidium_home_unittests
++test("davidium_home_unittests") {
++  sources = [
++    "davidium_home_assets_unittest.cc",
++    "davidium_home_status_unittest.cc",
++  ]
++  deps = [
++    ":davidium_home_assets",
++    ":davidium_home_status",
++    "//testing/gtest",
++
++    # Not //base/test:run_all_unittests: it needs the test fonts, which the
++    # Chromium release tarball davidium builds from does not contain.
++    "//testing/gtest:gtest_main",
++  ]
++}
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc
+@@ -0,0 +1,370 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_assets.h"
++
++// The page follows the idea of Tor Browser 16.0's about:tor home page
++// (browser/components/abouttor/: aboutTor.html, aboutTor.js, aboutTor.css, the
++// MPL-2.0 files of the Tor Project): the browser's name and logo, a Tor status
++// line and a search box that searches DuckDuckGo, with an "Onionize" toggle that
++// searches its onion site. The HTML, CSS and JavaScript below are written for
++// davidium; no Tor Browser code or image is copied. What is taken from Tor
++// Browser: the two search addresses, the search field name "q", the toggle
++// default (off), and the English words "Search with DuckDuckGo", "Onionize" and
++// "Search using the onion site" (in davidium_home_strings.grdp).
++//
++// logo.svg is davidium's own application icon, a copy of
++// resources/branding/linux/hicolor/scalable/apps/davidium.svg (Chromium ring
++// geometry: The Chromium Authors, BSD-3-Clause; eagle: davidium contributors,
++// BSD-3-Clause). Keep the two in step.
++
++namespace davidium {
++
++namespace {
++
++constexpr char kIndexHtml[] = R"davidium_html(<!doctype html>
++<html dir="$i18n{textdirection}" lang="$i18n{language}">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<meta name="color-scheme" content="light dark">
++<meta name="referrer" content="no-referrer">
++<title>$i18n{title}</title>
++<link rel="icon" type="image/svg+xml" href="logo.svg">
++<link rel="stylesheet" href="main.css">
++</head>
++<body>
++<main>
++  <h1>
++    <img id="logo" alt="" src="logo.svg">
++    <span>$i18n{heading}</span>
++  </h1>
++  <p class="tagline">$i18n{tagline}</p>
++  <p id="status" class="box" role="status" data-state="connecting" hidden>
++    <span id="status-dot" aria-hidden="true"></span>
++    <span id="status-text"></span>
++  </p>
++  <form id="search-form" method="get" action="https://duckduckgo.com/">
++    <input id="search-input" name="q" type="text" autocomplete="off"
++           placeholder="$i18n{searchPlaceholder}" aria-label="$i18n{searchLabel}">
++    <label id="onionize" for="onionize-toggle" title="$i18n{onionizeTitle}">
++      <input id="onionize-toggle" type="checkbox">
++      <span>$i18n{onionizeLabel}</span>
++    </label>
++  </form>
++  <p class="note">$i18n{intro}</p>
++</main>
++<script src="main.js"></script>
++</body>
++</html>
++)davidium_html";
++
++constexpr char kMainCss[] = R"davidium_css(:root {
++  color-scheme: light dark;
++  --bg: #fff;
++  --fg: #202124;
++  --muted: #5f6368;
++  --accent: #1967d2;
++  --border: #dadce0;
++  --box: #f1f3f4;
++  --ok: #188038;
++  --wait: #b06000;
++  --bad: #c5221f;
++  --off: #5f6368;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #202124;
++    --fg: #e8eaed;
++    --muted: #9aa0a6;
++    --accent: #8ab4f8;
++    --border: #5f6368;
++    --box: #292a2d;
++    --ok: #81c995;
++    --wait: #fdd663;
++    --bad: #f28b82;
++    --off: #9aa0a6;
++  }
++}
++
++[hidden] {
++  display: none !important;
++}
++
++html,
++body {
++  margin: 0;
++  min-height: 100%;
++}
++
++body {
++  background: var(--bg);
++  color: var(--fg);
++  font: 15px/1.5 system-ui, sans-serif;
++  display: flex;
++  justify-content: center;
++}
++
++main {
++  box-sizing: border-box;
++  width: 100%;
++  max-width: 40rem;
++  padding: 18vh 1.25rem 2rem;
++}
++
++h1 {
++  display: flex;
++  align-items: center;
++  gap: 1rem;
++  margin: 0;
++  font-size: 2.5rem;
++  font-weight: 600;
++  line-height: 1.2;
++}
++
++#logo {
++  flex: none;
++  width: 4rem;
++  height: 4rem;
++}
++
++.tagline {
++  margin: 0.25rem 0 1.5rem;
++  color: var(--muted);
++}
++
++.box {
++  display: flex;
++  align-items: center;
++  gap: 0.6rem;
++  margin: 0 0 1rem;
++  padding: 0.6rem 1rem;
++  border: 1px solid var(--border);
++  border-radius: 0.5rem;
++  background: var(--box);
++}
++
++#status-dot {
++  flex: none;
++  width: 0.75rem;
++  height: 0.75rem;
++  border-radius: 50%;
++  background: var(--wait);
++}
++
++#status[data-state="connected"] #status-dot {
++  background: var(--ok);
++}
++
++#status[data-state="failed"] #status-dot {
++  background: var(--bad);
++}
++
++#status[data-state="direct"] #status-dot {
++  background: var(--off);
++}
++
++#search-form {
++  display: flex;
++  align-items: stretch;
++  gap: 0.75rem;
++  margin: 0 0 1.5rem;
++  padding: 0.5rem 0.75rem;
++  border: 1px solid var(--border);
++  border-radius: 0.5rem;
++  background: var(--bg);
++}
++
++#search-form:focus-within {
++  outline: 2px solid var(--accent);
++}
++
++#search-input {
++  flex: 1;
++  min-width: 0;
++  padding: 0.4rem 0.25rem;
++  border: 0;
++  outline: 0;
++  background: transparent;
++  color: inherit;
++  font: inherit;
++}
++
++#onionize {
++  display: flex;
++  align-items: center;
++  gap: 0.4rem;
++  flex: none;
++  color: var(--muted);
++  cursor: pointer;
++}
++
++#onionize-toggle {
++  accent-color: var(--accent);
++}
++
++.note {
++  margin: 0;
++  color: var(--muted);
++  text-align: center;
++}
++)davidium_css";
++
++constexpr char kMainJs[] = R"davidium_js(// The script of chrome://davidium-home/. Plain JavaScript, no imports.
++//
++// It does two things: it asks the browser how Tor is doing (a message to the
++// browser, no network request) and it points the search form at DuckDuckGo or
++// at its onion site. Search follows Tor Browser 16.0's about:tor form
++// (browser/components/abouttor/content/aboutTor.js, SearchWidget): the field is
++// called "q", the "Onionize" toggle is off by default, and the toggle state is
++// kept when the form is submitted.
++'use strict';
++
++(function() {
++const SEARCH_URL = 'https://duckduckgo.com/';
++const SEARCH_ONION_URL =
++    'https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/';
++const ONIONIZE_KEY = 'davidium.home.onionize';
++
++const POLL_WHILE_WAITING_MS = 2000;
++
++// Direct (no-Tor) mode is chosen when the browser starts and never changes. It
++// cannot reach an onion address, so the Onionize toggle is hidden and the form
++// always goes to the normal site there.
++let directMode = false;
++
++function readOnionize() {
++  try {
++    return window.localStorage.getItem(ONIONIZE_KEY) === '1';
++  } catch (e) {
++    return false;
++  }
++}
++
++function writeOnionize(on) {
++  try {
++    window.localStorage.setItem(ONIONIZE_KEY, on ? '1' : '0');
++  } catch (e) {
++    // The state is only a convenience.
++  }
++}
++
++function updateAction() {
++  const form = document.getElementById('search-form');
++  const toggle = document.getElementById('onionize-toggle');
++  form.action =
++      toggle.checked && !directMode ? SEARCH_ONION_URL : SEARCH_URL;
++  document.getElementById('onionize').hidden = directMode;
++}
++
++function initSearch() {
++  const form = document.getElementById('search-form');
++  const toggle = document.getElementById('onionize-toggle');
++  toggle.checked = readOnionize();
++  updateAction();
++  toggle.addEventListener('change', updateAction);
++  form.addEventListener('submit', () => {
++    if (!directMode) {
++      writeOnionize(toggle.checked);
++    }
++  });
++}
++
++// The status is asked for while Tor is starting, and once more whenever the
++// page becomes visible again. A hidden page asks for nothing, and a page that
++// shows "connected" stops asking: each answer reads Tor's log file.
++let pollTimer = 0;
++
++function stopPolling() {
++  window.clearTimeout(pollTimer);
++  pollTimer = 0;
++}
++
++function poll() {
++  stopPolling();
++  if (document.hidden) {
++    return;
++  }
++  chrome.send('getTorStatus');
++  // The answer comes back to davidiumHome.setStatus(). If it does not, ask
++  // again later.
++  pollTimer = window.setTimeout(poll, POLL_WHILE_WAITING_MS);
++}
++
++// Called by the browser. `status.kind` is "connected", "connecting", "failed"
++// or "direct"; `status.text` is the sentence to show.
++window.davidiumHome = {
++  setStatus(status) {
++    const box = document.getElementById('status');
++    document.getElementById('status-text').textContent = status.text;
++    box.dataset.state = status.kind;
++    box.hidden = false;
++    if (status.kind === 'direct') {
++      directMode = true;
++      updateAction();
++    }
++    if (status.kind === 'direct' || status.kind === 'connected') {
++      stopPolling();
++    } else {
++      stopPolling();
++      pollTimer = window.setTimeout(poll, POLL_WHILE_WAITING_MS);
++    }
++  },
++};
++
++document.addEventListener('visibilitychange', () => {
++  if (!document.hidden) {
++    poll();
++  }
++});
++
++initSearch();
++poll();
++})();
++)davidium_js";
++
++constexpr char kLogoSvg[] = R"davidium_svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
++  <title>Davidium — roaring eagle</title>
++  <desc>The blue Chromium emblem with a centered white eagle in profile, its blue beak open in a cry.</desc>
++  <!-- Chromium ring geometry: The Chromium Authors, BSD-3-Clause.
++       Original eagle artwork: Davidium contributors. See ../NOTICE. -->
++  <circle cx="128" cy="128" r="64" fill="#fff"/>
++  <path d="M96.01 183.41a63.681 63.681 0 0 1-23.42-23.43l-.007.004-55.425-96a128.027 128.027 0 0 0 110.841 192.018l55.436-96.018a63.985 63.985 0 0 1-16.465 18.775 64.007 64.007 0 0 1-70.96 4.651Z" fill="#669DF6"/>
++  <path d="M191.991 127.984a63.683 63.683 0 0 1-8.581 31.996l.007.004-55.426 96a128.029 128.029 0 0 0 110.872-192H127.991a64 64 0 0 1 64 64Z" fill="#AECBFA"/>
++  <circle cx="128" cy="128" r="52" fill="#1A73E8"/>
++  <path d="M95.99 72.59a63.684 63.684 0 0 1 32.001-8.566v-.008h110.851A128.035 128.035 0 0 0 127.991.026 128.028 128.028 0 0 0 17.13 63.999l55.436 96.018a64.003 64.003 0 0 1 4.65-70.961A64 64 0 0 1 95.991 72.59Z" fill="#1967D2"/>
++  <!-- The eagle stays inside the 52-unit blue center, sharing its palette
++       and flat, unoutlined construction with the surrounding Chromium ring. -->
++  <g>
++    <path d="M92 163 98 145Q90 131 98 115Q108 94 128 92Q143 91 153 103L164 108Q176 115 173 126L169 132 166 120 153 117 148 130 156 139 169 143 159 153 146 150 139 163 139 153 122 169 125 153 108 167 111 152Z" fill="#fff"/>
++    <!-- A hooked upper beak and separated lower beak retain the open cry. -->
++    <path d="m152 104 12 4q12 7 9 18l-4 6-3-12-13-3Z" fill="#AECBFA"/>
++    <path d="m148 135 8 4 13 4-10 10-13-3-5-6Z" fill="#AECBFA"/>
++    <!-- One clear brow/eye cut replaces the previous outlined face details. -->
++    <path d="m126 108 23 4-10 7-9-2Z" fill="#1967D2"/>
++    <path d="m98 145 19-13-6 20-3 15 17-14-3 16 17-16v10l7-13-7-8-15 5 5-12-19 13 5-15Z" fill="#AECBFA"/>
++  </g>
++</svg>
++)davidium_svg";
++
++}  // namespace
++
++std::string_view GetHomePageAsset(std::string_view path) {
++  if (path == kHomePageRoot || path == "index.html") {
++    return kIndexHtml;
++  }
++  if (path == kHomePageCss) {
++    return kMainCss;
++  }
++  if (path == kHomePageJs) {
++    return kMainJs;
++  }
++  if (path == kHomePageLogo) {
++    return kLogoSvg;
++  }
++  return std::string_view();
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets.h b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_assets.h
+@@ -0,0 +1,41 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_ASSETS_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_ASSETS_H_
++
++#include <string_view>
++
++namespace davidium {
++
++// The files of chrome://davidium-home/, as plain text. They are compiled in
++// instead of packed into a .pak, so the page needs no grit resource file, no
++// TypeScript build target and no resource ID range. The HTML is a template:
++// $i18n{name} is replaced with a string that DavidiumHomeUI adds to its data
++// source. There is no remote resource anywhere in them.
++
++// "" (the page), "main.css", "main.js" and "logo.svg".
++inline constexpr char kHomePageRoot[] = "";
++inline constexpr char kHomePageCss[] = "main.css";
++inline constexpr char kHomePageJs[] = "main.js";
++inline constexpr char kHomePageLogo[] = "logo.svg";
++
++// Returns the file served at `path`, or an empty view if there is none.
++std::string_view GetHomePageAsset(std::string_view path);
++
++// The two search sites. The same two addresses as Tor Browser 16.0's about:tor
++// form (browser/components/abouttor/content/aboutTor.js, SearchWidget
++// _updateOnionize). The page's script and form use the URLs (main.js repeats
++// them), and the Content-Security-Policy of the page allows its form to go to
++// the two origins and nowhere else (form-action).
++inline constexpr char kSearchOrigin[] = "https://duckduckgo.com";
++inline constexpr char kSearchOnionOrigin[] =
++    "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion";
++inline constexpr char kSearchUrl[] = "https://duckduckgo.com/";
++inline constexpr char kSearchOnionUrl[] =
++    "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/";
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_ASSETS_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_assets_unittest.cc
+@@ -0,0 +1,108 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_assets.h"
++
++#include <set>
++#include <string>
++#include <string_view>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++namespace {
++
++// Removes every occurrence of `part` from `text`.
++std::string Without(std::string_view text, std::string_view part) {
++  std::string result(text);
++  for (size_t pos = result.find(part); pos != std::string::npos;
++       pos = result.find(part, pos)) {
++    result.erase(pos, part.size());
++  }
++  return result;
++}
++
++TEST(DavidiumHomeAssetsTest, EveryFileIsServed) {
++  EXPECT_FALSE(GetHomePageAsset(kHomePageRoot).empty());
++  EXPECT_FALSE(GetHomePageAsset(kHomePageCss).empty());
++  EXPECT_FALSE(GetHomePageAsset(kHomePageJs).empty());
++  EXPECT_FALSE(GetHomePageAsset(kHomePageLogo).empty());
++  EXPECT_TRUE(GetHomePageAsset("other.js").empty());
++  EXPECT_TRUE(GetHomePageAsset("../main.js").empty());
++}
++
++TEST(DavidiumHomeAssetsTest, SearchAddressesAreTheOnesOfTorBrowser) {
++  EXPECT_EQ(std::string(kSearchOrigin) + "/", kSearchUrl);
++  EXPECT_EQ(std::string(kSearchOnionOrigin) + "/", kSearchOnionUrl);
++  // The onion form is off by default, so the form starts at the normal site.
++  const std::string_view html = GetHomePageAsset(kHomePageRoot);
++  EXPECT_NE(std::string_view::npos,
++            html.find(std::string("action=\"") + kSearchUrl + "\""));
++  const std::string_view js = GetHomePageAsset(kHomePageJs);
++  EXPECT_NE(std::string_view::npos, js.find(kSearchUrl));
++  EXPECT_NE(std::string_view::npos, js.find(kSearchOnionUrl));
++}
++
++// The page must not reach the network by itself: it may name no address other
++// than the search form's, and it may not load anything remote or inline (its
++// Content-Security-Policy would block it anyway).
++TEST(DavidiumHomeAssetsTest, NoRemoteResources) {
++  for (std::string_view path : {kHomePageRoot, kHomePageCss, kHomePageJs}) {
++    std::string text = Without(GetHomePageAsset(path), kSearchOnionUrl);
++    text = Without(text, kSearchUrl);
++    EXPECT_EQ(std::string::npos, text.find("http")) << path;
++    EXPECT_EQ(std::string::npos, text.find("@import")) << path;
++    EXPECT_EQ(std::string::npos, text.find("url(")) << path;
++    EXPECT_EQ(std::string::npos, text.find("XMLHttpRequest")) << path;
++    EXPECT_EQ(std::string::npos, text.find("fetch(")) << path;
++    EXPECT_EQ(std::string::npos, text.find("WebSocket")) << path;
++  }
++  const std::string_view svg = GetHomePageAsset(kHomePageLogo);
++  EXPECT_EQ(std::string::npos,
++            Without(svg, "http://www.w3.org/2000/svg").find("http"));
++  EXPECT_EQ(std::string::npos, svg.find("href"));
++  EXPECT_EQ(std::string::npos, svg.find("<script"));
++}
++
++// Every $i18n{key} of the page must be a string the data source has. A key it
++// lacks is a CHECK failure in the browser process the first time the page is
++// loaded (ui::ReplaceTemplateExpressions). "textdirection" and "language" come
++// from webui::SetLoadTimeDataDefaults(), the others from kStrings in
++// davidium_home_ui.cc: keep this list in step with both.
++TEST(DavidiumHomeAssetsTest, EveryI18nKeyIsDefined) {
++  const std::set<std::string> defined = {
++      "textdirection", "language",      "title",
++      "heading",       "tagline",       "searchPlaceholder",
++      "searchLabel",   "onionizeLabel", "onionizeTitle",
++      "intro",
++  };
++  for (std::string_view path : {kHomePageRoot, kHomePageCss, kHomePageJs}) {
++    const std::string_view text = GetHomePageAsset(path);
++    size_t count = 0;
++    for (size_t pos = text.find("$i18n{"); pos != std::string_view::npos;
++         pos = text.find("$i18n{", pos + 1)) {
++      const size_t end = text.find('}', pos);
++      ASSERT_NE(std::string_view::npos, end);
++      const std::string key(text.substr(pos + 6, end - pos - 6));
++      EXPECT_TRUE(defined.contains(key)) << path << ": " << key;
++      ++count;
++    }
++    if (path == kHomePageRoot) {
++      EXPECT_GT(count, 0u);
++    }
++  }
++}
++
++TEST(DavidiumHomeAssetsTest, NothingInline) {
++  const std::string_view html = GetHomePageAsset(kHomePageRoot);
++  EXPECT_EQ(std::string::npos, html.find("<style"));
++  EXPECT_EQ(std::string::npos, html.find(" style="));
++  EXPECT_EQ(std::string::npos, html.find(" onclick="));
++  // The only script is the file.
++  EXPECT_NE(std::string::npos, html.find("<script src=\"main.js\"></script>"));
++  EXPECT_EQ(html.find("<script"), html.rfind("<script"));
++}
++
++}  // namespace
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+@@ -0,0 +1,95 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_handler.h"
++
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/web_ui.h"
++#include "ui/base/l10n/l10n_util.h"
++
++namespace davidium {
++
++namespace {
++
++HomeTorRunState ToRunState(TorService::State state) {
++  switch (state) {
++    case TorService::State::kStopped:
++      return HomeTorRunState::kStopped;
++    case TorService::State::kStarting:
++      return HomeTorRunState::kStarting;
++    case TorService::State::kRunning:
++      return HomeTorRunState::kRunning;
++    case TorService::State::kFailed:
++      return HomeTorRunState::kFailed;
++  }
++  return HomeTorRunState::kStopped;
++}
++
++std::u16string StatusText(const HomeStatus& status) {
++  switch (status.kind) {
++    case HomeStatusKind::kDirect:
++      return l10n_util::GetStringUTF16(IDS_DAVIDIUM_HOME_STATUS_DIRECT);
++    case HomeStatusKind::kConnected:
++      return l10n_util::GetStringUTF16(IDS_DAVIDIUM_HOME_STATUS_CONNECTED);
++    case HomeStatusKind::kFailed:
++      return l10n_util::GetStringUTF16(IDS_DAVIDIUM_HOME_STATUS_FAILED);
++    case HomeStatusKind::kConnecting:
++      return l10n_util::GetStringFUTF16(
++          IDS_DAVIDIUM_HOME_STATUS_CONNECTING,
++          base::NumberToString16(status.percent));
++  }
++  return std::u16string();
++}
++
++}  // namespace
++
++DavidiumHomeHandler::DavidiumHomeHandler() = default;
++DavidiumHomeHandler::~DavidiumHomeHandler() = default;
++
++void DavidiumHomeHandler::RegisterMessages() {
++  web_ui()->RegisterMessageCallback(
++      "getTorStatus",
++      base::BindRepeating(&DavidiumHomeHandler::HandleGetTorStatus,
++                          base::Unretained(this)));
++}
++
++void DavidiumHomeHandler::OnJavascriptDisallowed() {
++  // An answer that is still on its way is for a page that is gone.
++  weak_factory_.InvalidateWeakPtrs();
++}
++
++void DavidiumHomeHandler::HandleGetTorStatus(const base::ListValue& args) {
++  AllowJavascript();
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    // Direct mode never starts Tor, so there is nothing to ask.
++    OnTorStatus(TorService::Status());
++    return;
++  }
++  TorService::Get().QueryStatus(base::BindOnce(
++      &DavidiumHomeHandler::OnTorStatus, weak_factory_.GetWeakPtr()));
++}
++
++void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
++  if (!IsJavascriptAllowed()) {
++    return;
++  }
++  const HomeStatus home = ComputeHomeStatus(
++      IsDirectMode(*base::CommandLine::ForCurrentProcess()),
++      ToRunState(status.state), status.bootstrap_percent);
++  base::DictValue result;
++  result.Set("kind", HomeStatusKindName(home.kind));
++  result.Set("text", StatusText(home));
++  CallJavascriptFunction("davidiumHome.setStatus", result);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_HANDLER_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_HANDLER_H_
++
++#include "base/memory/weak_ptr.h"
++#include "base/values.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "content/public/browser/web_ui_message_handler.h"
++
++namespace davidium {
++
++// Answers the home page's "getTorStatus" message with what the browser already
++// knows: whether it was started in direct mode, and the state of the bundled
++// Tor client (TorService). It reads Tor's own log and the control port on this
++// computer; it does not send anything to the network.
++class DavidiumHomeHandler : public content::WebUIMessageHandler {
++ public:
++  DavidiumHomeHandler();
++  DavidiumHomeHandler(const DavidiumHomeHandler&) = delete;
++  DavidiumHomeHandler& operator=(const DavidiumHomeHandler&) = delete;
++  ~DavidiumHomeHandler() override;
++
++  // content::WebUIMessageHandler:
++  void RegisterMessages() override;
++  void OnJavascriptDisallowed() override;
++
++ private:
++  void HandleGetTorStatus(const base::ListValue& args);
++  void OnTorStatus(TorService::Status status);
++
++  base::WeakPtrFactory<DavidiumHomeHandler> weak_factory_{this};
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_HANDLER_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+@@ -0,0 +1,53 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++
++namespace davidium {
++
++HomeStatus ComputeHomeStatus(bool direct_mode,
++                             HomeTorRunState state,
++                             int bootstrap_percent) {
++  HomeStatus status;
++  if (direct_mode) {
++    status.kind = HomeStatusKind::kDirect;
++    return status;
++  }
++  switch (state) {
++    case HomeTorRunState::kFailed:
++      status.kind = HomeStatusKind::kFailed;
++      return status;
++    case HomeTorRunState::kRunning:
++      if (bootstrap_percent >= 100) {
++        status.kind = HomeStatusKind::kConnected;
++        return status;
++      }
++      break;
++    case HomeTorRunState::kStopped:
++    case HomeTorRunState::kStarting:
++      break;
++  }
++  status.kind = HomeStatusKind::kConnecting;
++  // Tor is not usable before 100, so never show more than 99.
++  status.percent = bootstrap_percent < 0    ? 0
++                   : bootstrap_percent > 99 ? 99
++                                            : bootstrap_percent;
++  return status;
++}
++
++const char* HomeStatusKindName(HomeStatusKind kind) {
++  switch (kind) {
++    case HomeStatusKind::kDirect:
++      return "direct";
++    case HomeStatusKind::kConnected:
++      return "connected";
++    case HomeStatusKind::kConnecting:
++      return "connecting";
++    case HomeStatusKind::kFailed:
++      return "failed";
++  }
++  return "connecting";
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+@@ -0,0 +1,56 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
++
++// What the davidium home page says about Tor. Plain C++ with no dependencies, so
++// it can be tested without building the browser. The inputs come from what the
++// browser already knows (TorService::Status and the direct-mode switch): the
++// page never probes the network.
++//
++// Tor Browser's about:tor shows no connection state of its own (it shows a
++// "your connection to Tor is not managed by Tor Browser" box only when Tor was
++// not started by the browser; browser/components/abouttor/content/aboutTor.js,
++// MessageArea). davidium starts Tor itself and says whether it is ready.
++
++namespace davidium {
++
++// Mirrors TorService::State (chrome/browser/davidium/tor_service.h).
++enum class HomeTorRunState {
++  kStopped,
++  kStarting,
++  kRunning,
++  kFailed,
++};
++
++enum class HomeStatusKind {
++  // Direct (no-Tor) mode: Tor is off.
++  kDirect,
++  // Tor is bootstrapped.
++  kConnected,
++  // Tor is starting or bootstrapping. See `HomeStatus::percent`.
++  kConnecting,
++  // Tor could not start, or died.
++  kFailed,
++};
++
++struct HomeStatus {
++  HomeStatusKind kind = HomeStatusKind::kConnecting;
++  // 0 to 99 for kConnecting, otherwise 0.
++  int percent = 0;
++};
++
++// `bootstrap_percent` is Tor's own "Bootstrapped N%" figure. Tor can be used
++// once it reached 100.
++HomeStatus ComputeHomeStatus(bool direct_mode,
++                             HomeTorRunState state,
++                             int bootstrap_percent);
++
++// The name the page's script uses for `kind`.
++const char* HomeStatusKindName(HomeStatusKind kind);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+@@ -0,0 +1,59 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++namespace {
++
++TEST(DavidiumHomeStatusTest, DirectModeAlwaysSaysTorIsOff) {
++  for (HomeTorRunState state :
++       {HomeTorRunState::kStopped, HomeTorRunState::kStarting,
++        HomeTorRunState::kRunning, HomeTorRunState::kFailed}) {
++    for (int percent : {0, 50, 100}) {
++      const HomeStatus status = ComputeHomeStatus(true, state, percent);
++      EXPECT_EQ(HomeStatusKind::kDirect, status.kind);
++      EXPECT_EQ(0, status.percent);
++    }
++  }
++}
++
++TEST(DavidiumHomeStatusTest, ConnectedOnlyWhenRunningAndBootstrapped) {
++  EXPECT_EQ(HomeStatusKind::kConnected,
++            ComputeHomeStatus(false, HomeTorRunState::kRunning, 100).kind);
++  EXPECT_EQ(HomeStatusKind::kConnecting,
++            ComputeHomeStatus(false, HomeTorRunState::kRunning, 99).kind);
++  // A stale 100% from the log does not count when Tor is starting again.
++  EXPECT_EQ(HomeStatusKind::kConnecting,
++            ComputeHomeStatus(false, HomeTorRunState::kStarting, 100).kind);
++  EXPECT_EQ(HomeStatusKind::kConnecting,
++            ComputeHomeStatus(false, HomeTorRunState::kStopped, 100).kind);
++}
++
++TEST(DavidiumHomeStatusTest, FailedWinsOverProgress) {
++  const HomeStatus status =
++      ComputeHomeStatus(false, HomeTorRunState::kFailed, 80);
++  EXPECT_EQ(HomeStatusKind::kFailed, status.kind);
++  EXPECT_EQ(0, status.percent);
++}
++
++TEST(DavidiumHomeStatusTest, ProgressIsClamped) {
++  EXPECT_EQ(45, ComputeHomeStatus(false, HomeTorRunState::kRunning, 45).percent);
++  EXPECT_EQ(0, ComputeHomeStatus(false, HomeTorRunState::kStarting, -3).percent);
++  EXPECT_EQ(99,
++            ComputeHomeStatus(false, HomeTorRunState::kStarting, 250).percent);
++  EXPECT_EQ(0, ComputeHomeStatus(false, HomeTorRunState::kRunning, 100).percent);
++}
++
++TEST(DavidiumHomeStatusTest, KindNames) {
++  EXPECT_STREQ("direct", HomeStatusKindName(HomeStatusKind::kDirect));
++  EXPECT_STREQ("connected", HomeStatusKindName(HomeStatusKind::kConnected));
++  EXPECT_STREQ("connecting", HomeStatusKindName(HomeStatusKind::kConnecting));
++  EXPECT_STREQ("failed", HomeStatusKindName(HomeStatusKind::kFailed));
++}
++
++}  // namespace
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.cc
+@@ -0,0 +1,106 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_ui.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/strings/strcat.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_assets.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_handler.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "ui/base/webui/web_ui_util.h"
++#include "ui/webui/webui_util.h"
++
++namespace davidium {
++
++namespace {
++
++bool ShouldHandleRequest(const std::string& path) {
++  return !GetHomePageAsset(path).empty();
++}
++
++void HandleRequest(const std::string& path,
++                   content::WebUIDataSource::GotDataCallback callback) {
++  // The mime type, and the replacement of $i18n{} in the HTML, follow from the
++  // URL (content/browser/webui/web_ui_url_loader_factory.cc).
++  std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++      std::string(GetHomePageAsset(path))));
++}
++
++}  // namespace
++
++DavidiumHomeUI::DavidiumHomeUI(content::WebUI* web_ui)
++    : content::WebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      web_ui->GetWebContents()->GetBrowserContext(),
++      chrome::kChromeUIDavidiumHomeHost);
++
++  // The page uses $i18n{textdirection} and $i18n{language}. The data source
++  // adds them (webui::SetLoadTimeDataDefaults) only after the request filter
++  // below has had its turn, and the first request for the page is answered by
++  // the filter, so they are added here. A missing key is a CHECK failure in
++  // ui::ReplaceTemplateExpressions. A test checks every key the page uses.
++  base::DictValue defaults;
++  webui::SetLoadTimeDataDefaults(g_browser_process->GetApplicationLocale(),
++                                 &defaults);
++  source->AddLocalizedStrings(defaults);
++
++  static constexpr webui::LocalizedString kStrings[] = {
++      {"title", IDS_DAVIDIUM_HOME_TITLE},
++      {"heading", IDS_DAVIDIUM_HOME_HEADING},
++      {"tagline", IDS_DAVIDIUM_HOME_TAGLINE},
++      {"searchPlaceholder", IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER},
++      {"searchLabel", IDS_DAVIDIUM_HOME_SEARCH_LABEL},
++      {"onionizeLabel", IDS_DAVIDIUM_HOME_ONIONIZE_LABEL},
++      {"onionizeTitle", IDS_DAVIDIUM_HOME_ONIONIZE_TITLE},
++      {"intro", IDS_DAVIDIUM_HOME_INTRO},
++  };
++  source->AddLocalizedStrings(kStrings);
++
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleRequest),
++                           base::BindRepeating(&HandleRequest));
++
++  // The page may load nothing but its own files, and may only send its search
++  // form to the two DuckDuckGo addresses. No remote image, font, script, style
++  // or connection is allowed, and no inline script. (Inline style is not
++  // allowed either: main.css is a file.) Trusted Types stay on.
++  using network::mojom::CSPDirectiveName;
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::DefaultSrc,
++                                        "default-src 'none';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::ScriptSrc,
++                                        "script-src 'self';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::StyleSrc,
++                                        "style-src 'self';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::ImgSrc,
++                                        "img-src 'self';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::ConnectSrc,
++                                        "connect-src 'none';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::FontSrc,
++                                        "font-src 'none';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::BaseURI,
++                                        "base-uri 'none';");
++  source->OverrideContentSecurityPolicy(
++      CSPDirectiveName::FormAction,
++      base::StrCat(
++          {"form-action ", kSearchOrigin, " ", kSearchOnionOrigin, ";"}));
++  webui::EnableTrustedTypesCSP(source);
++
++  web_ui->AddMessageHandler(std::make_unique<DavidiumHomeHandler>());
++}
++
++DavidiumHomeUI::~DavidiumHomeUI() = default;
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_ui.h b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_ui.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_UI_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_UI_H_
++
++#include "chrome/common/webui_url_constants.h"
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace davidium {
++
++class DavidiumHomeUI;
++
++class DavidiumHomeUIConfig
++    : public content::DefaultWebUIConfig<DavidiumHomeUI> {
++ public:
++  DavidiumHomeUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme,
++                           chrome::kChromeUIDavidiumHomeHost) {}
++};
++
++// chrome://davidium-home/: davidium's home page and new tab page, in place of
++// Tor Browser's about:tor. A search box (DuckDuckGo, with an "Onionize" toggle
++// for its onion site), the browser's name and logo, and whether Tor is on. The
++// page makes no network request by itself: every file is served from inside the
++// browser and its Content-Security-Policy allows nothing else.
++class DavidiumHomeUI : public content::WebUIController {
++ public:
++  explicit DavidiumHomeUI(content::WebUI* web_ui);
++  DavidiumHomeUI(const DavidiumHomeUI&) = delete;
++  DavidiumHomeUI& operator=(const DavidiumHomeUI&) = delete;
++  ~DavidiumHomeUI() override;
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_UI_H_
+diff --git a/chrome/common/webui_url_constants.h b/chrome/common/webui_url_constants.h
+--- a/chrome/common/webui_url_constants.h
++++ b/chrome/common/webui_url_constants.h
+@@ -120,6 +120,10 @@ inline constexpr char kChromeUIDataSharingInternalsHost[] =
+ inline constexpr char kChromeUIDefaultHost[] = "version";
+ inline constexpr char kChromeUIDelayedHangUIHost[] = "delayeduithreadhang";
+ inline constexpr char kChromeUIDeviceLogHost[] = "device-log";
++// davidium: the home page and new tab page
++// (chrome/browser/ui/webui/davidium_home).
++inline constexpr char kChromeUIDavidiumHomeHost[] = "davidium-home";
++inline constexpr char kChromeUIDavidiumHomeURL[] = "chrome://davidium-home/";
+ inline constexpr char kChromeUIDevToolsBlankPath[] = "blank";
+ inline constexpr char kChromeUIDevToolsBundledPath[] = "bundled";
+ inline constexpr char kChromeUIDevToolsCustomPath[] = "custom";
