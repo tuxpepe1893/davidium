@@ -1,0 +1,1512 @@
+# Tor Browser 16.0 default preferences where Chromium has an equivalent: DuckDuckGo default search engine, local new tab page as home page, no password leak checks, no Autofill AI, fixed Accept-Language en-US,en.
+diff --git a/chrome/browser/ui/browser_ui_prefs.cc b/chrome/browser/ui/browser_ui_prefs.cc
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -122,7 +122,10 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(prefs::kSessionRestoreInfoBarTimesShown, 0);
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ 
+-  registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, false,
++  // davidium: the home page is the local new tab page (chrome://newtab/). With
++  // DuckDuckGo as the default search engine that is the local third-party NTP
++  // (chrome://new-tab-page-third-party/), which makes no network requests.
++  registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
+                                 pref_registration_flags);
+   registry->RegisterBooleanPref(prefs::kShowHomeButton, true,
+                                 pref_registration_flags);
+diff --git a/components/autofill/core/common/autofill_prefs.cc b/components/autofill/core/common/autofill_prefs.cc
+--- a/components/autofill/core/common/autofill_prefs.cc
++++ b/components/autofill/core/common/autofill_prefs.cc
+@@ -47,20 +47,22 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(
+       kAutofillLastVersionDeduped, 0,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
++  // davidium: Autofill AI and payment extras are off (Tor Browser turns off
++  // form autofill, extensions.formautofill.*, and its AI features).
+   registry->RegisterBooleanPref(
+-      kAutofillAiIdentityEntitiesEnabled, true,
++      kAutofillAiIdentityEntitiesEnabled, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+-      kAutofillAiShoppingEntitiesEnabled, true,
++      kAutofillAiShoppingEntitiesEnabled, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterIntegerPref(
+       kAutofillAiLastVersionDeduped, 0,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+-      kAutofillAiPrivateInferenceOptInStatus, true,
++      kAutofillAiPrivateInferenceOptInStatus, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+-      kAutofillAiTravelEntitiesEnabled, true,
++      kAutofillAiTravelEntitiesEnabled, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_IOS)
+@@ -76,10 +78,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+       kAutofillCreditCardEnabled, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+-      kAutofillPaymentCvcStorage, true,
++      kAutofillPaymentCvcStorage, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+-      kAutofillPaymentCardBenefits, true,
++      kAutofillPaymentCardBenefits, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ 
+   registry->RegisterBooleanPref(
+diff --git a/components/language/core/browser/language_prefs.cc b/components/language/core/browser/language_prefs.cc
+--- a/components/language/core/browser/language_prefs.cc
++++ b/components/language/core/browser/language_prefs.cc
+@@ -29,8 +29,10 @@ namespace language {
+ 
+ void LanguagePrefs::RegisterProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+-  registry->RegisterStringPref(language::prefs::kAcceptLanguages,
+-                               l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES),
++  // davidium: always "en-US,en", whatever the UI language is, so that the
++  // Accept-Language header is the same for everyone (Tor Browser sends
++  // "en-US,en;q=0.5"). The settings page that edits it is hidden.
++  registry->RegisterStringPref(language::prefs::kAcceptLanguages, "en-US,en",
+                                user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ 
+   registry->RegisterStringPref(language::prefs::kSelectedLanguages,
+diff --git a/components/password_manager/core/browser/password_manager.cc b/components/password_manager/core/browser/password_manager.cc
+--- a/components/password_manager/core/browser/password_manager.cc
++++ b/components/password_manager/core/browser/password_manager.cc
+@@ -582,8 +582,10 @@ void PasswordManager::RegisterProfilePrefs(
+ #endif  // BUILDFLAG(IS_APPLE)
+   registry->RegisterListPref(prefs::kPasswordHashDataList,
+                              PrefRegistry::NO_REGISTRATION_FLAGS);
++  // davidium: off, as Tor Browser's signon.management.page.breach-alerts.enabled.
++  // Leak detection sends hashed credentials to a Google service.
+   registry->RegisterBooleanPref(
+-      prefs::kPasswordLeakDetectionEnabled, true,
++      prefs::kPasswordLeakDetectionEnabled, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+       prefs::kPasswordDismissCompromisedAlertEnabled, true,
+diff --git a/components/search_engines/template_url_prepopulate_data.cc b/components/search_engines/template_url_prepopulate_data.cc
+--- a/components/search_engines/template_url_prepopulate_data.cc
++++ b/components/search_engines/template_url_prepopulate_data.cc
+@@ -358,8 +358,11 @@ std::unique_ptr<TemplateURLData> GetPrepopulatedFallbackSearch(
+     PrefService& prefs,
+     const std::vector<raw_ptr<const PrepopulatedEngine>>&
+         regional_prepopulated_engines) {
++  // davidium: DuckDuckGo is the default search engine, as in Tor Browser. Every
++  // regional list in regional_settings.json starts with it, so the fallback to
++  // the first entry would give the same answer.
+   return FindPrepopulatedEngineInternal(prefs, regional_prepopulated_engines,
+-                                        google.id,
++                                        duckduckgo.id,
+                                         /*use_first_as_fallback=*/true);
+ }
+ 
+diff --git a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+--- a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
++++ b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+@@ -28,7 +28,7 @@
+     // existing data should get a new version. Otherwise, existing data may
+     // continue to be used and updates made here will not always appear.
+     // Also then run tools/search_engine_choice/generate_search_engine_icons.py.
+-    "kCurrentDataVersion": 215
++    "kCurrentDataVersion": 216
+   },
+ 
+   // The following engines are included in country lists and are added to the
+diff --git a/third_party/search_engines_data/resources/definitions/regional_settings.json b/third_party/search_engines_data/resources/definitions/regional_settings.json
+--- a/third_party/search_engines_data/resources/definitions/regional_settings.json
++++ b/third_party/search_engines_data/resources/definitions/regional_settings.json
+@@ -1,6 +1,10 @@
+ // Copyright 2025 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
++
++// davidium: "&duckduckgo" is the first entry of every list, which makes it the
++// default search engine (see GetPrepopulatedFallbackSearch). Tor Browser also
++// defaults to DuckDuckGo.
+ {
+   "aggregation": {
+     "export_items": false,
+@@ -132,63 +136,63 @@
+   "elements": {
+     "AE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&yandex_ru"
+       ]
+     },
+     "AF": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "AL": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&yep",
+-        "&duckduckgo",
+         "&bing"
+       ]
+     },
+     "AM": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "AO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "AR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "AT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&perplexity",
+         "&ecosia",
+         "&bing",
+@@ -198,45 +202,45 @@
+     },
+     "AU": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia"
+       ]
+     },
+     "AZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "BA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yep",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "BD": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "BE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia",
+         "&perplexity",
+         "&bing",
+@@ -246,19 +250,19 @@
+     },
+     "BF": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "BG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&yep",
+@@ -267,105 +271,106 @@
+     },
+     "BJ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "BO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "BR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "BY": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_by",
+         "&bing",
+-        "&brave",
+-        "&duckduckgo"
++        "&brave"
+       ]
+     },
+     "CA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia"
+       ]
+     },
+     "CD": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&you"
+       ]
+     },
+     "CG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CH": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia"
+       ]
+     },
+     "CI": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CL": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CM": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&baidu",
+         "&bing",
+         "&sogou",
+@@ -375,37 +380,37 @@
+     },
+     "CO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "CU": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&yandex_com"
+       ]
+     },
+     "CY": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&qwant",
+@@ -414,11 +419,11 @@
+     },
+     "CZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&seznam",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&privacywall"
+@@ -426,8 +431,8 @@
+     },
+     "DE": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&ecosia",
+         "&perplexity",
+@@ -438,9 +443,9 @@
+     },
+     "DK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&perplexity",
+         "&bing",
+         "&ecosia",
+@@ -450,36 +455,36 @@
+     },
+     "DO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "DZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "EC": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "EE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&perplexity",
+         "&ecosia",
+@@ -489,19 +494,19 @@
+     },
+     "EG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&yandex_com"
+       ]
+     },
+     "ES": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&yahoo_es",
+@@ -510,18 +515,18 @@
+     },
+     "ET": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "FI": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&perplexity",
+         "&bing",
+         "&ecosia",
+@@ -531,20 +536,20 @@
+     },
+     "FR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&ecosia",
+         "&perplexity",
+         "&qwant",
+-        "&duckduckgo",
+         "&bing",
+         "&yahoo_fr"
+       ]
+     },
+     "GB": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&bing",
+         "&ecosia"
+@@ -552,46 +557,46 @@
+     },
+     "GE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_com",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "GH": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "GM": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+-        "&duckduckgo",
+         "&brave",
+         "&ecosia"
+       ]
+     },
+     "GN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+-        "&duckduckgo",
+         "&brave",
+         "&ecosia"
+       ]
+     },
+     "GR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&yahoo_emea",
+         "&ecosia",
+@@ -600,15 +605,16 @@
+     },
+     "GT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "HK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&baidu",
+         "&brave",
+@@ -618,19 +624,19 @@
+     },
+     "HN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "HR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&yep",
+@@ -639,10 +645,10 @@
+     },
+     "HU": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&qwant",
+@@ -651,17 +657,17 @@
+     },
+     "ID": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&naver"
+       ]
+     },
+     "IE": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&perplexity",
+         "&bing",
+@@ -672,44 +678,44 @@
+     },
+     "IL": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&yandex_ru"
+       ]
+     },
+     "IN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&yahoo_in",
+-        "&duckduckgo"
++        "&yahoo_in"
+       ]
+     },
+     "IQ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "IR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "IS": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&bing",
+         "&perplexity",
+@@ -720,10 +726,10 @@
+     },
+     "IT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&yahoo_it",
+@@ -732,42 +738,43 @@
+     },
+     "JO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "JP": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yahoo_jp",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "KE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&you"
+       ]
+     },
+     "KG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "KH": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+@@ -777,6 +784,7 @@
+     },
+     "KR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&naver",
+         "&daum",
+@@ -786,15 +794,16 @@
+     },
+     "KZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_kz",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "LA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+@@ -804,17 +813,17 @@
+     },
+     "LB": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "LI": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&ecosia",
+         "&perplexity",
+@@ -825,18 +834,18 @@
+     },
+     "LK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "LT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&perplexity",
+         "&ecosia",
+@@ -846,9 +855,9 @@
+     },
+     "LU": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&perplexity",
+         "&bing",
+         "&ecosia",
+@@ -858,9 +867,9 @@
+     },
+     "LV": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&perplexity",
+         "&ecosia",
+@@ -870,78 +879,79 @@
+     },
+     "LY": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "MA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&you"
+       ]
+     },
+     "MD": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "ME": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yep",
+         "&brave",
+-        "&duckduckgo",
+         "&bing"
+       ]
+     },
+     "MG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "MK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yep",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "ML": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+-        "&duckduckgo",
+         "&brave",
+         "&ecosia"
+       ]
+     },
+     "MM": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&baidu",
+-        "&duckduckgo"
++        "&baidu"
+       ]
+     },
+     "MN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&naver",
+@@ -951,6 +961,7 @@
+     },
+     "MO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&baidu",
+         "&brave",
+@@ -960,11 +971,11 @@
+     },
+     "MT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+         "&perplexity",
+-        "&duckduckgo",
+         "&ecosia",
+         "&privacywall",
+         "&qwant"
+@@ -972,53 +983,53 @@
+     },
+     "MX": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "MY": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&baidu",
+-        "&duckduckgo"
++        "&baidu"
+       ]
+     },
+     "MZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&you",
+-        "&duckduckgo"
++        "&you"
+       ]
+     },
+     "NE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "NG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "NL": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&perplexity",
+         "&bing",
+@@ -1029,8 +1040,8 @@
+     },
+     "NO": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&bing",
+         "&perplexity",
+@@ -1041,55 +1052,55 @@
+     },
+     "NP": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "NZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia"
+       ]
+     },
+     "PE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "PH": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&naver"
+       ]
+     },
+     "PK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "PL": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&privacywall",
+@@ -1098,10 +1109,10 @@
+     },
+     "PT": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia",
+         "&qwant",
+@@ -1110,10 +1121,10 @@
+     },
+     "RO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&yahoo_emea",
+         "&ecosia",
+@@ -1122,44 +1133,44 @@
+     },
+     "RS": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&yep",
+-        "&duckduckgo",
+         "&bing"
+       ]
+     },
+     "RU": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+-        "&duckduckgo",
+         "&brave",
+         "&bing"
+       ]
+     },
+     "SA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "SD": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&ecosia"
+       ]
+     },
+     "SE": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&perplexity",
+         "&bing",
+@@ -1170,18 +1181,18 @@
+     },
+     "SG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&baidu",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "SI": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+-        "&duckduckgo",
+         "&bing",
+         "&perplexity",
+         "&ecosia",
+@@ -1191,10 +1202,10 @@
+     },
+     "SK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&perplexity",
+-        "&duckduckgo",
+         "&bing",
+         "&seznam",
+         "&ecosia",
+@@ -1203,105 +1214,106 @@
+     },
+     "SL": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&you",
+-        "&duckduckgo"
++        "&you"
+       ]
+     },
+     "SN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "SO": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "SV": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "TD": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "TG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "TH": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&naver",
+-        "&duckduckgo"
++        "&naver"
+       ]
+     },
+     "TJ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "TM": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&duckduckgo",
+         "&bing"
+       ]
+     },
+     "TN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "TR": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_tr",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "TW": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&baidu",
+@@ -1311,35 +1323,35 @@
+     },
+     "TZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "UA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "UG": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "US": {
+       "search_engines": [
+-        "&google",
+         "&duckduckgo",
++        "&google",
+         "&brave",
+         "&bing",
+         "&ecosia"
+@@ -1347,15 +1359,16 @@
+     },
+     "UY": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "UZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yandex_ru",
+         "&brave",
+@@ -1365,15 +1378,16 @@
+     },
+     "VE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&you",
+-        "&duckduckgo"
++        "&you"
+       ]
+     },
+     "VN": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&coccoc",
+         "&brave",
+@@ -1383,42 +1397,43 @@
+     },
+     "XK": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&yep",
+         "&brave",
+-        "&bing",
+-        "&duckduckgo"
++        "&bing"
+       ]
+     },
+     "YE": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "ZA": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&brave",
+         "&bing",
+-        "&duckduckgo",
+         "&ecosia"
+       ]
+     },
+     "ZW": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&brave",
+-        "&you",
+-        "&duckduckgo"
++        "&you"
+       ]
+     },
+     "ZZ": {
+       "search_engines": [
++        "&duckduckgo",
+         "&google",
+         "&bing",
+         "&yahoo"

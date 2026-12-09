@@ -31,7 +31,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,28 @@
 +# Copyright 2026 The davidium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -53,8 +53,11 @@ new file mode 100644
 +  sources = [ "exit_country_unittest.cc" ]
 +  deps = [
 +    ":exit_country",
-+    "//base/test:run_all_unittests",
 +    "//testing/gtest",
++
++    # Not //base/test:run_all_unittests: it needs the test fonts, which the
++    # Chromium release tarball davidium builds from does not contain.
++    "//testing/gtest:gtest_main",
 +  ]
 +}
 diff --git a/chrome/browser/davidium/circuit_isolation.cc b/chrome/browser/davidium/circuit_isolation.cc

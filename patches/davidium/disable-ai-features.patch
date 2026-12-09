@@ -1,0 +1,46 @@
+# Switch off Google AI integrations: the AI mode eligibility request (issue #11) and the Gemini in Chrome component extension (issue #10).
+diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -587,10 +587,8 @@ void ComponentLoader::AddNewTabPageExtension() {
+ }
+ 
+ void ComponentLoader::AddGlicExtension() {
+-  if (IsApiGlicPrivateEnabled()) {
+-    Add(IDR_GLIC_EXTENSION_MANIFEST,
+-        base::FilePath(FILE_PATH_LITERAL("glic_extension")));
+-  }
++  // davidium: never register the "Gemini in Chrome" (Glic) component extension
++  // (id admccjkmockfdflocgggjfgdacdodkdf); see issue #10.
+ }
+ 
+ void ComponentLoader::AddContextualTasksExtension() {
+diff --git a/components/omnibox/browser/aim_eligibility_service.cc b/components/omnibox/browser/aim_eligibility_service.cc
+--- a/components/omnibox/browser/aim_eligibility_service.cc
++++ b/components/omnibox/browser/aim_eligibility_service.cc
+@@ -1111,6 +1111,11 @@ void AimEligibilityService::ScheduleServerEligibilityRequest(
+ void AimEligibilityService::StartServerEligibilityRequest(
+     RequestSource request_source,
+     const std::string& locale) {
++  // davidium: never contact Google's AI mode service (issue #11). This also
++  // covers callers that do not go through the constructor's startup check.
++  if (!base::FeatureList::IsEnabled(omnibox::kAimEnabled)) {
++    return;
++  }
+   if (IsManualOverrideActive() && request_source != RequestSource::kUser) {
+     return;
+   }
+diff --git a/components/omnibox/browser/aim_eligibility_service_features.cc b/components/omnibox/browser/aim_eligibility_service_features.cc
+--- a/components/omnibox/browser/aim_eligibility_service_features.cc
++++ b/components/omnibox/browser/aim_eligibility_service_features.cc
+@@ -8,7 +8,9 @@
+ 
+ namespace omnibox {
+ 
+-BASE_FEATURE(kAimEnabled, base::FEATURE_ENABLED_BY_DEFAULT);
++// davidium: off. The AI mode eligibility service asks Google's servers
++// (/async/folae?...&udm=50) at startup and later; see issue #11.
++BASE_FEATURE(kAimEnabled, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kAimServerEligibilityEnabled, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
