@@ -446,6 +446,29 @@ bundled components is added by patches/davidium/credits.patch
      js/src/builtin/Date.cpp
      extensions/spellcheck/locales/en-US/hunspell/ (en-US.aff, en-US.dic;
        the dictionary davidium ships is Chromium's, section 6.6)
+   The patches of wave 5B-4a (tor-bootstrap-events, tor-bootstrap-monitor,
+   moat-protocol, moat-client, moat-ui and tor-browser-parity-9-*) cite
+   these further files of the same branch. They were found on 2026-12-09
+   by reading the added lines of those patches:
+     toolkit/modules/ (Moat.sys.mjs, DomainFrontedRequests.sys.mjs,
+       BridgeDB.sys.mjs, TorConnect.sys.mjs, TorBootstrapRequest.sys.mjs;
+       TorSettings.sys.mjs and TorStrings.sys.mjs as above)
+     toolkit/components/tor-launcher/ (TorProvider.sys.mjs and
+       TorControlPort.sys.mjs, as above)
+     browser/components/torpreferences/ (config/connection.mjs,
+       content/requestBridgeDialog.js, content/requestBridgeDialog.xhtml)
+     browser/app/profile/000-tor-browser.js (the Moat address and the meek
+       targets, lines 145 and 146), 001-base-profile.js and firefox.js, as
+       above
+     dom/manifest/ManifestObtainer.sys.mjs
+     dom/security/ReferrerInfo.cpp and modules/libpref/init/
+       StaticPrefList.yaml, as above
+     toolkit/locales/en-US/toolkit/global/tor-browser.ftl (the strings of
+       item m)
+   and, outside the branch, tor-browser-build (tag tbb-16.0.4-build2,
+   projects/moat-settings and projects/tor-expert-bundle/pt_config.json),
+   rdsys (doc/moat.md, read only) and rdsys-admin (conf/circumvention.json,
+   item n).
    Read but not copied: toolkit/components/antitracking/StripOnShareLists/
    LGPL/StripOnShareLGPL.json (LGPL; it is left out, see item f).
    A patch that cites another file should be added here when it lands.
@@ -602,6 +625,63 @@ bundled components is added by patches/davidium/credits.patch
        words that any English interface for the same features would use, and
        they are not counted as copied text. If anyone does count them, they
        are MPL-2.0 like the rest.
+    m. "Request bridges" strings (moat-ui.patch). Nineteen of the 27 new
+       messages in chrome/app/settings_strings.grdp have the English text of
+       strings of toolkit/locales/en-US/toolkit/global/tor-browser.ftl, with
+       the product name { -brand-short-name } replaced by "davidium", and
+       are MPL-2.0: IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_REQUESTED
+       (tor-bridges-source-requested, "Requested from Tor"),
+       IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE and _FIND_MORE_DESC (label and
+       description of tor-bridges-find-more-group),
+       IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_FROM_BROWSER and
+       _REQUEST_BUTTON (tor-bridges-request-from-browser2 and
+       tor-bridges-request-button2), IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_
+       LABEL and _LINK, _WEB_LABEL and _WEB_LINK, _EMAIL_LABEL and _EMAIL_TEXT
+       (label and description of tor-bridges-source-telegram-link, -web-link
+       and -email-link, with @GetBridgesBot, https://bridges.torproject.org
+       and bridges@torproject.org in place of the placeables),
+       IDS_SETTINGS_DAVIDIUM_MOAT_TITLE, _WAIT, _SOLVE, _CAPTCHA_INPUT and
+       _CAPTCHA_FAILED (request-bridge-dialog-title, -top-wait, -top-solve,
+       -captcha-input and -captcha-failed) and IDS_SETTINGS_DAVIDIUM_MOAT_
+       BUTTON_CONNECT, _BUTTON_SUBMIT and _BUTTON_ACCEPT
+       (bridge-dialog-button-connect2, -submit2 and -accept2). The desc
+       attribute of each message names its source and the license. The
+       other eight (the notice that the request leaves Tor, the new-CAPTCHA
+       button, the image description, and the failed, unavailable, try
+       again, busy and save-failed texts) are davidium's own. The strings
+       were compared with tor-browser.ftl of the branch on 2026-12-09.
+       The image of the bridge bot that Tor Browser shows next to these
+       rows is not copied.
+    n. Moat protocol constants and data (moat-protocol.patch,
+       moat-client.patch). The code is davidium's own re-implementation
+       (BSD-3-Clause) of toolkit/modules/Moat.sys.mjs, BridgeDB.sys.mjs and
+       DomainFrontedRequests.sys.mjs and of browser/components/torpreferences/
+       (connection.mjs, requestBridgeDialog.js and .xhtml); no code of them is
+       copied. What is taken are constants and facts: the service address
+       https://bridges.torproject.org/moat and the meek targets
+       https://1723079976.rsc.cdn77.org|cdn.zk.mk+www.cdn77.com (the prefs
+       extensions.torlauncher.moat_service and extensions.torlauncher.
+       bridgedb_targets in browser/app/profile/000-tor-browser.js, lines 146
+       and 145), the names of the procedures (fetch, check,
+       circumvention/settings, circumvention/defaults), the content type
+       application/vnd.api+json, the transport name obfs4 that the CAPTCHA
+       asks for, the shape of the JSON bodies and answers, and how the meek
+       user name and password are made. Both addresses are in
+       chrome/browser/davidium/moat_json.h in one table. rdsys doc/moat.md
+       (rdsys, BSD-3-Clause, Copyright (c) 2021-2022 The Tor Project, Inc.)
+       was read to describe the answers; nothing of it is copied.
+       The list of regions in kMoatCountries (moat_json.h) is the eight
+       country codes by, cn, eg, hk, ir, mm, ru and tm. They are the keys of
+       conf/circumvention.json of rdsys-admin at commit
+       691bae90012b4fea3b8992ba47152aee36871503, which tor-browser-build
+       (projects/moat-settings, tag tbb-16.0.4-build2) uses to make Tor
+       Browser's moat_countries.json (toolkit/content/
+       moat_countries_dev_build.json is the development copy). The repository
+       https://gitlab.torproject.org/tpo/anti-censorship/rdsys-admin has a
+       3-clause BSD license (Copyright (c) 2020-2026, The Tor Project, Inc.,
+       read at that commit on 2026-12-09). Only the codes are used, as a
+       constant array; no file of it is bundled, and no code of the patches
+       of wave 5B-4a reads the array.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
@@ -1156,6 +1236,15 @@ ship with it.
        taken to be under it; the Tor Project has not said so for this file
        alone. davidium does not change it and reads it
        (patches/davidium/tor-connection.patch, tor_pt_config.cc).
+    e. Use by the browser itself (patches/davidium/moat-client.patch,
+       chrome/browser/davidium/moat_pt.cc). The "Request bridges" dialog
+       starts lyrebird (item a) as a separate process, with the meek_lite
+       line of pt_config.json, when Tor is not connected and the user has
+       clicked OK on the notice (docs/design.md says when). It is the same
+       lyrebird that Tor uses, from the same files: no program is added,
+       and the plain build output, which has none, cannot make that
+       request. The behaviour follows toolkit/modules/
+       DomainFrontedRequests.sys.mjs of Tor Browser (section 5, item n).
 
 
 6.6 en-US spell-check dictionary (Flatpak and Docker image)
