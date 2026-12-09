@@ -176,7 +176,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  // Switch that makes the proxy of the command line the only one (see
  // components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
-@@ -280,6 +287,92 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -280,6 +287,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterStringPref(kExitModePref, kExitModeRandom);
    registry->RegisterStringPref(kLegacyHostCountryPref, std::string());
    registry->RegisterTimePref(kLegacyHostCountryCheckedPref, base::Time());
@@ -218,33 +218,26 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 +  settings.firewall.enabled = local_state->GetBoolean(kFirewallEnabledPref);
 +  settings.firewall.allowed_ports = local_state->GetString(kFirewallPortsPref);
 +
-+  // Like Tor Browser (TorSettings.sys.mjs, #loadFromPrefs): a group that does
-+  // not pass the checks is replaced by its defaults, which is "off". Values
-+  // can only be wrong if Local State was edited by hand.
-+  const ValidationResult result = NormalizeConnectionSettings(&settings);
++  // Tor Browser (TorSettings.sys.mjs, #loadFromPrefs) replaces a group that
++  // does not pass the checks by its defaults, which is "off". Here that would
++  // start Tor without the bridges or the proxy the user turned on, so it
++  // connects directly. Instead the stored values are kept as they are and
++  // marked invalid: TorService does not start Tor with them (it fails closed),
++  // and the settings page shows them so that they can be fixed or turned off.
++  // A group that is off is reset by the normalization and is never an error.
++  // Values can only be wrong if Local State was edited by hand, damaged, or
++  // written by a release with other rules.
++  TorConnectionSettings normalized = settings;
++  const ValidationResult result = NormalizeConnectionSettings(&normalized);
 +  if (result.ok()) {
-+    return settings;
++    return normalized;
 +  }
 +  for (const ConnectionError error : result.errors) {
 +    LOG(WARNING) << "davidium: the stored Tor connection settings are not "
 +                 << "valid (" << ConnectionErrorName(error)
-+                 << "), the group is switched off";
-+    switch (error) {
-+      case ConnectionError::kBridgeLines:
-+      case ConnectionError::kBridgeType:
-+        settings.bridges = BridgeSettings();
-+        break;
-+      case ConnectionError::kProxyType:
-+      case ConnectionError::kProxyAddress:
-+      case ConnectionError::kProxyPort:
-+      case ConnectionError::kProxyCredentials:
-+        settings.proxy = ProxySettings();
-+        break;
-+      case ConnectionError::kFirewallPorts:
-+        settings.firewall = FirewallSettings();
-+        break;
-+    }
++                 << "), Tor is not started until they are fixed or turned off";
 +  }
++  settings.invalid = true;
 +  return settings;
 +}
 +
@@ -269,7 +262,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -293,6 +386,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -293,6 +379,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitch("no-proxy-server");
      // The lock below only makes sense with the Tor proxy.
      command_line->RemoveSwitch(kLockProxySwitch);
@@ -286,7 +279,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -405,6 +508,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -405,6 +501,7 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -294,7 +287,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    const bool direct = IsDirectMode(*command_line);
    if (direct) {
      // The one line that says so. Logged at WARNING so it is not filtered out.
-@@ -434,9 +538,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+@@ -434,9 +531,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
            : kSecurityLevelSafest;
    if (level >= kSecurityLevelSafer) {
      // Tor Browser turns off the JIT and native regexps at Safer and Safest
@@ -359,13 +352,16 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
  // Security levels, matching Tor Browser's Standard, Safer and Safest.
  inline constexpr int kSecurityLevelSafe = 0;
  inline constexpr int kSecurityLevelSafer = 1;
-@@ -68,6 +97,15 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
+@@ -68,6 +97,18 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
  
-+// Reads the connection settings from Local State. Like Tor Browser
-+// (TorSettings.sys.mjs, #loadFromPrefs), a group whose stored values are not
-+// valid gets its defaults, which is "off".
++// Reads the connection settings from Local State. Unlike Tor Browser
++// (TorSettings.sys.mjs, #loadFromPrefs), which resets a group that is not valid
++// to "off", values that are not valid are returned as stored with `invalid`
++// set: Tor then does not start (TorService fails closed) until the user fixes
++// or turns off the group on chrome://settings/system. Turning a bridge or proxy
++// group off by itself would send the user's traffic where they did not want it.
 +TorConnectionSettings ReadConnectionSettings(PrefService* local_state);
 +
 +// Stores `settings`, which must have passed NormalizeConnectionSettings().
@@ -937,7 +933,7 @@ new file mode 100644
 +    std::string* torrc) {
 +  // Do not trust the caller: write nothing that has not been checked.
 +  TorConnectionSettings checked = settings;
-+  if (!NormalizeConnectionSettings(&checked).ok()) {
++  if (settings.invalid || !NormalizeConnectionSettings(&checked).ok()) {
 +    return TorrcResult::kInvalid;
 +  }
 +
@@ -1017,7 +1013,7 @@ diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/da
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_connection_config.h
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,219 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1110,6 +1106,13 @@ new file mode 100644
 +  BridgeSettings bridges;
 +  ProxySettings proxy;
 +  FirewallSettings firewall;
++  // Set when these settings were read from storage and did not pass
++  // NormalizeConnectionSettings(). The values are then what is stored, not
++  // changed, so that the user can see and fix them. They must never be used to
++  // start Tor: a group that was on would otherwise be silently off, which for
++  // bridges or a proxy means a direct connection. BuildConnectionTorrc()
++  // returns kInvalid for them.
++  bool invalid = false;
 +};
 +
 +// What was wrong with a setting. The names are what the settings page gets.
@@ -1194,8 +1197,8 @@ new file mode 100644
 +  // with UseBridges and no Bridge, and starting it without bridges would
 +  // connect directly, which is what the user turned bridges on to avoid.
 +  kNoBridges,
-+  // `settings` did not pass NormalizeConnectionSettings(), or a value cannot
-+  // be written.
++  // `settings` did not pass NormalizeConnectionSettings() (or is marked
++  // `invalid`), or a value cannot be written.
 +  kInvalid,
 +};
 +
@@ -1234,7 +1237,7 @@ diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_connection_config_unittest.cc
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,570 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1756,6 +1759,54 @@ new file mode 100644
 +            BuildConnectionTorrc(settings, {}, {}, &torrc));
 +}
 +
++
++// Stored settings that fail the checks are kept with `invalid` set (see
++// ReadConnectionSettings). They must never make a torrc, even though the
++// group that is on (bridges, proxy) would simply have been dropped by a
++// normalization: Tor would then start without it and connect directly.
++TEST(DavidiumConnectionTorrcTest, InvalidStoredSettingsNeverMakeATorrc) {
++  TorConnectionSettings stored;
++  stored.bridges.enabled = true;
++  stored.bridges.source = kBridgeSourceCustom;
++  stored.bridges.custom_lines = "this is not a bridge line";
++  stored.proxy.enabled = true;
++  stored.proxy.type = kProxyTypeSocks5;
++  stored.proxy.address = "127.0.0.1";
++  stored.proxy.port = 1080;
++  stored.invalid = true;
++  std::string torrc = "unchanged";
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(stored, {kObfs4Line}, {}, &torrc));
++  EXPECT_EQ("unchanged", torrc);
++
++  // The flag alone is enough, even if every value looks fine.
++  TorConnectionSettings flagged;
++  flagged.proxy.enabled = true;
++  flagged.proxy.type = kProxyTypeSocks5;
++  flagged.proxy.address = "127.0.0.1";
++  flagged.proxy.port = 1080;
++  EXPECT_EQ(TorrcResult::kOk, BuildConnectionTorrc(flagged, {}, {}, &torrc));
++  flagged.invalid = true;
++  torrc = "unchanged";
++  EXPECT_EQ(TorrcResult::kInvalid,
++            BuildConnectionTorrc(flagged, {}, {}, &torrc));
++  EXPECT_EQ("unchanged", torrc);
++}
++
++// A bridge setting that is on and not valid is an error, not "off".
++TEST(DavidiumConnectionNormalizeTest, EnabledInvalidGroupsAreErrors) {
++  TorConnectionSettings stored;
++  stored.bridges.enabled = true;
++  stored.bridges.source = kBridgeSourceCustom;
++  stored.bridges.custom_lines = "nonsense";
++  TorConnectionSettings normalized = stored;
++  const ValidationResult result = NormalizeConnectionSettings(&normalized);
++  EXPECT_FALSE(result.ok());
++  // The stored copy is untouched, so that the page can show it.
++  EXPECT_TRUE(stored.bridges.enabled);
++  EXPECT_EQ("nonsense", stored.bridges.custom_lines);
++}
++
 +}  // namespace davidium
 diff --git a/chrome/browser/davidium/tor_pt_config.cc b/chrome/browser/davidium/tor_pt_config.cc
 new file mode 100644
@@ -2069,7 +2120,37 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
  void TorService::NewCircuits(base::OnceCallback<void(bool)> callback) {
    if (!started_) {
      if (callback) {
-@@ -383,6 +394,87 @@ void TorService::OnProbed(Status base_status,
+@@ -206,6 +217,7 @@ void TorService::Stop() {
+   }
+   state_ = State::kStopped;
+   DeleteLog();
++  DeleteTorrc();
+ }
+ 
+ void TorService::DeleteLog() {
+@@ -225,6 +237,21 @@ void TorService::DeleteLog() {
+                      log_path));
+ }
+ 
++void TorService::DeleteTorrc() {
++  // The torrc can hold a proxy password and bridge lines in plain text. Tor
++  // has read it when it starts; it is not needed afterwards, so it is not left
++  // on disk after exit. A run that is killed leaves it, and the next start
++  // replaces it (LaunchBlocking).
++  if (config_.work_dir.empty()) {
++    return;
++  }
++  base::ThreadPool::PostTask(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
++      base::BindOnce([](const base::FilePath& path) { base::DeleteFile(path); },
++                     config_.work_dir.AppendASCII("torrc")));
++}
++
+ void TorService::Launch(base::Process previous) {
+   busy_ = true;
+   state_ = State::kStarting;
+@@ -383,6 +410,94 @@ void TorService::OnProbed(Status base_status,
  
  namespace {
  
@@ -2086,6 +2167,13 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +std::string BuildTorrcForLaunch(const TorService::Config& config,
 +                                std::string* torrc) {
 +  const TorConnectionSettings& settings = config.connection;
++  if (settings.invalid) {
++    // Stored values that do not pass the checks (see ReadConnectionSettings).
++    // Starting Tor without them could mean no bridges or no proxy, so Tor is
++    // not started at all.
++    return "The Tor connection settings are not valid. Fix or turn them off "
++           "in chrome://settings/system";
++  }
 +  std::vector<std::string> builtin_bridges;
 +  std::vector<std::string> transport_plugins;
 +
@@ -2157,7 +2245,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
  TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
                                          base::Process previous) {
    TorService::LaunchResult result;
-@@ -408,12 +500,27 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+@@ -408,12 +523,27 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
    base::SetPosixFilePermissions(data_dir, base::FILE_PERMISSION_USER_MASK);
  #endif
  
@@ -2190,7 +2278,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
      result.error = "Could not write " + torrc.AsUTF8Unsafe();
      return result;
    }
-@@ -450,14 +557,20 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+@@ -450,14 +580,20 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
    command_line.AppendArg("-f");
    command_line.AppendArgPath(torrc);
    // Same SOCKS port flags as Tor Browser's default
@@ -2214,7 +2302,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    // Tor Browser's torrc-defaults (tor-browser-build,
    // projects/tor-expert-bundle/torrc-defaults): never start dormant. The
    // browser starts Tor because the user opened it.
-@@ -495,6 +608,11 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+@@ -495,6 +631,11 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
    command_line.AppendArg(base::NumberToString(base::GetCurrentProcId()));
  
    base::LaunchOptions options;
@@ -2261,6 +2349,15 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    // Asks the process to exit. Safe to call more than once.
    void Stop();
  
+@@ -113,6 +124,8 @@ class TorService {
+   void Launch(base::Process previous);
+   // Deletes Tor's log file (on a thread pool). Called when Tor is stopped.
+   void DeleteLog();
++  // Deletes the torrc (it can hold a proxy password), likewise.
++  void DeleteTorrc();
+   void OnLaunched(LaunchResult result);
+   void OnNewnymDone(base::OnceCallback<void(bool)> callback, bool success);
+   void RestartForNewCircuits(base::OnceCallback<void(bool)> callback);
 diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
 --- a/chrome/browser/resources/settings/system_page/system_page.css
 +++ b/chrome/browser/resources/settings/system_page/system_page.css
@@ -2286,7 +2383,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chr
 diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.html.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
-@@ -79,6 +79,190 @@ export function getHtml(this: SettingsSystemPageElement) {
+@@ -79,6 +79,192 @@ export function getHtml(this: SettingsSystemPageElement) {
        `)}
      </select>
    </div>
@@ -2340,6 +2437,8 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +            aria-label="$i18n{davidiumBridgeTypeLabel}"
 +            ?disabled="${this.davidiumConnectionDisabled_()}"
 +            @change="${this.onDavidiumBridgeTypeChange_}">
++          <!-- The identifiers are the names of the transports (proper
++               names), so they are shown as they are. -->
 +          ${this.davidiumConnection_.builtinTypes.map(type => html`
 +            <option value="${type}"
 +                ?selected="${this.davidiumConnection_?.bridges.builtinType === type}">

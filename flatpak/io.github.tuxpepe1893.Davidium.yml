@@ -137,6 +137,9 @@ modules:
   # sha256sums-signed-build.txt in
   # https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/ and were checked
   # against the downloaded files. Keep them in step with the Dockerfile.
+  # conjure-client contains an LGPL-3.0 library (github.com/sergeyfrolov/bsbuffer) and lyrebird
+  # has Apache-2.0 components; both are separate programs that the browser starts, and their
+  # license texts are installed below. NOTICE must say so.
   # The browser looks for tor/pluggable_transports/ next to tor/tor, and starts tor with
   # the tor/ directory as its working directory (chrome/browser/davidium/tor_service.cc).
   - name: tor-pluggable-transports

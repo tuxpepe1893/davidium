@@ -123,6 +123,9 @@ RUN curl -fsSL "https://dist.torproject.org/tor-${TOR_VERSION}.tar.gz" -o /tmp/t
  && install -Dm644 LICENSE /out/licenses/tor-LICENSE.txt \
  && rm -rf /tmp/tor /tmp/tor.tar.gz
 
+# License notes for NOTICE: conjure-client contains an LGPL-3.0 library (github.com/sergeyfrolov/bsbuffer,
+# see conjure-client-LICENSES.txt) and lyrebird has Apache-2.0 components. Both are separate programs
+# that the browser starts, not linked into it. Their license texts are installed below.
 # The browser looks for the transports at tor/pluggable_transports/ next to tor/tor, and starts
 # tor with that tor/ directory as its working directory (chrome/browser/davidium/tor_service.cc).
 RUN case "$(dpkg --print-architecture)" in \
