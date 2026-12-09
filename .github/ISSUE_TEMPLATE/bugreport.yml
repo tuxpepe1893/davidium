@@ -1,101 +1,98 @@
-name: Bug Report
-description: Report a bug building or running ungoogled-chromium
-labels: ["bug"]
+name: Bug report
+description: Report a bug in building or running davidium
 body:
   - type: markdown
     attributes:
       value: |
-        Before submitting this issue, please confirm if you should submit it to a [platform-specific issue tracker instead](https://github.com/ungoogled-software/ungoogled-chromium/blob/master/SUPPORT.md#platform-specific-support)
+        Thanks for reporting a bug. Please search the existing issues first.
 
-        Otherwise, your issue may not be noticed. In addition, please read through the [SUPPORT.md](https://github.com/ungoogled-software/ungoogled-chromium/blob/master/SUPPORT.md) first
-  - type: dropdown
-    id: os
-    attributes:
-      label: OS/Platform
-      description: OS/Platform you are running ungoogled-chromium on
-      options:
-          - Android
-          - Arch Linux
-          - Debian, Ubuntu, and derivatives
-          - Fedora and CentOS
-          - Gentoo
-          - GNU Guix
-          - macOS
-          - NixOS
-          - Other Linux (please specify)
-          - Portable Linux
-          - Slackware
-          - Windows
-    validations:
-        required: true
-  - type: dropdown
-    id: install
-    attributes:
-      label: Installed
-      description: How was ungoogled-chromium installed on your OS/Platform
-      options:
-          - Compiled from source
-          - OS/Platform's package manager
-          - Flatpak
-          - https://ungoogled-software.github.io/ungoogled-chromium-binaries/
-          - Other (please use 'Additional context' field below to mention how exactly)
-    validations:
-        required: true
+        **Security problems** (anything that can leak your IP address, DNS lookups or identity outside Tor, or that breaks the sandbox) do not belong here. Report them privately through [GitHub private vulnerability reporting](https://github.com/tuxpepe1893/davidium/security/advisories/new).
   - type: input
     id: version
     attributes:
-      label: Version
-      description: ungoogled-chromium version. Could be copied from chrome://settings/help
+      label: davidium version
+      description: The davidium and Chromium version (open chrome://version), or the commit you built from.
     validations:
       required: true
-  - type: checkboxes
+  - type: dropdown
+    id: how
     attributes:
-      label: Have you tested that this is not an upstream issue or an issue with your configuration?
+      label: How did you run davidium?
       options:
-        - label: I have tried reproducing this issue in Chrome and it could not be reproduced there
-        - label: I have tried reproducing this issue in vanilla Chromium and it could not be reproduced there
-        - label: I have tried reproducing this issue in ungoogled-chromium with a new and empty profile using `--user-data-dir` command line argument and it could not be reproduced there
+        - Flatpak
+        - Docker image
+        - My own build from source
+        - Other (please say how in "Additional context")
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network mode
+      description: Tor is the default. Direct (no-Tor) mode only exists if you turned it on with `--davidium-no-tor` or `DAVIDIUM_TOR=0`.
+      options:
+        - Tor (default)
+        - Direct (no-Tor) mode
+    validations:
+      required: true
+  - type: dropdown
+    id: security_level
+    attributes:
+      label: Security level
+      description: The level chosen in the davidium settings.
+      options:
+        - Standard
+        - Safer
+        - Safest
+        - I did not change it
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and CPU
+      description: For example Fedora 44 on x86_64, or Ubuntu 24.04 on arm64.
+    validations:
+      required: true
   - type: input
     id: description
     attributes:
-      label: Description
-      description: A clear and concise description (in one line) of what the bug is
+      label: Summary
+      description: One line that says what the bug is.
     validations:
       required: true
   - type: textarea
     id: repro
     attributes:
-      label: How to Reproduce?
-      description: Steps to reproduce the behaviour
+      label: Steps to reproduce
       placeholder: |
         1. Go to '...'
-        2. Click on '....'
-        3. Scroll down to '....'
-        4. See error
-    validations:
-      required: true
-  - type: textarea
-    id: actual
-    attributes:
-      label: Actual behaviour
-      description: A clear and concise description of what happens
+        2. Click on '...'
+        3. See the error
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected behaviour
-      description: A clear and concise description of what you expected to happen
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happens instead.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
       label: Relevant log output
-      description: Please copy and paste any relevant log output. This will be automatically formatted into code, so no need for backticks.
+      description: Paste log output here. It is formatted as code. Remove anything private first.
       render: sh
   - type: textarea
     id: additional
     attributes:
       label: Additional context
-      description: Add any other context about the problem here. If applicable, add screenshots to help explain your problem.
+      description: Anything else that helps, such as screenshots or whether a new, empty profile behaves the same.

@@ -1,47 +1,43 @@
 name: Feature request
-description: Suggest an idea
-labels: ["enhancement", "help wanted"]
+description: Suggest an idea for davidium
 body:
   - type: markdown
     attributes:
       value: |
-        Before submitting this feature request, please confirm if you should submit it to a [platform-specific issue tracker instead](https://github.com/ungoogled-software/ungoogled-chromium/blob/master/SUPPORT.md#platform-specific-support)
-
-        Otherwise, your issue may not be noticed. In addition, please read through the [SUPPORT.md](https://github.com/ungoogled-software/ungoogled-chromium/blob/master/SUPPORT.md) first
+        Thanks for the idea. davidium sends all traffic through Tor, so a request that opens a path outside Tor cannot be accepted. Please search the existing issues first.
   - type: input
     id: description
     attributes:
-      label: Description
-      description: A clear and concise description (in one line) of what your suggestion is
+      label: Summary
+      description: One line that says what you suggest.
     validations:
       required: true
-  - type: checkboxes
-    attributes:
-      label: Who's implementing?
-      options:
-        - label: I'm willing to implement this feature myself
   - type: textarea
     id: prob
     attributes:
       label: The problem
-      description: Please describe the problem you are solving or new feature you're suggesting
-      placeholder: I'm always frustrated when [...] happens
+      description: The problem you want to solve, or the behaviour you want to add.
+      placeholder: I am always frustrated when [...] happens
     validations:
       required: true
   - type: textarea
     id: sol
     attributes:
-      label: Possible solutions
-      description: Please describe possible solution(-s) to The Problem
+      label: Possible solution
+      description: How it could work. If it changes privacy behaviour, say how it affects the Tor Browser comparison or fingerprinting.
     validations:
       required: true
   - type: textarea
     id: alt
     attributes:
       label: Alternatives
-      description: Please describe alternatives you've considered, if any
+      description: Alternatives you have considered, if any.
+  - type: checkboxes
+    attributes:
+      label: Who is implementing?
+      options:
+        - label: I am willing to implement this myself and open a pull request
   - type: textarea
     id: additional
     attributes:
       label: Additional context
-      description: Add any other context about the feature request here

@@ -1,0 +1,35 @@
+# Settings security level descriptions in Tor Browser's wording, limited to what davidium implements.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -3875,7 +3875,12 @@
+       <message name="IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_MULTIPLE_SOURCES_LABEL" desc="Non-interactive label that describes when Chrome's proxy settings are overwritten by multiple sources. This is used in place of the above IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL or IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL labels in cases where both an enterprise policy or extension are applying settings at the same time.">
+         Browser proxy settings are controlled by multiple sources
+       </message>
+-      <!-- davidium: security level and Tor controls on the System page. -->
++      <!-- davidium: security level and Tor controls on the System page.
++           The level descriptions follow Tor Browser's wording (toolkit/locales/en-US/toolkit/global/base-browser.ftl,
++           security-level-summary-* and security-level-preferences-bullet-*, branch tor-browser-153.9.0esr-16.0-1)
++           and list only what davidium does: V8 jitless mode (davidium.cc AppendRendererSwitches), Blink's MathML (Safer,
++           Safest) and SVG (Safest) switches (core/svg/davidium_policy.cc), and the NoScript capability tables
++           (docker/components/noscript-davidium-security-level.patch). -->
+       <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_LABEL" desc="Label for the drop-down that selects the security level (Standard, Safer or Safest).">
+         Security level
+       </message>
+@@ -3889,13 +3894,13 @@
+         Safest
+       </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_STANDARD_DESC" desc="Explains what the Standard security level does.">
+-        All website features are available.
++        All browser and website features are enabled.
+       </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFER_DESC" desc="Explains what the Safer security level does.">
+-        JavaScript is turned off on sites that do not use HTTPS, and the JavaScript JIT compiler is turned off everywhere. Media, WebGL and WebAssembly are blocked until you allow them for a site.
++        Disables website features that are often dangerous, causing some sites to lose functionality. JavaScript is disabled on non-HTTPS sites. The JavaScript JIT compiler is disabled. Math symbols (MathML) are disabled. Audio, video, WebGL and WebAssembly are blocked until you allow them for a site.
+       </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFEST_DESC" desc="Explains what the Safest security level does.">
+-        JavaScript and other active content are turned off on all sites. Only basic, static pages work.
++        Only allows website features required for static sites and basic services. These changes affect images, media, and scripts. JavaScript is disabled by default on all sites. The JavaScript JIT compiler is disabled. SVG images and icons, math symbols (MathML), web fonts, audio, video, WebGL and WebAssembly are disabled.
+       </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_RESTART_NOTE" desc="Shown after the security level was changed. The browser has to restart before the new level applies.">
+         Restart <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> to apply the new security level.
