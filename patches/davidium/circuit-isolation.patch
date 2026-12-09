@@ -1,0 +1,902 @@
+# Per-first-party-site Tor circuits: SOCKS5 username/password auth (RFC 1929) with a per-site nonce for the Tor proxy, stale-socket and HTTP/2 session invalidation, NetworkContext mojom methods, circuit_isolation.cc.
+diff --git a/chrome/browser/davidium/circuit_isolation.cc b/chrome/browser/davidium/circuit_isolation.cc
+--- a/chrome/browser/davidium/circuit_isolation.cc
++++ b/chrome/browser/davidium/circuit_isolation.cc
+@@ -4,10 +4,47 @@
+ 
+ #include "chrome/browser/davidium/circuit_isolation.h"
+ 
++#include "base/command_line.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/storage_partition.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "url/gurl.h"
++
++// The credentials themselves live in the network service, which may be another
++// process: net/socket/davidium_socks_auth.{h,cc} derives them and the SOCKS5
++// client sends them to Tor, see there for the exact format and for the Tor
++// Browser source it follows (TorDomainIsolator.sys.mjs). The functions below
++// only ask the profile's network context to change them.
++
+ namespace davidium {
+ 
+-void NewCircuitForSite(Profile* profile, const GURL& url) {}
++namespace {
++
++// In direct (no-Tor) mode there is no proxy, so nothing is isolated and
++// nothing may change.
++bool IsEnabled(Profile* profile) {
++  return profile && !IsDirectMode(*base::CommandLine::ForCurrentProcess());
++}
++
++}  // namespace
++
++void NewCircuitForSite(Profile* profile, const GURL& url) {
++  if (!IsEnabled(profile)) {
++    return;
++  }
++  network::mojom::NetworkContext* network_context =
++      profile->GetDefaultStoragePartition()->GetNetworkContext();
++  network_context->NewTorCircuitForSite(url);
++}
+ 
+-void ResetAllCircuits(Profile* profile) {}
++void ResetAllCircuits(Profile* profile) {
++  if (!IsEnabled(profile)) {
++    return;
++  }
++  network::mojom::NetworkContext* network_context =
++      profile->GetDefaultStoragePartition()->GetNetworkContext();
++  network_context->ResetTorCircuits();
++}
+ 
+ }  // namespace davidium
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -1035,6 +1035,8 @@ component("net") {
+     "socket/datagram_client_socket.h",
+     "socket/datagram_server_socket.h",
+     "socket/datagram_socket.h",
++    "socket/davidium_socks_auth.cc",
++    "socket/davidium_socks_auth.h",
+     "socket/delayed_datagram_socket.cc",
+     "socket/delayed_datagram_socket.h",
+     "socket/delayed_socket_config.h",
+diff --git a/net/base/features.cc b/net/base/features.cc
+--- a/net/base/features.cc
++++ b/net/base/features.cc
+@@ -224,8 +224,12 @@ BASE_FEATURE(kSplitCacheByNetworkIsolationKey,
+ BASE_FEATURE(kSplitCodeCacheByNetworkIsolationKey,
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ 
++// davidium: always partition connections (and the other network state) by
++// NetworkAnonymizationKey, so connections, and with them the per-site Tor
++// circuits (see net/socket/davidium_socks_auth.h), are never shared between
++// first-party sites.
+ BASE_FEATURE(kPartitionConnectionsByNetworkIsolationKey,
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kSplitHostCacheByNetworkAnonymizationKey,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+diff --git a/net/socket/davidium_socks_auth.cc b/net/socket/davidium_socks_auth.cc
+new file mode 100644
+--- /dev/null
++++ b/net/socket/davidium_socks_auth.cc
+@@ -0,0 +1,176 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "net/socket/davidium_socks_auth.h"
++
++#include <array>
++#include <utility>
++#include <variant>
++
++#include "base/rand_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "net/base/host_port_pair.h"
++#include "net/base/ip_address.h"
++#include "net/base/network_anonymization_key.h"
++#include "net/base/schemeful_site.h"
++#include "net/socket/transport_connect_job.h"
++#include "url/gurl.h"
++#include "url/scheme_host_port.h"
++
++namespace net {
++
++namespace {
++
++// The site used for requests whose first party is not known. Tor Browser:
++// TorDomainIsolator.sys.mjs, CATCHALL_DOMAIN.
++constexpr char kCatchAllSite[] = "--unknown--";
++
++// Tor Browser: TorDomainIsolator.sys.mjs, CATCHALL_MAX_LIFETIME (600000 ms).
++constexpr base::TimeDelta kCatchAllMaxLifetime = base::Minutes(10);
++
++// The username is "<site>:<userContextId>"; davidium has the single user
++// context 0. Tor Browser: TorDomainIsolator.sys.mjs, #makeUsername.
++constexpr char kUsernameSuffix[] = ":0";
++
++// RFC 1929 limits the username and the password to 255 bytes each.
++constexpr size_t kMaxFieldSize = 255;
++
++}  // namespace
++
++// static
++DavidiumSocksAuth& DavidiumSocksAuth::GetInstance() {
++  static base::NoDestructor<DavidiumSocksAuth> instance;
++  return *instance;
++}
++
++DavidiumSocksAuth::DavidiumSocksAuth()
++    : catchall_dirty_since_(base::TimeTicks::Now()) {}
++
++DavidiumSocksAuth::~DavidiumSocksAuth() = default;
++
++// static
++std::string DavidiumSocksAuth::SiteForNetworkAnonymizationKey(
++    const NetworkAnonymizationKey& nak) {
++  const std::optional<SchemefulSite>& top_frame_site = nak.GetTopFrameSite();
++  if (!top_frame_site || top_frame_site->opaque()) {
++    return std::string();
++  }
++  // The host of a SchemefulSite is its registrable domain, or the host itself
++  // when there is no registrable domain (IP addresses, "localhost"). Tor
++  // Browser: getBaseDomainFromHost() in TorDomainIsolator.sys.mjs, with the
++  // host as the fallback.
++  return std::string(top_frame_site->GetURL().host());
++}
++
++// static
++std::string DavidiumSocksAuth::SiteForUrl(const GURL& url) {
++  if (!url.is_valid()) {
++    return std::string();
++  }
++  const SchemefulSite site(url);
++  if (site.opaque()) {
++    return std::string();
++  }
++  return std::string(site.GetURL().host());
++}
++
++// static
++bool DavidiumSocksAuth::IsLoopbackHost(std::string_view host) {
++  if (host.size() >= 2 && host.front() == '[' && host.back() == ']') {
++    host = host.substr(1, host.size() - 2);
++  }
++  if (base::EqualsCaseInsensitiveASCII(host, "localhost")) {
++    return true;
++  }
++  IPAddress address;
++  return address.AssignFromIPLiteral(host) && address.IsLoopback();
++}
++
++std::optional<DavidiumSocksAuth::Credentials>
++DavidiumSocksAuth::CredentialsForProxy(
++    const TransportSocketParams& proxy_params,
++    const NetworkAnonymizationKey& nak) {
++  const std::string proxy_host = std::visit(
++      [](const auto& destination) { return std::string(destination.host()); },
++      proxy_params.destination());
++  if (!IsLoopbackHost(proxy_host)) {
++    return std::nullopt;
++  }
++  return GetCredentials(SiteForNetworkAnonymizationKey(nak));
++}
++
++std::string DavidiumSocksAuth::NewNonce() {
++  // 128 random bits as 32 lowercase hex characters. Tor Browser:
++  // TorDomainIsolator.sys.mjs, #nonce.
++  std::array<uint8_t, 16> bytes;
++  base::RandBytes(bytes);
++  return base::HexEncodeLower(bytes);
++}
++
++DavidiumSocksAuth::Credentials DavidiumSocksAuth::GetCredentials(
++    std::string_view site) {
++  base::AutoLock auto_lock(lock_);
++  return GetCredentialsLocked(site);
++}
++
++DavidiumSocksAuth::Credentials DavidiumSocksAuth::GetCredentialsLocked(
++    std::string_view site) {
++  std::string username = std::string(site) + kUsernameSuffix;
++  if (site.empty() || username.size() > kMaxFieldSize) {
++    // Unknown first party (or one that cannot be sent): use the catch-all, and
++    // rotate its nonce when it is older than the maximum lifetime. Tor
++    // Browser: TorDomainIsolator.sys.mjs, #proxyFilter.
++    username = std::string(kCatchAllSite) + kUsernameSuffix;
++    if (base::TimeTicks::Now() - catchall_dirty_since_ > kCatchAllMaxLifetime) {
++      NewCircuitForSiteLocked(std::string_view());
++    }
++  }
++
++  // Tor Browser: TorDomainIsolator.sys.mjs, #getSocksProxyCredentials. The
++  // password is the first-party nonce followed by the user-context nonce.
++  auto it = site_nonces_.find(username);
++  if (it == site_nonces_.end()) {
++    it = site_nonces_.emplace(username, NewNonce()).first;
++  }
++  if (context_nonce_.empty()) {
++    context_nonce_ = NewNonce();
++  }
++  return Credentials{username, it->second + context_nonce_};
++}
++
++bool DavidiumSocksAuth::AreCurrent(const Credentials& credentials) {
++  base::AutoLock auto_lock(lock_);
++  auto it = site_nonces_.find(credentials.username);
++  return it != site_nonces_.end() && !context_nonce_.empty() &&
++         credentials.password == it->second + context_nonce_;
++}
++
++void DavidiumSocksAuth::NewCircuitForSite(std::string_view site) {
++  base::AutoLock auto_lock(lock_);
++  NewCircuitForSiteLocked(site);
++}
++
++void DavidiumSocksAuth::NewCircuitForSiteLocked(std::string_view site) {
++  // Tor Browser: TorDomainIsolator.sys.mjs, newCircuitForDomain.
++  if (site.empty() ||
++      site.size() + sizeof(kUsernameSuffix) - 1 > kMaxFieldSize) {
++    site = kCatchAllSite;
++  }
++  site_nonces_[std::string(site) + kUsernameSuffix] = NewNonce();
++  if (site == kCatchAllSite) {
++    catchall_dirty_since_ = base::TimeTicks::Now();
++  }
++}
++
++void DavidiumSocksAuth::ResetAll() {
++  // Tor Browser: TorDomainIsolator.sys.mjs, clearIsolation. The catch-all
++  // nonce is one of the site nonces, so it goes too.
++  base::AutoLock auto_lock(lock_);
++  site_nonces_.clear();
++  context_nonce_.clear();
++  catchall_dirty_since_ = base::TimeTicks::Now();
++}
++
++}  // namespace net
+diff --git a/net/socket/davidium_socks_auth.h b/net/socket/davidium_socks_auth.h
+new file mode 100644
+--- /dev/null
++++ b/net/socket/davidium_socks_auth.h
+@@ -0,0 +1,128 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef NET_SOCKET_DAVIDIUM_SOCKS_AUTH_H_
++#define NET_SOCKET_DAVIDIUM_SOCKS_AUTH_H_
++
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
++#include "base/time/time.h"
++#include "net/base/net_export.h"
++
++class GURL;
++
++namespace net {
++
++class NetworkAnonymizationKey;
++class TransportSocketParams;
++
++// Per-first-party-site Tor circuits, like Tor Browser's domain isolation.
++//
++// Tor puts streams with different SOCKS5 username/password pairs on different
++// circuits (IsolateSOCKSAuth, on by default for a SocksPort). The SOCKS5 client
++// sends these credentials to the davidium Tor proxy (RFC 1929):
++//
++//   username = "<first-party site>:0"   e.g. "example.com:0"
++//   password = <site nonce> + <context nonce>, each 32 lowercase hex characters
++//
++// The first-party site is the registrable domain (or the host, for IP
++// addresses and hosts without a registrable domain) of the
++// NetworkAnonymizationKey top frame site. Requests with no usable top frame
++// site share the catch-all "--unknown--", whose nonce is rotated after ten
++// minutes.
++//
++// Behaviour follows Tor Browser's TorDomainIsolator.sys.mjs (tor-browser branch
++// tor-browser-153.9.0esr-16.0-1, toolkit/components/tor-launcher): the
++// CATCHALL_DOMAIN and CATCHALL_MAX_LIFETIME constants, #makeUsername,
++// #getSocksProxyCredentials, #nonce, newCircuitForDomain and clearIsolation.
++// Only the behaviour and the constants are reused; this is a new
++// implementation.
++//
++// The state is process wide, so it lives in the network service when that runs
++// out of process. All methods are thread safe.
++class NET_EXPORT DavidiumSocksAuth {
++ public:
++  struct Credentials {
++    std::string username;
++    std::string password;
++  };
++
++  static DavidiumSocksAuth& GetInstance();
++
++  DavidiumSocksAuth(const DavidiumSocksAuth&) = delete;
++  DavidiumSocksAuth& operator=(const DavidiumSocksAuth&) = delete;
++
++  // The first-party site Tor Browser would use for the top frame site of `nak`:
++  // the registrable domain, or the host if there is none. Empty if `nak` has
++  // no usable top frame site (empty, opaque, or without a host).
++  static std::string SiteForNetworkAnonymizationKey(
++      const NetworkAnonymizationKey& nak);
++
++  // The same for the site of `url`, so that a URL and the NAK of a page at that
++  // URL map to the same site.
++  static std::string SiteForUrl(const GURL& url);
++
++  // Returns the credentials the SOCKS5 client must send to the SOCKS proxy that
++  // `proxy_params` connects to, for a request with the given key. Returns
++  // nullopt unless that proxy is the davidium Tor proxy, which is a SOCKS5
++  // server on a loopback address (see ApplyEarlyStartupSwitches in
++  // chrome/browser/davidium/davidium.cc). Direct (no-Tor) mode has no proxy
++  // and so never reaches this.
++  std::optional<Credentials> CredentialsForProxy(
++      const TransportSocketParams& proxy_params,
++      const NetworkAnonymizationKey& nak);
++
++  // Credentials for the given first-party site; an empty `site` is the
++  // catch-all. Creates the nonces if they do not exist yet.
++  Credentials GetCredentials(std::string_view site);
++
++  // True if `credentials` are still what GetCredentials() would return for
++  // their site, that is no nonce changed since they were handed out.
++  bool AreCurrent(const Credentials& credentials);
++
++  // Tor Browser's newCircuitForDomain(): a new nonce for `site` (the catch-all
++  // if empty), so later connections for it use a new circuit.
++  void NewCircuitForSite(std::string_view site);
++
++  // Tor Browser's clearIsolation(): forgets every nonce, so every site gets a
++  // new circuit.
++  void ResetAll();
++
++  // True for loopback host names and addresses (the davidium Tor proxy).
++  static bool IsLoopbackHost(std::string_view host);
++
++ private:
++  friend class base::NoDestructor<DavidiumSocksAuth>;
++
++  DavidiumSocksAuth();
++  ~DavidiumSocksAuth();
++
++  std::string NewNonce();
++  Credentials GetCredentialsLocked(std::string_view site)
++      EXCLUSIVE_LOCKS_REQUIRED(lock_);
++  void NewCircuitForSiteLocked(std::string_view site)
++      EXCLUSIVE_LOCKS_REQUIRED(lock_);
++
++  base::Lock lock_;
++
++  // Nonce for each SOCKS username, i.e. for each first-party site.
++  std::map<std::string, std::string> site_nonces_ GUARDED_BY(lock_);
++
++  // The nonce of the only user context (Tor Browser's userContextId 0). Empty
++  // until first needed, and again after ResetAll().
++  std::string context_nonce_ GUARDED_BY(lock_);
++
++  // When the catch-all nonce was last created or changed.
++  base::TimeTicks catchall_dirty_since_ GUARDED_BY(lock_);
++};
++
++}  // namespace net
++
++#endif  // NET_SOCKET_DAVIDIUM_SOCKS_AUTH_H_
+diff --git a/net/socket/socks5_client_socket.cc b/net/socket/socks5_client_socket.cc
+--- a/net/socket/socks5_client_socket.cc
++++ b/net/socket/socks5_client_socket.cc
+@@ -7,7 +7,9 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <string>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/compiler_specific.h"
+ #include "base/format_macros.h"
+@@ -50,6 +52,23 @@ SOCKS5ClientSocket::~SOCKS5ClientSocket() {
+   Disconnect();
+ }
+ 
++void SOCKS5ClientSocket::SetUserPasswordAuth(
++    DavidiumSocksAuth::Credentials credentials) {
++  DCHECK_EQ(STATE_NONE, next_state_);
++  auth_credentials_ = std::move(credentials);
++}
++
++bool SOCKS5ClientSocket::HasStaleCredentials() const {
++  if (!auth_credentials_) {
++    return false;
++  }
++  if (!credentials_stale_ &&
++      !DavidiumSocksAuth::GetInstance().AreCurrent(*auth_credentials_)) {
++    credentials_stale_ = true;
++  }
++  return credentials_stale_;
++}
++
+ int SOCKS5ClientSocket::Connect(CompletionOnceCallback callback) {
+   DCHECK(transport_socket_);
+   DCHECK_EQ(STATE_NONE, next_state_);
+@@ -84,12 +103,18 @@ void SOCKS5ClientSocket::Disconnect() {
+   user_callback_.Reset();
+ }
+ 
++// davidium: a socket whose SOCKS credentials are not current anymore (new
++// circuit for its site, or new identity) is reported as not connected, so the
++// socket pools, the HTTP/1 stream parser and the SPDY session pool never hand
++// it to a new request and it is closed instead of reused.
+ bool SOCKS5ClientSocket::IsConnected() const {
+-  return completed_handshake_ && transport_socket_->IsConnected();
++  return completed_handshake_ && transport_socket_->IsConnected() &&
++         !HasStaleCredentials();
+ }
+ 
+ bool SOCKS5ClientSocket::IsConnectedAndIdle() const {
+-  return completed_handshake_ && transport_socket_->IsConnectedAndIdle();
++  return completed_handshake_ && transport_socket_->IsConnectedAndIdle() &&
++         !HasStaleCredentials();
+ }
+ 
+ const NetLogWithSource& SOCKS5ClientSocket::NetLog() const {
+@@ -224,6 +249,20 @@ int SOCKS5ClientSocket::DoLoop(int last_io_result) {
+         net_log_.EndEventWithNetErrorCode(NetLogEventType::SOCKS5_GREET_READ,
+                                           rv);
+         break;
++      case STATE_AUTH_WRITE:
++        DCHECK_EQ(OK, rv);
++        rv = DoAuthWrite();
++        break;
++      case STATE_AUTH_WRITE_COMPLETE:
++        rv = DoAuthWriteComplete(rv);
++        break;
++      case STATE_AUTH_READ:
++        DCHECK_EQ(OK, rv);
++        rv = DoAuthRead();
++        break;
++      case STATE_AUTH_READ_COMPLETE:
++        rv = DoAuthReadComplete(rv);
++        break;
+       case STATE_HANDSHAKE_WRITE:
+         DCHECK_EQ(OK, rv);
+         net_log_.BeginEvent(NetLogEventType::SOCKS5_HANDSHAKE_WRITE);
+@@ -254,6 +293,15 @@ int SOCKS5ClientSocket::DoLoop(int last_io_result) {
+ static constexpr std::array<uint8_t, 3> kSOCKS5GreetWriteData{
+     0x05, 0x01, 0x00};  // no authentication
+ 
++// davidium: offers only the username/password method (RFC 1929), so the server
++// cannot silently fall back to no authentication, which would lose the
++// per-site circuit isolation.
++static constexpr std::array<uint8_t, 3> kSOCKS5GreetWriteDataUserPass{
++    0x05, 0x01, 0x02};
++
++static constexpr uint8_t kUserPassAuthVersion = 0x01;
++static constexpr size_t kUserPassMaxFieldSize = 0xFF;
++
+ int SOCKS5ClientSocket::DoGreetWrite() {
+   // Since we only have 1 byte to send the hostname length in, if the
+   // URL has a hostname longer than 255 characters we can't send it.
+@@ -262,9 +310,19 @@ int SOCKS5ClientSocket::DoGreetWrite() {
+     return ERR_SOCKS_CONNECTION_FAILED;
+   }
+ 
++  if (auth_credentials_ &&
++      (auth_credentials_->username.empty() ||
++       auth_credentials_->username.size() > kUserPassMaxFieldSize ||
++       auth_credentials_->password.empty() ||
++       auth_credentials_->password.size() > kUserPassMaxFieldSize)) {
++    return ERR_SOCKS_CONNECTION_FAILED;
++  }
++
+   if (!write_buf_) {
+-    auto greet_buffer =
+-        base::MakeRefCounted<WrappedIOBuffer>(kSOCKS5GreetWriteData);
++    auto greet_buffer = base::MakeRefCounted<WrappedIOBuffer>(
++        auth_credentials_ ? base::span<const uint8_t>(
++                                kSOCKS5GreetWriteDataUserPass)
++                          : base::span<const uint8_t>(kSOCKS5GreetWriteData));
+     write_buf_ = base::MakeRefCounted<DrainableIOBuffer>(
+         std::move(greet_buffer), greet_buffer->size());
+   }
+@@ -323,12 +381,105 @@ int SOCKS5ClientSocket::DoGreetReadComplete(int result) {
+                                    "version", read_data[0]);
+     return ERR_SOCKS_CONNECTION_FAILED;
+   }
+-  if (read_data[1] != 0x00) {
++  // davidium: with credentials the server must choose username/password
++  // (0x02); without, it must choose no authentication (0x00).
++  if (read_data[1] != (auth_credentials_ ? 0x02 : 0x00)) {
+     net_log_.AddEventWithIntParams(NetLogEventType::SOCKS_UNEXPECTED_AUTH,
+                                    "method", read_data[1]);
+     return ERR_SOCKS_CONNECTION_FAILED;
+   }
+ 
++  read_buf_.reset();
++  next_state_ = auth_credentials_ ? STATE_AUTH_WRITE : STATE_HANDSHAKE_WRITE;
++  return OK;
++}
++
++// RFC 1929: VER (0x01), ULEN, UNAME, PLEN, PASSWD.
++scoped_refptr<DrainableIOBuffer> SOCKS5ClientSocket::BuildAuthWriteBuffer()
++    const {
++  const std::string& username = auth_credentials_->username;
++  const std::string& password = auth_credentials_->password;
++
++  std::vector<uint8_t> request;
++  request.reserve(3 + username.size() + password.size());
++  request.push_back(kUserPassAuthVersion);
++  request.push_back(base::checked_cast<uint8_t>(username.size()));
++  request.insert(request.end(), username.begin(), username.end());
++  request.push_back(base::checked_cast<uint8_t>(password.size()));
++  request.insert(request.end(), password.begin(), password.end());
++
++  const size_t request_size = request.size();
++  return base::MakeRefCounted<DrainableIOBuffer>(
++      base::MakeRefCounted<VectorIOBuffer>(std::move(request)), request_size);
++}
++
++int SOCKS5ClientSocket::DoAuthWrite() {
++  next_state_ = STATE_AUTH_WRITE_COMPLETE;
++
++  if (!write_buf_) {
++    write_buf_ = BuildAuthWriteBuffer();
++  }
++
++  // The credentials are never logged.
++  return transport_socket_->Write(write_buf_.get(),
++                                  write_buf_->BytesRemaining(), io_callback_,
++                                  traffic_annotation_);
++}
++
++int SOCKS5ClientSocket::DoAuthWriteComplete(int result) {
++  if (result < 0) {
++    return result;
++  }
++
++  write_buf_->DidConsume(result);
++  if (write_buf_->BytesRemaining() == 0) {
++    write_buf_.reset();
++    next_state_ = STATE_AUTH_READ;
++  } else {
++    next_state_ = STATE_AUTH_WRITE;
++  }
++  return OK;
++}
++
++int SOCKS5ClientSocket::DoAuthRead() {
++  next_state_ = STATE_AUTH_READ_COMPLETE;
++  if (!read_buf_) {
++    read_buf_ = base::MakeRefCounted<GrowableIOBuffer>();
++    read_buf_->SetCapacity(kGreetReadHeaderSize);  // VER, STATUS
++  }
++  return transport_socket_->Read(read_buf_.get(),
++                                 read_buf_->RemainingCapacity(), io_callback_);
++}
++
++int SOCKS5ClientSocket::DoAuthReadComplete(int result) {
++  if (result < 0) {
++    return result;
++  }
++
++  if (result == 0) {
++    net_log_.AddEvent(
++        NetLogEventType::SOCKS_UNEXPECTEDLY_CLOSED_DURING_GREETING);
++    return ERR_SOCKS_CONNECTION_FAILED;
++  }
++
++  read_buf_->set_offset(read_buf_->offset() + result);
++  if (read_buf_->RemainingCapacity() > 0) {
++    next_state_ = STATE_AUTH_READ;
++    return OK;
++  }
++
++  base::span<uint8_t> read_data = read_buf_->span_before_offset();
++  if (read_data[0] != kUserPassAuthVersion) {
++    net_log_.AddEventWithIntParams(NetLogEventType::SOCKS_UNEXPECTED_VERSION,
++                                   "version", read_data[0]);
++    return ERR_SOCKS_CONNECTION_FAILED;
++  }
++  if (read_data[1] != 0x00) {
++    net_log_.AddEventWithIntParams(NetLogEventType::SOCKS_SERVER_ERROR,
++                                   "error_code", read_data[1]);
++    return ERR_SOCKS_CONNECTION_FAILED;
++  }
++
+   read_buf_.reset();
+   next_state_ = STATE_HANDSHAKE_WRITE;
+   return OK;
+diff --git a/net/socket/socks5_client_socket.h b/net/socket/socks5_client_socket.h
+--- a/net/socket/socks5_client_socket.h
++++ b/net/socket/socks5_client_socket.h
+@@ -9,6 +9,7 @@
+ #include <stdint.h>
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ 
+ #include "base/memory/scoped_refptr.h"
+@@ -19,6 +20,7 @@
+ #include "net/base/net_errors.h"
+ #include "net/base/net_export.h"
+ #include "net/log/net_log_with_source.h"
++#include "net/socket/davidium_socks_auth.h"
+ #include "net/socket/stream_socket.h"
+ #include "net/traffic_annotation/network_traffic_annotation.h"
+ 
+@@ -28,7 +30,9 @@ class DrainableIOBuffer;
+ class GrowableIOBuffer;
+ 
+ // This StreamSocket is used to setup a SOCKSv5 handshake with a socks proxy.
+-// Currently no SOCKSv5 authentication is supported.
++// Currently no SOCKSv5 authentication is supported, except (davidium) the
++// username/password method of RFC 1929 for the Tor proxy, see
++// SetUserPasswordAuth().
+ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+  public:
+   // |destination| contains the hostname and port to which the socket above will
+@@ -47,6 +51,14 @@ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+   // On destruction Disconnect() is called.
+   ~SOCKS5ClientSocket() override;
+ 
++  // davidium: authenticates to the SOCKS server with the username/password
++  // method (RFC 1929) instead of no authentication, so that Tor puts this
++  // socket on a circuit of its own for these credentials. Must be called before
++  // Connect(). The handshake fails if the server does not choose that method.
++  // Once the credentials stop being current (see DavidiumSocksAuth), the socket
++  // reports itself as not connected, so that no pool reuses it.
++  void SetUserPasswordAuth(DavidiumSocksAuth::Credentials credentials);
++
+   // StreamSocket implementation.
+ 
+   // Does the SOCKS handshake and completes the protocol.
+@@ -82,6 +94,10 @@ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+     STATE_GREET_WRITE_COMPLETE,
+     STATE_GREET_READ,
+     STATE_GREET_READ_COMPLETE,
++    STATE_AUTH_WRITE,
++    STATE_AUTH_WRITE_COMPLETE,
++    STATE_AUTH_READ,
++    STATE_AUTH_READ_COMPLETE,
+     STATE_HANDSHAKE_WRITE,
+     STATE_HANDSHAKE_WRITE_COMPLETE,
+     STATE_HANDSHAKE_READ,
+@@ -114,12 +130,23 @@ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+   int DoHandshakeWriteComplete(int result);
+   int DoGreetRead();
+   int DoGreetReadComplete(int result);
++  int DoAuthWrite();
++  int DoAuthWriteComplete(int result);
++  int DoAuthRead();
++  int DoAuthReadComplete(int result);
+   int DoGreetWrite();
+   int DoGreetWriteComplete(int result);
+ 
+   // Creates a DrainableIOBuffer containing the SOCKS handshake.
+   scoped_refptr<DrainableIOBuffer> BuildHandshakeWriteBuffer() const;
+ 
++  // Creates a DrainableIOBuffer containing the RFC 1929 request.
++  scoped_refptr<DrainableIOBuffer> BuildAuthWriteBuffer() const;
++
++  // True if this socket authenticated with credentials that are not current
++  // anymore. Never goes back to false.
++  bool HasStaleCredentials() const;
++
+   CompletionRepeatingCallback io_callback_;
+ 
+   // Stores the underlying socket.
+@@ -143,6 +170,10 @@ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+ 
+   bool was_ever_used_ = false;
+ 
++  // davidium: set if the username/password method must be used.
++  std::optional<DavidiumSocksAuth::Credentials> auth_credentials_;
++  mutable bool credentials_stale_ = false;
++
+   const HostPortPair destination_;
+ 
+   NetLogWithSource net_log_;
+diff --git a/net/socket/socks_connect_job.cc b/net/socket/socks_connect_job.cc
+--- a/net/socket/socks_connect_job.cc
++++ b/net/socket/socks_connect_job.cc
+@@ -5,6 +5,7 @@
+ #include "net/socket/socks_connect_job.h"
+ 
+ #include <memory>
++#include <optional>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
+@@ -14,6 +15,7 @@
+ #include "net/socket/client_socket_factory.h"
+ #include "net/socket/client_socket_handle.h"
+ #include "net/socket/connect_job_params.h"
++#include "net/socket/davidium_socks_auth.h"
+ #include "net/socket/socks5_client_socket.h"
+ #include "net/socket/socks_client_socket.h"
+ #include "net/socket/transport_connect_job.h"
+@@ -176,9 +178,19 @@ int SOCKSConnectJob::DoSOCKSConnect() {
+ 
+   // Add a SOCKS connection on top of the tcp socket.
+   if (socks_params_->is_socks_v5()) {
+-    socket_ = std::make_unique<SOCKS5ClientSocket>(
++    auto socks5_socket = std::make_unique<SOCKS5ClientSocket>(
+         transport_connect_job_->PassSocket(), socks_params_->destination(),
+         socks_params_->traffic_annotation());
++    // davidium: towards the Tor proxy, authenticate with the credentials of the
++    // request's first-party site, so Tor uses one circuit per site. The
++    // transport params still describe the proxy after PassSocket().
++    if (std::optional<DavidiumSocksAuth::Credentials> credentials =
++            DavidiumSocksAuth::GetInstance().CredentialsForProxy(
++                *socks_params_->transport_params(),
++                socks_params_->network_anonymization_key())) {
++      socks5_socket->SetUserPasswordAuth(std::move(*credentials));
++    }
++    socket_ = std::move(socks5_socket);
+   } else {
+     auto socks_socket = std::make_unique<SOCKSClientSocket>(
+         transport_connect_job_->PassSocket(), socks_params_->destination(),
+diff --git a/net/spdy/spdy_session_pool.cc b/net/spdy/spdy_session_pool.cc
+--- a/net/spdy/spdy_session_pool.cc
++++ b/net/spdy/spdy_session_pool.cc
+@@ -439,6 +439,22 @@ void SpdySessionPool::MakeCurrentSessionsGoingAway(Error error) {
+   }
+ }
+ 
++void SpdySessionPool::MakeCurrentSessionsGoingAwayIf(
++    base::FunctionRef<bool(const SpdySessionKey&)> predicate,
++    Error error) {
++  WeakSessionList current_sessions = GetCurrentSessions();
++  for (base::WeakPtr<SpdySession>& session : current_sessions) {
++    if (!session || !predicate(session->spdy_session_key())) {
++      continue;
++    }
++
++    session->MakeUnavailable(error);
++    session->StartGoingAway(kLastStreamId, error);
++    session->MaybeFinishGoingAway();
++    DCHECK(!IsSessionAvailable(session));
++  }
++}
++
+ base::Value SpdySessionPool::SpdySessionPoolInfoToValue() const {
+   auto list = base::ListValue::with_capacity(sessions_.size());
+ 
+diff --git a/net/spdy/spdy_session_pool.h b/net/spdy/spdy_session_pool.h
+--- a/net/spdy/spdy_session_pool.h
++++ b/net/spdy/spdy_session_pool.h
+@@ -16,6 +16,7 @@
+ #include <vector>
+ 
+ #include "base/containers/span.h"
++#include "base/functional/function_ref.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/types/expected.h"
+@@ -333,6 +334,13 @@ class NET_EXPORT SpdySessionPool
+   // Mark all current sessions as going away.
+   void MakeCurrentSessionsGoingAway(Error error);
+ 
++  // davidium: Marks the current sessions whose key matches `predicate` as going
++  // away. New requests no longer use them; requests already on them finish.
++  // Used when a first-party site gets a new Tor circuit.
++  void MakeCurrentSessionsGoingAwayIf(
++      base::FunctionRef<bool(const SpdySessionKey&)> predicate,
++      Error error);
++
+   // Creates a Value summary of the state of the spdy session pool.
+   base::Value SpdySessionPoolInfoToValue() const;
+ 
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -110,6 +110,9 @@
+ #include "net/proxy_resolution/configured_proxy_resolution_service.h"
+ #include "net/proxy_resolution/proxy_config.h"
+ #include "net/shared_dictionary/shared_dictionary_isolation_key.h"
++#include "net/socket/davidium_socks_auth.h"
++#include "net/spdy/spdy_session_key.h"
++#include "net/spdy/spdy_session_pool.h"
+ #include "net/ssl/ech_mode_getter.h"
+ #include "net/ssl/ssl_config_service.h"
+ #include "net/storage_access_api/status.h"
+@@ -1982,6 +1985,37 @@ void NetworkContext::CloseIdleConnections(
+   std::move(callback).Run();
+ }
+ 
++void NetworkContext::NewTorCircuitForSite(const GURL& url) {
++  net::DavidiumSocksAuth& socks_auth = net::DavidiumSocksAuth::GetInstance();
++  const std::string site = net::DavidiumSocksAuth::SiteForUrl(url);
++  // New nonce first: sockets that were handed out with the old one report
++  // themselves as not connected from now on, so nothing reuses them.
++  socks_auth.NewCircuitForSite(site);
++
++  // HTTP/2 sessions are found by key, not through their socket: make the
++  // sessions of this site stop taking new requests. Requests already on them
++  // finish on the old circuit.
++  net::HttpNetworkSession* http_session =
++      url_request_context_->http_transaction_factory()->GetSession();
++  DCHECK(http_session);
++  http_session->spdy_session_pool()->MakeCurrentSessionsGoingAwayIf(
++      [&site](const net::SpdySessionKey& key) {
++        return net::DavidiumSocksAuth::SiteForNetworkAnonymizationKey(
++                   key.network_anonymization_key()) == site;
++      },
++      net::ERR_NETWORK_CHANGED);
++}
++
++void NetworkContext::ResetTorCircuits() {
++  net::DavidiumSocksAuth::GetInstance().ResetAll();
++
++  net::HttpNetworkSession* http_session =
++      url_request_context_->http_transaction_factory()->GetSession();
++  DCHECK(http_session);
++  http_session->CloseAllConnections(net::ERR_ABORTED,
++                                    "Davidium: new Tor circuits for all sites");
++}
++
+ void NetworkContext::SetNetworkConditions(
+     const base::UnguessableToken& throttling_profile_id,
+     const base::UnguessableToken& throttling_client_id,
+diff --git a/services/network/network_context.h b/services/network/network_context.h
+--- a/services/network/network_context.h
++++ b/services/network/network_context.h
+@@ -356,6 +356,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+                               ClearDomainReliabilityCallback callback) override;
+   void CloseAllConnections(CloseAllConnectionsCallback callback) override;
+   void CloseIdleConnections(CloseIdleConnectionsCallback callback) override;
++  void NewTorCircuitForSite(const GURL& url) override;
++  void ResetTorCircuits() override;
+   void SetNetworkConditions(
+       const base::UnguessableToken& throttling_profile_id,
+       const base::UnguessableToken& throttling_client_id,
+diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
+--- a/services/network/public/mojom/network_context.mojom
++++ b/services/network/public/mojom/network_context.mojom
+@@ -1444,6 +1444,20 @@ interface NetworkContext {
+   // this context.
+   CloseIdleConnections() => ();
+ 
++  // davidium: Gives the first-party site of `url` (its registrable domain, or
++  // its host if it has none) a new SOCKS5 password nonce, so that its next
++  // connections through the Tor proxy use a new circuit (Tor Browser's "New
++  // Circuit for this Site"). HTTP/2 sessions of the site stop taking new
++  // requests, and idle or later returned sockets of the site are not reused.
++  // See net/socket/davidium_socks_auth.h. Ordered with the other calls on this
++  // interface, so it takes effect before requests that are started after it.
++  NewTorCircuitForSite(url.mojom.Url url);
++
++  // davidium: Forgets the SOCKS5 nonces of every site (Tor Browser's New
++  // Identity, clearIsolation) and closes all connections of this context, so
++  // every site gets a new circuit.
++  ResetTorCircuits();
++
+   // Configures network conditions for the specified throttling profile.
+   // The throttling will be applied only to requests that have matching
+   // throttling_profile_id.
+diff --git a/services/network/test/test_network_context.h b/services/network/test/test_network_context.h
+--- a/services/network/test/test_network_context.h
++++ b/services/network/test/test_network_context.h
+@@ -169,6 +169,8 @@ class TestNetworkContext : public mojom::NetworkContext {
+       const net::NetworkAnonymizationKey& network_anonymization_key) override {}
+   void CloseAllConnections(CloseAllConnectionsCallback callback) override {}
+   void CloseIdleConnections(CloseIdleConnectionsCallback callback) override {}
++  void NewTorCircuitForSite(const GURL& url) override {}
++  void ResetTorCircuits() override {}
+   void SetNetworkConditions(
+       const base::UnguessableToken& throttling_profile_id,
+       const base::UnguessableToken& throttling_client_id,

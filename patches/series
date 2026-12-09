@@ -119,3 +119,4 @@ davidium/settings-tor-ui.patch
 davidium/branding-use-app-icns.patch
 davidium/feature-hooks.patch
 davidium/dnr-limits.patch
+davidium/circuit-isolation.patch
