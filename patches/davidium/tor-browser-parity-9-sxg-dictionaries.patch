@@ -1,0 +1,65 @@
+# Signed HTTP Exchanges and Compression Dictionary Transport are off, as in Tor Browser (Firefox has no SXG; network.http.dictionaries.enable is nightly only): no SXG Accept token, no dcb/dcz, no Use-As-Dictionary.
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -1664,7 +1664,15 @@ void ChromeContentBrowserClient::RegisterProfilePrefs(
+       site_isolation::prefs::kWebTriggeredIsolatedOrigins);
+   registry->RegisterDictionaryPref(
+       prefs::kDevToolsBackgroundServicesExpirationDict);
+-  registry->RegisterBooleanPref(prefs::kSignedHTTPExchangeEnabled, true);
++  // davidium: Signed HTTP Exchanges are off by default. Firefox has no SXG
++  // support, so Tor Browser never sends the application/signed-exchange Accept
++  // token, never unwraps an exchange and never fetches an SXG certificate
++  // (cert-url). With the pref false, ChromeContentBrowserClient::
++  // AllowSignedExchange() is false, which removes the Accept token
++  // (content/public/browser/frame_accept_header.cc) and the SXG request
++  // handler and prefetch interceptor. The SignedHTTPExchangeEnabled policy
++  // can still turn it on.
++  registry->RegisterBooleanPref(prefs::kSignedHTTPExchangeEnabled, false);
+   registry->RegisterBooleanPref(prefs::kAutoplayAllowed, false);
+   registry->RegisterListPref(prefs::kAutoplayAllowlist);
+ #if !BUILDFLAG(IS_ANDROID)
+@@ -1681,8 +1689,18 @@ void ChromeContentBrowserClient::RegisterProfilePrefs(
+   registry->RegisterBooleanPref(prefs::kSandboxExternalProtocolBlocked, true);
+   registry->RegisterBooleanPref(prefs::kSSLErrorOverrideAllowed, true);
+   registry->RegisterListPref(prefs::kSSLErrorOverrideAllowedForOrigins);
++  // davidium: Compression Dictionary Transport is off by default. Tor Browser
++  // (Firefox ESR 153) sets network.http.dictionaries.enable =
++  // @IS_NIGHTLY_BUILD@ in modules/libpref/init/StaticPrefList.yaml, so release
++  // builds send no dcb/dcz Accept-Encoding, store no Use-As-Dictionary
++  // response and fetch no <link rel=compression-dictionary>. With the pref
++  // false, AllowCompressionDictionaryTransport() is false and the network
++  // context gets no shared dictionary manager. The feature itself is also
++  // disabled on the command line (fingerprinting.cc), which removes the Blink
++  // runtime feature. The CompressionDictionaryTransportEnabled policy can
++  // still turn the pref on, but not the feature.
+   registry->RegisterBooleanPref(prefs::kCompressionDictionaryTransportEnabled,
+-                                true);
++                                false);
+   registry->RegisterBooleanPref(
+       prefs::kSuppressDifferentOriginSubframeJSDialogs, true);
+ #if BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -87,6 +87,20 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+   // Tor Browser (Firefox) sends and exposes no User-Agent Client Hints.
+   AppendToCommaSeparatedSwitch(command_line, "enable-features",
+                                "RemoveClientHints");
++
++  // Tor Browser: modules/libpref/init/StaticPrefList.yaml,
++  // network.http.dictionaries.enable = @IS_NIGHTLY_BUILD@ (off in release
++  // builds): no Compression Dictionary Transport. network::features::
++  // kCompressionDictionaryTransport also drives the Blink runtime feature of
++  // the same name (content/child/runtime_features.cc), so no
++  // Use-As-Dictionary storage and no dictionary-related request headers from a
++  // page. Blink parses <link rel=compression-dictionary> without checking that
++  // feature, so PreloadHelper::FetchCompressionDictionaryIfNeeded
++  // (preload_helper.cc) checks it before it fetches. The network side is off
++  // through the pref default in chrome_content_browser_client.cc. Features
++  // reach every child process.
++  AppendToCommaSeparatedSwitch(command_line, "disable-features",
++                               "CompressionDictionaryTransport");
+ }
+ 
+ bool IsDavidiumDisabledBlinkFeatures(std::string_view value) {

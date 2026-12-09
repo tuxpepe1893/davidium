@@ -1,0 +1,1406 @@
+# Moat client: meek_lite process (only on a click, outside Tor) or Tor SOCKS route, fixed SOCKS credentials for the transport port in the network service.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1017,6 +1017,10 @@ source_set("core") {
+     "davidium/davidium.h",
+     "davidium/fingerprinting.cc",
+     "davidium/fingerprinting.h",
++    "davidium/moat_client.cc",
++    "davidium/moat_client.h",
++    "davidium/moat_pt.cc",
++    "davidium/moat_pt.h",
+     "davidium/onion_auth.cc",
+     "davidium/onion_auth.h",
+     "davidium/onion_auth_prompt.cc",
+@@ -1070,6 +1074,8 @@ source_set("core") {
+   deps = [
+     "//chrome/browser/davidium:crypto_address_matcher",
+     "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:moat_json",
++    "//chrome/browser/davidium:moat_pt_parse",
+     "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:tor_circuit_table",
+diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/moat_client.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_client.cc
+@@ -0,0 +1,407 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_client.h"
++
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/path_service.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/moat_json.h"
++#include "chrome/browser/davidium/moat_pt_parse.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "chrome/browser/net/system_network_context_manager.h"
++#include "chrome/common/chrome_paths.h"
++#include "content/public/browser/network_service_instance.h"
++#include "net/base/isolation_info.h"
++#include "net/base/load_flags.h"
++#include "net/base/net_errors.h"
++#include "net/cookies/site_for_cookies.h"
++#include "net/proxy_resolution/proxy_config.h"
++#include "net/proxy_resolution/proxy_config_with_annotation.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "net/http/http_response_headers.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "services/network/public/mojom/url_loader_factory.mojom.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace davidium {
++
++namespace {
++
++// The most that is read of an answer: a captcha is a JPEG of at most 200 KB
++// (kMaxMoatImageBytes) as base64 in JSON.
++constexpr size_t kMaxResponseBytes = 1024 * 1024;
++
++// How long a request may take in all. meek goes through a CDN and is slow;
++// Tor Browser's Moat requests have no limit of their own.
++constexpr base::TimeDelta kRequestTimeout = base::Seconds(120);
++
++// The first-party site of the Moat request through Tor. A site of its own, so
++// that the request has a circuit of its own (net/socket/davidium_socks_auth.h)
++// and cannot be linked to any page. ".invalid" never resolves, and nothing
++// else uses this name.
++constexpr char kMoatIsolationUrl[] = "https://davidium-moat.invalid/";
++
++constexpr net::NetworkTrafficAnnotationTag kMoatTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("davidium_moat", R"(
++      semantics {
++        sender: "davidium Request bridges"
++        description:
++          "Asks the Tor Project's Moat service for bridges: it fetches a "
++          "captcha and sends the solution, as Tor Browser's Request bridges "
++          "does. Goes through Tor when Tor is connected; otherwise, only "
++          "after the user agreed in the dialog, through meek_lite, which "
++          "relays the request over HTTPS to a CDN front."
++        trigger:
++          "The user clicks Request bridges (and agrees to the notice when Tor "
++          "is not connected) or solves the captcha, in "
++          "chrome://settings/system."
++        data:
++          "The captcha challenge and the solution the user typed; nothing "
++          "that identifies the user or the browser."
++        destination: OTHER
++        destination_other: "bridges.torproject.org"
++      }
++      policy {
++        cookies_allowed: NO
++        setting:
++          "Only runs when the user clicks Request bridges. It cannot be "
++          "turned off by a setting."
++        policy_exception_justification: "Not implemented."
++      })");
++
++net::ProxyConfigWithAnnotation Socks5ProxyConfig(int port) {
++  net::ProxyConfig config;
++  config.proxy_rules().ParseFromString(
++      base::StrCat({"socks5://127.0.0.1:", base::NumberToString(port)}));
++  return net::ProxyConfigWithAnnotation(config, kMoatTrafficAnnotation);
++}
++
++}  // namespace
++
++MoatClientResult::MoatClientResult() = default;
++MoatClientResult::MoatClientResult(const MoatClientResult&) = default;
++MoatClientResult& MoatClientResult::operator=(const MoatClientResult&) =
++    default;
++MoatClientResult::~MoatClientResult() = default;
++
++MoatClient::MoatClient() = default;
++
++MoatClient::~MoatClient() {
++  Cancel();
++}
++
++void MoatClient::Post(std::string_view procedure,
++                      std::string body,
++                      bool allow_meek,
++                      Callback callback) {
++  // Answers before anything is started. Always asynchronous.
++  auto reply_early = [](Callback callback, MoatClientError error) {
++    MoatClientResult result;
++    result.error = error;
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](Callback callback, MoatClientResult result) {
++              std::move(callback).Run(std::move(result));
++            },
++            std::move(callback), std::move(result)));
++  };
++
++  // Direct mode first: no process, no network context, no request, and no
++  // look at Tor.
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    reply_early(std::move(callback), MoatClientError::kDirectMode);
++    return;
++  }
++  if (pending_) {
++    reply_early(std::move(callback), MoatClientError::kBusy);
++    return;
++  }
++
++  pending_.emplace();
++  pending_->procedure = std::string(procedure);
++  pending_->body = std::move(body);
++  pending_->allow_meek = allow_meek;
++  pending_->callback = std::move(callback);
++  result_ = MoatClientResult();
++
++  // Tor at 100%: through Tor. Anything else: only through meek, and only with
++  // the user's agreement.
++  TorService::Get().QueryStatus(base::BindOnce(
++      [](base::WeakPtr<MoatClient> client, TorService::Status status) {
++        if (client) {
++          client->OnTorStatus(
++              status.state == TorService::State::kRunning &&
++              status.bootstrap_percent >= 100);
++        }
++      },
++      weak_factory_.GetWeakPtr()));
++}
++
++void MoatClient::Cancel() {
++  weak_factory_.InvalidateWeakPtrs();
++  pending_.reset();
++  loader_.reset();
++  TearDownRoute();
++}
++
++void MoatClient::TearDownRoute() {
++  loader_.reset();
++  url_loader_factory_.reset();
++  // The network context goes away in the network service, which also forgets
++  // the meek credentials it registered.
++  network_context_.reset();
++  if (transport_) {
++    transport_->Stop();
++    transport_.reset();
++  }
++  route_.reset();
++}
++
++void MoatClient::OnTorStatus(bool tor_ready) {
++  if (!pending_) {
++    return;
++  }
++  // Direct mode cannot start while the browser runs, but the check is cheap
++  // and this is the last one before something is started.
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    Finish(MoatClientError::kDirectMode);
++    return;
++  }
++
++  if (tor_ready) {
++    if (route_ == MoatRoute::kTor && url_loader_factory_.is_bound()) {
++      Send();
++      return;
++    }
++    TearDownRoute();
++    UseTor();
++    return;
++  }
++
++  if (!pending_->allow_meek) {
++    Finish(MoatClientError::kNeedsNotice);
++    return;
++  }
++  if (route_ == MoatRoute::kMeek && url_loader_factory_.is_bound() &&
++      url_loader_factory_.is_connected()) {
++    Send();
++    return;
++  }
++  TearDownRoute();
++  UseMeek();
++}
++
++void MoatClient::UseTor() {
++  route_ = MoatRoute::kTor;
++  MakeNetworkContext(GetSocksPort(*base::CommandLine::ForCurrentProcess()),
++                     nullptr);
++  Send();
++}
++
++void MoatClient::UseMeek() {
++  route_ = MoatRoute::kMeek;
++  result_.route = MoatRoute::kMeek;
++
++  if (!IsValidMeekTargets(kMoatEndpoints.meek_targets)) {
++    // The table is a constant; this is for a bad edit of it.
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++
++  // The same places Tor has: davidium.cc starts it from <exe dir>/tor, with
++  // its data directory in <user data dir>/davidium/tor/data, and tor puts the
++  // state of its transports in pt_state there.
++  MoatPtOptions options;
++  base::FilePath exe_dir;
++  base::FilePath user_data_dir;
++  if (!base::PathService::Get(base::DIR_EXE, &exe_dir) ||
++      !base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir)) {
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++  options.tor_dir = exe_dir.AppendASCII("tor");
++  options.state_dir = user_data_dir.AppendASCII("davidium")
++                          .AppendASCII("tor")
++                          .AppendASCII("data")
++                          .AppendASCII("pt_state");
++  // The proxy the user has set for Tor is the one the transport uses too
++  // (TOR_PT_PROXY), as in Tor Browser. If the stored settings are not valid,
++  // or the proxy is on and cannot be turned into an address, nothing is
++  // started: going without the proxy would send the request where the user did
++  // not want it (Tor does not start with such settings either).
++  if (!g_browser_process || !g_browser_process->local_state()) {
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++  const TorConnectionSettings settings =
++      ReadConnectionSettings(g_browser_process->local_state());
++  if (settings.invalid) {
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++  if (std::optional<std::string> proxy =
++          BuildTransportProxyUri(settings.proxy)) {
++    options.upstream_proxy_uri = std::move(*proxy);
++  } else if (settings.proxy.enabled) {
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++
++  transport_ = std::make_unique<MoatPt>();
++  transport_->Start(options, base::BindOnce(&MoatClient::OnMeekStarted,
++                                            weak_factory_.GetWeakPtr()));
++}
++
++void MoatClient::OnMeekStarted(MoatPtResult result) {
++  if (!pending_) {
++    return;
++  }
++  if (result.error == MoatPtError::kNotAvailable) {
++    Finish(MoatClientError::kTransportUnavailable);
++    return;
++  }
++  // The credentials go in the SOCKS user name and password, which only
++  // SOCKS5 has. lyrebird offers socks5.
++  if (result.error != MoatPtError::kNone ||
++      result.proxy_type != PtProxyType::kSocks5) {
++    Finish(MoatClientError::kTransportFailed);
++    return;
++  }
++  const MeekSocksCredentials credentials =
++      MakeMeekSocks5Credentials(kMoatEndpoints.meek_targets);
++  auto fixed = network::mojom::DavidiumFixedSocksCredentials::New();
++  fixed->port = static_cast<uint16_t>(result.port);
++  fixed->username = credentials.username;
++  fixed->password = credentials.password;
++  MakeNetworkContext(result.port, std::move(fixed));
++  Send();
++}
++
++void MoatClient::MakeNetworkContext(
++    int port,
++    network::mojom::DavidiumFixedSocksCredentialsPtr credentials) {
++  // The same defaults as the browser's other contexts (user agent, root store,
++  // certificate verification), but no cache, no cookies on disk and, below, a
++  // proxy that is the one SOCKS server of this route and nothing else.
++  network::mojom::NetworkContextParamsPtr params =
++      SystemNetworkContextManager::GetInstance()
++          ->CreateDefaultNetworkContextParams();
++  params->http_cache_enabled = false;
++  // Tor Browser strips the headers that say who the browser is from the Moat
++  // request (DomainFrontedRequests.sys.mjs, the header filter of
++  // DomainFrontRequestBuilder: only Host stays), so no Accept-Language and no
++  // referrer, and an empty User-Agent. net adds the User-Agent header with
++  // whatever the context has, so it is sent with an empty value, not left out.
++  params->user_agent = std::string();
++  params->accept_language = std::string();
++  params->enable_referrers = false;
++  params->initial_proxy_config = Socks5ProxyConfig(port);
++  params->davidium_fixed_socks_credentials = std::move(credentials);
++
++  network_context_.reset();
++  content::CreateNetworkContextInNetworkService(
++      network_context_.BindNewPipeAndPassReceiver(), std::move(params));
++
++  const url::Origin origin =
++      url::Origin::Create(GURL(std::string(kMoatIsolationUrl)));
++  network::mojom::URLLoaderFactoryParamsPtr factory_params =
++      network::mojom::URLLoaderFactoryParams::New();
++  factory_params->process_id = network::OriginatingProcessId::browser();
++  factory_params->is_orb_enabled = false;
++  factory_params->is_trusted = true;
++  factory_params->isolation_info = net::IsolationInfo::Create(
++      net::IsolationInfo::RequestType::kOther, origin, origin,
++      net::SiteForCookies());
++  url_loader_factory_.reset();
++  network_context_->CreateURLLoaderFactory(
++      url_loader_factory_.BindNewPipeAndPassReceiver(),
++      std::move(factory_params));
++}
++
++void MoatClient::Send() {
++  CHECK(pending_);
++  CHECK(route_);
++  result_.route = *route_;
++
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = GURL(base::StrCat(
++      {kMoatEndpoints.service_url, "/", pending_->procedure}));
++  request->method = "POST";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
++  request->headers.SetHeader("Accept", kMoatContentType);
++
++  loader_ = network::SimpleURLLoader::Create(std::move(request),
++                                             kMoatTrafficAnnotation);
++  loader_->AttachStringForUpload(pending_->body, kMoatContentType);
++  loader_->SetTimeoutDuration(kRequestTimeout);
++  loader_->DownloadToString(
++      url_loader_factory_.get(),
++      base::BindOnce(&MoatClient::OnResponse, weak_factory_.GetWeakPtr()),
++      kMaxResponseBytes);
++}
++
++void MoatClient::OnResponse(std::optional<std::string> body) {
++  if (!pending_ || !loader_) {
++    return;
++  }
++  result_.net_error = loader_->NetError();
++  if (loader_->ResponseInfo() && loader_->ResponseInfo()->headers) {
++    result_.http_status = loader_->ResponseInfo()->headers->response_code();
++  }
++  loader_.reset();
++  if (!body) {
++    // No log of the URL or the error text: only the error code.
++    VLOG(1) << "davidium: Moat request failed: "
++            << net::ErrorToShortString(result_.net_error);
++    Finish(MoatClientError::kNetwork);
++    return;
++  }
++  // Tor Browser accepts only 200 (DomainFrontedRequests.sys.mjs, #makeRequest
++  // checks the status); the Moat server answers 200 also for a problem it
++  // reports in the JSON. Anything else, such as an error page of a CDN or an
++  // intermediary, is not an answer of the service.
++  if (result_.http_status != 200) {
++    VLOG(1) << "davidium: Moat request got HTTP status "
++            << result_.http_status;
++    Finish(MoatClientError::kNetwork);
++    return;
++  }
++  result_.body = std::move(*body);
++  Finish(MoatClientError::kNone);
++}
++
++void MoatClient::Finish(MoatClientError error) {
++  if (!pending_) {
++    return;
++  }
++  result_.error = error;
++  Callback callback = std::move(pending_->callback);
++  pending_.reset();
++  // A transport that failed or a request that did not get through leaves
++  // nothing running: the next click starts again (it is the user who retries).
++  if (error != MoatClientError::kNone) {
++    TearDownRoute();
++  }
++  std::move(callback).Run(std::move(result_));
++  result_ = MoatClientResult();
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/moat_client.h b/chrome/browser/davidium/moat_client.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_client.h
+@@ -0,0 +1,170 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_MOAT_CLIENT_H_
++#define CHROME_BROWSER_DAVIDIUM_MOAT_CLIENT_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/davidium/moat_pt.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "services/network/public/mojom/url_loader_factory.mojom.h"
++
++namespace network {
++class SimpleURLLoader;
++}
++
++namespace davidium {
++
++enum class MoatClientError {
++  kNone,
++  // Direct (no-Tor) mode: nothing is started and nothing is sent. The
++  // settings page shows the same "directMode" error as for the other
++  // Tor-only features.
++  kDirectMode,
++  // Another request of this client is still running.
++  kBusy,
++  // Tor is not at 100%, so the request would have to leave Tor, and the caller
++  // has not said that the user was told. Nothing was started.
++  kNeedsNotice,
++  // meek_lite is not part of this build, or pt_config.json has no line for it.
++  kTransportUnavailable,
++  // meek_lite could not be started, or did not become ready.
++  kTransportFailed,
++  // The request failed (see net_error), or the answer was too large.
++  kNetwork,
++  // Cancel() or the destruction of the client.
++  kCancelled,
++};
++
++// How a request went out.
++enum class MoatRoute {
++  // Through Tor's SOCKS port, which is at 100%.
++  kTor,
++  // Through lyrebird's meek_lite, outside Tor.
++  kMeek,
++};
++
++struct MoatClientResult {
++  MoatClientResult();
++  MoatClientResult(const MoatClientResult&);
++  MoatClientResult& operator=(const MoatClientResult&);
++  ~MoatClientResult();
++
++  MoatClientError error = MoatClientError::kNone;
++  // Valid once a request was made (error is kNone or kNetwork).
++  MoatRoute route = MoatRoute::kTor;
++  // The net error of a request that failed, a net::Error value (negative).
++  int net_error = 0;
++  // The HTTP status, if the server answered, else 0. The Moat server answers
++  // 200 also when it reports a problem; the problem is in the JSON body (see
++  // moat_json.h). Any other status is kNetwork and the body is not kept.
++  int http_status = 0;
++  std::string body;
++};
++
++// The Moat client of "Request bridges": it POSTs the JSON of moat_json.h to
++// https://bridges.torproject.org/moat/<procedure>, the way Tor Browser's
++// MoatRPC does (toolkit/modules/Moat.sys.mjs, tor-browser 16.0).
++//
++// Where the request goes
++// ----------------------
++//   * Tor at 100% (TorService::QueryStatus(): running and Bootstrapped 100%):
++//     through Tor's SOCKS port, with the circuit isolation of a site of its own
++//     (a reserved site, so Moat never shares a circuit with a page). No
++//     transport is started. Tor Browser itself always uses meek; the Tor route
++//     is davidium's choice and has not been tried against the live service
++//     (rdsys hands out resources per requester subnet, so a shared exit may
++//     be limited). If it fails, the user sees the error and clicks Try again;
++//     there is no automatic fallback to meek.
++//   * Otherwise, and only if the caller says that the user has just been told
++//     (allow_meek): outside Tor, through lyrebird's meek_lite, which relays
++//     the request over HTTPS to a CDN front. This is what Tor Browser does
++//     when it is not connected (DomainFrontedRequests.sys.mjs). The one place
++//     where davidium sends a request that does not go through Tor, so it is
++//     only ever started by a click in the settings dialog (the handler of
++//     chrome://settings/system), after a one-sentence notice. Never at startup,
++//     never in the background, never on a timer and never as an automatic
++//     retry of a failed request.
++//   * Direct (no-Tor) mode: kDirectMode, with nothing started. Direct mode has
++//     no Tor to ask, and the meek exception is not for it.
++// Whichever route a request took, the client keeps its transport and network
++// context for the next request, so that a captcha that was fetched can be
++// checked on the same route. Cancel() or the destructor stop everything:
++// the requests, the transport process and the network context.
++//
++// The meek request is HTTPS inside the transport: the browser does the TLS
++// handshake with bridges.torproject.org itself, so the CDN front only relays
++// bytes. Cookies are not kept and nothing is cached, and the request says
++// nothing about the browser: no Accept-Language, no referrer, and an empty
++// User-Agent (Tor Browser strips these headers; Chromium's net layer can only
++// send the User-Agent header with an empty value, not leave it out).
++//
++// Use from the UI thread only.
++class MoatClient {
++ public:
++  using Callback = base::OnceCallback<void(MoatClientResult)>;
++
++  MoatClient();
++  MoatClient(const MoatClient&) = delete;
++  MoatClient& operator=(const MoatClient&) = delete;
++  ~MoatClient();
++
++  // Sends `body` (JSON, see moat_json.h) to the Moat procedure `procedure`
++  // ("fetch", "check", ...). `allow_meek` is true only if the user has been
++  // shown the notice that the request leaves Tor and has agreed. `callback`
++  // runs on the UI thread, also on errors (never before Post() returns), and
++  // not at all after Cancel() or the destructor.
++  void Post(std::string_view procedure,
++            std::string body,
++            bool allow_meek,
++            Callback callback);
++
++  // Stops the request that is running and tears the route down (kills the
++  // transport). The callback is not run.
++  void Cancel();
++
++  bool busy() const { return pending_.has_value(); }
++
++ private:
++  struct Pending {
++    std::string procedure;
++    std::string body;
++    bool allow_meek = false;
++    Callback callback;
++  };
++
++  void OnTorStatus(bool tor_ready);
++  void UseTor();
++  void UseMeek();
++  void OnMeekStarted(MoatPtResult result);
++  // Makes the network context (and the loader factory on it) for a SOCKS5
++  // server on 127.0.0.1:`port`. `credentials` is only set for meek.
++  void MakeNetworkContext(
++      int port,
++      network::mojom::DavidiumFixedSocksCredentialsPtr credentials);
++  void Send();
++  void OnResponse(std::optional<std::string> body);
++  void Finish(MoatClientError error);
++  void TearDownRoute();
++
++  std::optional<Pending> pending_;
++  std::optional<MoatRoute> route_;
++  std::unique_ptr<MoatPt> transport_;
++  mojo::Remote<network::mojom::NetworkContext> network_context_;
++  mojo::Remote<network::mojom::URLLoaderFactory> url_loader_factory_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++  MoatClientResult result_;
++  base::WeakPtrFactory<MoatClient> weak_factory_{this};
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_MOAT_CLIENT_H_
+diff --git a/chrome/browser/davidium/moat_pt.cc b/chrome/browser/davidium/moat_pt.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_pt.cc
+@@ -0,0 +1,376 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/moat_pt.h"
++
++#include <fcntl.h>
++#include <poll.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_file.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/posix/eintr_wrapper.h"
++#include "base/process/kill.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "chrome/browser/davidium/moat_pt_parse.h"
++#include "chrome/browser/davidium/tor_pt_config.h"
++
++extern char** environ;
++
++namespace davidium {
++
++namespace {
++
++constexpr size_t kMaxPtConfigBytes = 1024 * 1024;
++constexpr size_t kMaxHandshakeBytes = 64 * 1024;
++constexpr size_t kMaxLogLineBytes = 4096;
++// How often the task looks at whether it was cancelled.
++constexpr int kPollIntervalMs = 100;
++
++// Splits what the transport writes to its standard error into lines and logs
++// each one, after RedactTransportLogLine(). Only at VLOG(1): the lines can name
++// the front hosts, and Moat is the one thing that must not log what it
++// contacts by default.
++class StderrLogger {
++ public:
++  void Feed(std::string_view chunk) {
++    pending_.append(chunk);
++    size_t newline;
++    while ((newline = pending_.find('\n')) != std::string::npos) {
++      Log(pending_.substr(0, newline));
++      pending_.erase(0, newline + 1);
++    }
++    if (pending_.size() > kMaxLogLineBytes) {
++      Log(pending_);
++      pending_.clear();
++    }
++  }
++
++ private:
++  static void Log(std::string_view line) {
++    const std::string redacted = RedactTransportLogLine(line);
++    if (!redacted.empty()) {
++      VLOG(1) << "davidium: Moat transport: " << redacted;
++    }
++  }
++
++  std::string pending_;
++};
++
++// What a transport that is running keeps open: the read ends of its output.
++struct Streams {
++  base::ScopedFD out_read;
++  base::ScopedFD err_read;
++};
++
++// Reads what is there on `fd` (which poll() said is readable). Returns the
++// number of bytes, 0 at the end of the stream, or -1 on an error.
++ssize_t ReadSome(int fd, std::string* out) {
++  char buffer[4096];
++  const ssize_t n = HANDLE_EINTR(read(fd, buffer, sizeof(buffer)));
++  if (n > 0 && out) {
++    out->append(buffer, static_cast<size_t>(n));
++  }
++  return n;
++}
++
++// The environment of the transport: the same four variables as Tor Browser's
++// (DomainFrontedRequests.sys.mjs, MeekTransport.init) and TOR_PT_PROXY when the
++// user has a proxy. Any TOR_PT_ variable that the browser itself got is taken
++// away, so that nothing turns the client into something else (a server, say).
++base::EnvironmentMap BuildEnvironment(const MoatPtOptions& options,
++                                      const std::string& transport) {
++  base::EnvironmentMap environment;
++  for (char** entry = environ; entry && *entry; ++entry) {
++    const std::string_view text(*entry);
++    if (text.starts_with("TOR_PT_")) {
++      environment[std::string(text.substr(0, text.find('=')))] = std::string();
++    }
++  }
++  environment["TOR_PT_MANAGED_TRANSPORT_VER"] = "1";
++  environment["TOR_PT_STATE_LOCATION"] = options.state_dir.value();
++  environment["TOR_PT_EXIT_ON_STDIN_CLOSE"] = "1";
++  environment["TOR_PT_CLIENT_TRANSPORTS"] = transport;
++  if (!options.upstream_proxy_uri.empty()) {
++    environment["TOR_PT_PROXY"] = options.upstream_proxy_uri;
++  }
++  return environment;
++}
++
++}  // namespace
++
++MoatPtOptions::MoatPtOptions() = default;
++MoatPtOptions::MoatPtOptions(const MoatPtOptions&) = default;
++MoatPtOptions& MoatPtOptions::operator=(const MoatPtOptions&) = default;
++MoatPtOptions::~MoatPtOptions() = default;
++
++struct MoatPt::Handle {
++  Handle() = default;
++  Handle(const Handle&) = delete;
++  Handle& operator=(const Handle&) = delete;
++  ~Handle() {
++    // Closing the standard input is what makes the transport exit
++    // (TOR_PT_EXIT_ON_STDIN_CLOSE); the signal is for one that does not.
++    stdin_write.reset();
++    if (process.IsValid()) {
++      process.Terminate(0, /*wait=*/false);
++      base::EnsureProcessTerminated(std::move(process));
++    }
++  }
++
++  base::Process process;
++  base::ScopedFD stdin_write;
++};
++
++struct MoatPt::Outcome {
++  Outcome() = default;
++  Outcome(Outcome&&) = default;
++  Outcome& operator=(Outcome&&) = default;
++
++  MoatPtResult result;
++  std::unique_ptr<Handle> handle;
++};
++
++namespace {
++
++// Starts the program and reads its handshake (thread pool). On success the
++// process is in `outcome.handle` and the output pipes in `streams`.
++MoatPt::Outcome LaunchAndHandshake(const MoatPtOptions& options,
++                                   const std::atomic<bool>& cancelled,
++                                   Streams* streams);
++
++}  // namespace
++
++MoatPt::MoatPt() = default;
++
++MoatPt::~MoatPt() {
++  Stop();
++}
++
++void MoatPt::Start(const MoatPtOptions& options, StartCallback callback) {
++  CHECK(!started_);
++  started_ = true;
++  cancelled_ = std::make_shared<std::atomic<bool>>(false);
++  base::ThreadPool::PostTask(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(
++          &MoatPt::Run, options, cancelled_,
++          base::SequencedTaskRunner::GetCurrentDefault(),
++          base::BindOnce(&MoatPt::OnStarted, weak_factory_.GetWeakPtr(),
++                         std::move(callback))));
++}
++
++void MoatPt::Stop() {
++  weak_factory_.InvalidateWeakPtrs();
++  if (cancelled_) {
++    cancelled_->store(true);
++  }
++  handle_.reset();
++}
++
++void MoatPt::OnStarted(StartCallback callback, Outcome outcome) {
++  if (outcome.result.error == MoatPtError::kNone) {
++    handle_ = std::move(outcome.handle);
++  }
++  std::move(callback).Run(outcome.result);
++}
++
++// static
++void MoatPt::Run(MoatPtOptions options,
++                 std::shared_ptr<std::atomic<bool>> cancelled,
++                 scoped_refptr<base::SequencedTaskRunner> reply_runner,
++                 base::OnceCallback<void(Outcome)> reply) {
++  Streams streams;
++  Outcome outcome = LaunchAndHandshake(options, *cancelled, &streams);
++  const bool ready = outcome.result.error == MoatPtError::kNone;
++  reply_runner->PostTask(FROM_HERE,
++                         base::BindOnce(std::move(reply), std::move(outcome)));
++  if (!ready) {
++    return;
++  }
++
++  // Keep reading until the transport ends (it was killed, or the browser
++  // closed its input), so that a full pipe never blocks it.
++  StderrLogger logger;
++  while (!cancelled->load() && (streams.out_read.is_valid() ||
++                                streams.err_read.is_valid())) {
++    pollfd fds[2] = {{streams.out_read.get(), POLLIN, 0},
++                     {streams.err_read.get(), POLLIN, 0}};
++    const int count = HANDLE_EINTR(poll(fds, 2, kPollIntervalMs));
++    if (count < 0) {
++      return;
++    }
++    for (int i = 0; i < 2; ++i) {
++      base::ScopedFD& stream = i == 0 ? streams.out_read : streams.err_read;
++      if (!stream.is_valid() || !(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
++        continue;
++      }
++      std::string text;
++      const ssize_t n = ReadSome(stream.get(), i == 1 ? &text : nullptr);
++      if (n <= 0) {
++        stream.reset();
++      } else if (i == 1) {
++        logger.Feed(text);
++      }
++    }
++  }
++}
++
++namespace {
++
++MoatPt::Outcome LaunchAndHandshake(const MoatPtOptions& options,
++                                   const std::atomic<bool>& cancelled,
++                                   Streams* streams) {
++  MoatPt::Outcome outcome;
++  outcome.result.error = MoatPtError::kNotAvailable;
++
++  // The program: the line of pt_config.json that lists meek (Tor Browser asks
++  // tor for its ClientTransportPlugin lines; davidium's torrc only has them
++  // when bridges are on, so the file is read here).
++  const base::FilePath pt_dir =
++      options.tor_dir.AppendASCII(kPluggableTransportsDirName);
++  std::string json;
++  PtConfig config;
++  if (!base::ReadFileToStringWithMaxSize(pt_dir.AppendASCII(kPtConfigFileName),
++                                         &json, kMaxPtConfigBytes) ||
++      !ParsePtConfig(json, &config)) {
++    return outcome;
++  }
++  std::vector<std::string> lines;
++  for (const std::string& line : config.transport_plugins) {
++    lines.push_back(ExpandTransportPlugin(line));
++  }
++  const std::optional<MeekPlugin> plugin = ChooseMeekPlugin(lines);
++  if (!plugin) {
++    return outcome;
++  }
++  const base::FilePath program = pt_dir.AppendASCII(
++      plugin->program.substr(std::string_view(kPtPathPrefix).size()));
++  if (!base::PathExists(program)) {
++    return outcome;
++  }
++
++  outcome.result.error = MoatPtError::kLaunchFailed;
++  if (!base::CreateDirectory(options.state_dir)) {
++    return outcome;
++  }
++  base::SetPosixFilePermissions(options.state_dir,
++                                base::FILE_PERMISSION_USER_MASK);
++
++  base::ScopedFD in_read, in_write, out_read, out_write, err_read, err_write;
++  if (!base::CreatePipe(&in_read, &in_write) ||
++      !base::CreatePipe(&out_read, &out_write) ||
++      !base::CreatePipe(&err_read, &err_write)) {
++    return outcome;
++  }
++  // The ends that stay here must not go into the child (or into any other
++  // process the browser starts).
++  base::SetCloseOnExec(in_write.get());
++  base::SetCloseOnExec(out_read.get());
++  base::SetCloseOnExec(err_read.get());
++
++  // No arguments, as DomainFrontedRequests.sys.mjs means to (it passes
++  // `"".split(...)`, which is one empty argument by mistake).
++  base::CommandLine command_line(program);
++  base::LaunchOptions launch_options;
++  launch_options.current_directory = options.tor_dir;
++  launch_options.environment = BuildEnvironment(options, plugin->transport);
++  launch_options.fds_to_remap = {{in_read.get(), STDIN_FILENO},
++                                 {out_write.get(), STDOUT_FILENO},
++                                 {err_write.get(), STDERR_FILENO}};
++  auto handle = std::make_unique<MoatPt::Handle>();
++  handle->process = base::LaunchProcess(command_line, launch_options);
++  // The child's ends are not ours any more.
++  in_read.reset();
++  out_write.reset();
++  err_write.reset();
++  if (!handle->process.IsValid()) {
++    return outcome;
++  }
++  handle->stdin_write = std::move(in_write);
++
++  // Read until "CMETHODS DONE". The standard error is read too, so that the
++  // transport does not block on it.
++  std::string output;
++  StderrLogger logger;
++  const base::TimeTicks deadline =
++      base::TimeTicks::Now() + base::Seconds(kMoatPtStartTimeoutSeconds);
++  while (true) {
++    if (cancelled.load()) {
++      outcome.result.error = MoatPtError::kCancelled;
++      return outcome;
++    }
++    const base::TimeDelta left = deadline - base::TimeTicks::Now();
++    if (left <= base::TimeDelta()) {
++      outcome.result.error = MoatPtError::kTimedOut;
++      return outcome;
++    }
++    pollfd fds[2] = {{out_read.get(), POLLIN, 0}, {err_read.get(), POLLIN, 0}};
++    const int count = HANDLE_EINTR(
++        poll(fds, 2, std::min<int>(kPollIntervalMs, left.InMilliseconds())));
++    if (count < 0) {
++      return outcome;
++    }
++    if (err_read.is_valid() &&
++        (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
++      std::string text;
++      if (ReadSome(err_read.get(), &text) <= 0) {
++        err_read.reset();
++      } else {
++        logger.Feed(text);
++      }
++    }
++    if (!(fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
++      continue;
++    }
++    const ssize_t n = ReadSome(out_read.get(), &output);
++    const bool ended = n <= 0;
++    if (output.size() > kMaxHandshakeBytes) {
++      outcome.result.error = MoatPtError::kHandshakeFailed;
++      return outcome;
++    }
++    const PtHandshake handshake =
++        ParsePtHandshake(output, plugin->transport);
++    if (handshake.status == PtHandshakeStatus::kError) {
++      // The keyword only: a line can have a bridge or a URL in it.
++      LOG(WARNING) << "davidium: Moat transport handshake failed ("
++                   << handshake.error_keyword << ")";
++      outcome.result.error = MoatPtError::kHandshakeFailed;
++      return outcome;
++    }
++    if (handshake.status == PtHandshakeStatus::kReady) {
++      outcome.result.error = MoatPtError::kNone;
++      outcome.result.port = handshake.port;
++      outcome.result.proxy_type = handshake.proxy_type;
++      outcome.handle = std::move(handle);
++      streams->out_read = std::move(out_read);
++      streams->err_read = std::move(err_read);
++      return outcome;
++    }
++    if (ended) {
++      outcome.result.error = MoatPtError::kExited;
++      return outcome;
++    }
++  }
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/moat_pt.h b/chrome/browser/davidium/moat_pt.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/moat_pt.h
+@@ -0,0 +1,139 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_MOAT_PT_H_
++#define CHROME_BROWSER_DAVIDIUM_MOAT_PT_H_
++
++#include <atomic>
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/davidium/moat_pt_parse.h"
++
++namespace davidium {
++
++// Why a MoatPt could not be started.
++enum class MoatPtError {
++  kNone,
++  // pt_config.json is missing or not valid, it has no line for meek, or the
++  // program is not in the transports directory.
++  kNotAvailable,
++  // The process could not be started (or its pipes could not be made).
++  kLaunchFailed,
++  // The transport reported an error or said something that is not allowed.
++  kHandshakeFailed,
++  // The transport said nothing for kMoatPtStartTimeout, or ended before it was
++  // ready.
++  kTimedOut,
++  kExited,
++  // The MoatPt was destroyed or cancelled while it started.
++  kCancelled,
++};
++
++struct MoatPtOptions {
++  MoatPtOptions();
++  MoatPtOptions(const MoatPtOptions&);
++  MoatPtOptions& operator=(const MoatPtOptions&);
++  ~MoatPtOptions();
++
++  // The directory of the bundled tor: it has pluggable_transports/ with
++  // pt_config.json and the transports. It is the working directory of the
++  // transport, as in Tor Browser ("pt-startup-dir").
++  base::FilePath tor_dir;
++  // TOR_PT_STATE_LOCATION: <tor data directory>/pt_state, the directory tor
++  // itself gives the transports. Created if it is missing.
++  base::FilePath state_dir;
++  // TOR_PT_PROXY: the proxy the user has set for Tor
++  // (BuildTransportProxyUri()). Empty when there is none.
++  std::string upstream_proxy_uri;
++};
++
++struct MoatPtResult {
++  MoatPtError error = MoatPtError::kNone;
++  // With kNone: where the transport's SOCKS listener is (127.0.0.1 and a port
++  // that lyrebird chose).
++  int port = 0;
++  PtProxyType proxy_type = PtProxyType::kSocks5;
++};
++
++// How long a transport has to print "CMETHODS DONE". Tor Browser waits without
++// a limit (DomainFrontedRequests.sys.mjs).
++inline constexpr int kMoatPtStartTimeoutSeconds = 30;
++
++// lyrebird's meek_lite, started by the browser outside Tor so that Moat can be
++// reached when Tor cannot connect. It speaks the pluggable transport protocol
++// (managed, version 1): it listens for SOCKS on a loopback port that it chooses
++// and exits by itself when the browser closes its standard input
++// (TOR_PT_EXIT_ON_STDIN_CLOSE=1).
++//
++// Tor Browser 16.0: toolkit/modules/DomainFrontedRequests.sys.mjs, class
++// MeekTransport: the program is the one of the ClientTransportPlugin line that
++// lists meek or meek_lite (here read from pt_config.json), started with no
++// arguments, the working directory of tor, and the environment
++//   TOR_PT_MANAGED_TRANSPORT_VER=1
++//   TOR_PT_STATE_LOCATION=<tor data dir>/pt_state
++//   TOR_PT_EXIT_ON_STDIN_CLOSE=1
++//   TOR_PT_CLIENT_TRANSPORTS=<meek_lite>
++//   TOR_PT_PROXY=<the user's proxy>    (only when the user has set one)
++// The reason it exists is Moat: it is the one place where the browser sends a
++// request outside Tor. Only moat_client.cc starts it, and only after an explicit
++// click and never in direct mode (it checks, see moat_client.h).
++//
++// Use from the UI thread only. The process is killed when this object is
++// destroyed (also when it is still starting), and the pipes are closed.
++class MoatPt {
++ public:
++  using StartCallback = base::OnceCallback<void(MoatPtResult)>;
++
++  MoatPt();
++  MoatPt(const MoatPt&) = delete;
++  MoatPt& operator=(const MoatPt&) = delete;
++  ~MoatPt();
++
++  // Starts the transport. `callback` runs on the UI thread, never before
++  // Start() returns, and not at all if this object is destroyed first.
++  // Call it once.
++  void Start(const MoatPtOptions& options, StartCallback callback);
++
++  // Kills the process. Does not run the callback.
++  void Stop();
++
++  bool started() const { return started_; }
++
++  // Implementation details (named in moat_pt.cc by the helper that starts the
++  // process); not for callers.
++  struct Handle;
++  struct Outcome;
++
++ private:
++
++  // The thread-pool task: starts the process, reads the handshake, hands the
++  // outcome to `reply` on `reply_runner`, then keeps reading (and throwing
++  // away) the process's output until it ends, so that it never blocks on a full
++  // pipe.
++  static void Run(MoatPtOptions options,
++                  std::shared_ptr<std::atomic<bool>> cancelled,
++                  scoped_refptr<base::SequencedTaskRunner> reply_runner,
++                  base::OnceCallback<void(Outcome)> reply);
++
++  void OnStarted(StartCallback callback, Outcome outcome);
++
++  bool started_ = false;
++  // Set to stop the thread-pool task that reads the transport's output.
++  std::shared_ptr<std::atomic<bool>> cancelled_;
++  // Owns the process and the write end of its standard input; killing and
++  // closing them is its destructor.
++  std::unique_ptr<Handle> handle_;
++  base::WeakPtrFactory<MoatPt> weak_factory_{this};
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_MOAT_PT_H_
+diff --git a/net/socket/davidium_socks_auth.cc b/net/socket/davidium_socks_auth.cc
+--- a/net/socket/davidium_socks_auth.cc
++++ b/net/socket/davidium_socks_auth.cc
+@@ -8,6 +8,7 @@
+ #include <utility>
+ #include <variant>
+ 
++#include "base/check_op.h"
+ #include "base/rand_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+@@ -107,9 +108,34 @@ DavidiumSocksAuth::CredentialsForProxy(
+   if (!IsLoopbackHost(proxy_host)) {
+     return std::nullopt;
+   }
++  const uint16_t proxy_port = std::visit(
++      [](const auto& destination) { return destination.port(); },
++      proxy_params.destination());
++  {
++    // The meek_lite transport of the Moat request: its fixed credentials, and
++    // never a Tor circuit isolation user name.
++    base::AutoLock auto_lock(lock_);
++    auto fixed = fixed_credentials_.find(proxy_port);
++    if (fixed != fixed_credentials_.end()) {
++      return fixed->second;
++    }
++  }
+   return GetCredentials(SiteForNetworkAnonymizationKey(nak));
+ }
+ 
++void DavidiumSocksAuth::SetFixedCredentials(uint16_t port,
++                                            Credentials credentials) {
++  CHECK_LE(credentials.username.size(), kMaxFieldSize);
++  CHECK_LE(credentials.password.size(), kMaxFieldSize);
++  base::AutoLock auto_lock(lock_);
++  fixed_credentials_[port] = std::move(credentials);
++}
++
++void DavidiumSocksAuth::ClearFixedCredentials(uint16_t port) {
++  base::AutoLock auto_lock(lock_);
++  fixed_credentials_.erase(port);
++}
++
+ std::string DavidiumSocksAuth::NewNonce() {
+   // 128 random bits as 32 lowercase hex characters. Tor Browser:
+   // TorDomainIsolator.sys.mjs, #nonce.
+@@ -165,6 +191,14 @@ std::optional<DavidiumSocksAuth::Credentials> DavidiumSocksAuth::FindCredentials
+ 
+ bool DavidiumSocksAuth::AreCurrent(const Credentials& credentials) {
+   base::AutoLock auto_lock(lock_);
++  // Fixed credentials (the meek transport's) never change while they are
++  // registered, so a socket that used them is current until they are cleared.
++  for (const auto& [port, fixed] : fixed_credentials_) {
++    if (fixed.username == credentials.username &&
++        fixed.password == credentials.password) {
++      return true;
++    }
++  }
+   auto it = site_nonces_.find(credentials.username);
+   return it != site_nonces_.end() && !context_nonce_.empty() &&
+          credentials.password == it->second + context_nonce_;
+diff --git a/net/socket/davidium_socks_auth.h b/net/socket/davidium_socks_auth.h
+--- a/net/socket/davidium_socks_auth.h
++++ b/net/socket/davidium_socks_auth.h
+@@ -5,6 +5,8 @@
+ #ifndef NET_SOCKET_DAVIDIUM_SOCKS_AUTH_H_
+ #define NET_SOCKET_DAVIDIUM_SOCKS_AUTH_H_
+ 
++#include <stdint.h>
++
+ #include <map>
+ #include <optional>
+ #include <string>
+@@ -80,6 +82,22 @@ class NET_EXPORT DavidiumSocksAuth {
+       const TransportSocketParams& proxy_params,
+       const NetworkAnonymizationKey& nak);
+ 
++  // Fixed credentials for the SOCKS5 server on 127.0.0.1:`port`: the one
++  // exception to the per-site credentials above. The browser sets them for the
++  // meek_lite pluggable transport that carries the Moat bridge request when Tor
++  // cannot be used (chrome/browser/davidium/moat_client.h), which takes its
++  // arguments (the targets) from the SOCKS user name and password instead of
++  // using them for isolation. Tor Browser: DomainFrontedRequests.sys.mjs,
++  // MeekTransport (proxyUsername / proxyPassword, "targets=...").
++  //
++  // They are only ever sent to that port, so the Tor isolation credentials
++  // never reach the transport, and these never reach Tor (the Tor proxy is on
++  // another port). `credentials` must fit RFC 1929 (255 bytes each).
++  // Cleared again with ClearFixedCredentials() when the network context that
++  // uses the transport goes away.
++  void SetFixedCredentials(uint16_t port, Credentials credentials);
++  void ClearFixedCredentials(uint16_t port);
++
+   // Credentials for the given first-party site; an empty `site` is the
+   // catch-all. Creates the nonces if they do not exist yet.
+   Credentials GetCredentials(std::string_view site);
+@@ -95,7 +113,8 @@ class NET_EXPORT DavidiumSocksAuth {
+   std::optional<Credentials> FindCredentials(std::string_view site);
+ 
+   // True if `credentials` are still what GetCredentials() would return for
+-  // their site, that is no nonce changed since they were handed out.
++  // their site, that is no nonce changed since they were handed out, or if they
++  // are the fixed credentials of a port that is still registered.
+   bool AreCurrent(const Credentials& credentials);
+ 
+   // Tor Browser's newCircuitForDomain(): a new nonce for `site` (the catch-all
+@@ -140,6 +159,9 @@ class NET_EXPORT DavidiumSocksAuth {
+   // until first needed, and again after ResetAll().
+   std::string context_nonce_ GUARDED_BY(lock_);
+ 
++  // See SetFixedCredentials(). Keyed by the port of the SOCKS server.
++  std::map<uint16_t, Credentials> fixed_credentials_ GUARDED_BY(lock_);
++
+   // When the catch-all nonce was last created or changed.
+   base::TimeTicks catchall_dirty_since_ GUARDED_BY(lock_);
+ };
+diff --git a/net/socket/davidium_socks_auth_unittest.cc b/net/socket/davidium_socks_auth_unittest.cc
+--- a/net/socket/davidium_socks_auth_unittest.cc
++++ b/net/socket/davidium_socks_auth_unittest.cc
+@@ -8,8 +8,14 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/containers/flat_set.h"
++#include "base/memory/scoped_refptr.h"
++#include "net/base/host_port_pair.h"
++#include "net/base/network_anonymization_key.h"
+ #include "net/base/proxy_chain.h"
+ #include "net/base/proxy_server.h"
++#include "net/dns/public/secure_dns_policy.h"
++#include "net/socket/transport_connect_job.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+ namespace net {
+@@ -73,4 +79,51 @@ TEST(DavidiumSocksAuthTest, FindCredentials) {
+ 
+ }  // namespace
+ 
++// The credentials of the meek_lite transport of the Moat request are sent only
++// to its port. Tor's per-site credentials are not, and the transport's are not
++// sent to any other port.
++TEST(DavidiumSocksAuthTest, FixedCredentialsAreOnlyForTheirPort) {
++  DavidiumSocksAuth& auth = DavidiumSocksAuth::GetInstance();
++  const uint16_t kTorPort = 9250;
++  const uint16_t kTransportPort = 41999;
++  auto params = [](uint16_t port, const std::string& host) {
++    return base::MakeRefCounted<TransportSocketParams>(
++        HostPortPair(host, port), NetworkAnonymizationKey(),
++        SecureDnsPolicy::kAllow, handles::kInvalidNetworkHandle,
++        OnHostResolutionCallback(), base::flat_set<std::string>());
++  };
++
++  auth.SetFixedCredentials(kTransportPort,
++                           {"targets=a\\;b", std::string(1, '\0')});
++
++  std::optional<DavidiumSocksAuth::Credentials> transport =
++      auth.CredentialsForProxy(*params(kTransportPort, "127.0.0.1"),
++                               NetworkAnonymizationKey());
++  ASSERT_TRUE(transport);
++  EXPECT_EQ("targets=a\\;b", transport->username);
++  EXPECT_EQ(std::string(1, '\0'), transport->password);
++  // A socket that used them is not taken for one with stale credentials.
++  EXPECT_TRUE(auth.AreCurrent(*transport));
++
++  // Tor's port still gets the isolation credentials ("<site>:0").
++  std::optional<DavidiumSocksAuth::Credentials> tor =
++      auth.CredentialsForProxy(*params(kTorPort, "127.0.0.1"),
++                               NetworkAnonymizationKey());
++  ASSERT_TRUE(tor);
++  EXPECT_EQ("--unknown--:0", tor->username);
++
++  // A proxy that is not on a loopback address gets nothing, whatever its port.
++  EXPECT_FALSE(auth.CredentialsForProxy(*params(kTransportPort, "proxy.example"),
++                                        NetworkAnonymizationKey()));
++
++  // Cleared, the port is like any other.
++  auth.ClearFixedCredentials(kTransportPort);
++  EXPECT_FALSE(auth.AreCurrent(*transport));
++  std::optional<DavidiumSocksAuth::Credentials> cleared =
++      auth.CredentialsForProxy(*params(kTransportPort, "127.0.0.1"),
++                               NetworkAnonymizationKey());
++  ASSERT_TRUE(cleared);
++  EXPECT_EQ("--unknown--:0", cleared->username);
++}
++
+ }  // namespace net
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -745,6 +745,18 @@ NetworkContext::NetworkContext(
+       variations_headers_(std::move(params_->initial_variations_headers)) {
+   TRACE_EVENT0("loading", "NetworkContext::NetworkContext");
+ 
++  // davidium: the Moat request through meek_lite (see
++  // chrome/browser/davidium/moat_client.h) has credentials of its own for the
++  // transport's SOCKS server. Registered before any socket is made and removed
++  // in the destructor.
++  if (params_->davidium_fixed_socks_credentials) {
++    const mojom::DavidiumFixedSocksCredentials& fixed =
++        *params_->davidium_fixed_socks_credentials;
++    davidium_fixed_socks_port_ = fixed.port;
++    net::DavidiumSocksAuth::GetInstance().SetFixedCredentials(
++        fixed.port, {fixed.username, fixed.password});
++  }
++
+   if (features::ShouldBindNetworkContextDirectReceiver()) {
+     receiver_.emplace<DirectReceiver>(mojo::DirectReceiverKey{}, this);
+   }
+@@ -995,6 +1007,11 @@ void NetworkContext::CreateNetLogEntriesForActiveWebSockets(
+ NetworkContext::~NetworkContext() {
+   is_destructing_ = true;
+ 
++  if (davidium_fixed_socks_port_) {
++    net::DavidiumSocksAuth::GetInstance().ClearFixedCredentials(
++        *davidium_fixed_socks_port_);
++  }
++
+   // Clear pending HttpCacheDataRemovers and counters explicitly to cancel
+   // any in-flight background operations and avoid callback races.
+   http_cache_data_removers_.clear();
+diff --git a/services/network/network_context.h b/services/network/network_context.h
+--- a/services/network/network_context.h
++++ b/services/network/network_context.h
+@@ -1191,6 +1191,10 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+   // according to the spec.
+   bool acam_preflight_spec_conformant_ = true;
+ 
++  // davidium: the port whose fixed SOCKS credentials this context registered
++  // (NetworkContextParams::davidium_fixed_socks_credentials).
++  std::optional<uint16_t> davidium_fixed_socks_port_;
++
+   // True once the destructor has been called. Used to guard against re-entrant
+   // calls to DestroyURLLoaderFactory().
+   bool is_destructing_ = false;
+diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
+--- a/services/network/public/mojom/network_context.mojom
++++ b/services/network/public/mojom/network_context.mojom
+@@ -352,6 +352,19 @@ struct SocketBrokerRemotes {
+ };
+ 
+ // Parameters for constructing a network context.
++// davidium: The SOCKS5 user name and password for the one loopback proxy that
++// is not Tor: the meek_lite pluggable transport that carries the Moat bridge
++// request when Tor cannot be used. It takes its arguments (the "targets") from
++// them. See net/socket/davidium_socks_auth.h, SetFixedCredentials(). Tor
++// Browser: DomainFrontedRequests.sys.mjs, MeekTransport.
++struct DavidiumFixedSocksCredentials {
++  // The port of the transport's SOCKS server on 127.0.0.1.
++  uint16 port;
++  // Each at most 255 bytes (RFC 1929). The password can be one NUL byte.
++  string username;
++  string password;
++};
++
+ struct NetworkContextParams {
+   // The user agent string.
+   string user_agent;
+@@ -447,6 +460,12 @@ struct NetworkContextParams {
+   ProxyConfigWithAnnotation? initial_proxy_config;
+   pending_receiver<ProxyConfigClient>? proxy_config_client_receiver;
+ 
++  // davidium: Set only for the network context of the Moat bridge request when
++  // it goes through meek_lite (chrome/browser/davidium/moat_client.h); with it,
++  // the SOCKS5 client sends these credentials, not the Tor circuit isolation
++  // ones, to the proxy on that port. Cleared again when the context goes away.
++  DavidiumFixedSocksCredentials? davidium_fixed_socks_credentials;
++
+   // If |custom_proxy_config_client_receiver| is set, this context will listen
+   // for updates to the custom proxy config, and use it if applicable for URL
+   // requests.

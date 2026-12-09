@@ -1,0 +1,85 @@
+# No <link rel=prefetch> or Link: rel=prefetch request, as Tor Browser's network.prefetch-next=false; rel=preload and modulepreload are unchanged. Also no rel=compression-dictionary fetch while Compression Dictionary Transport is off.
+diff --git a/third_party/blink/renderer/core/loader/link_loader_test.cc b/third_party/blink/renderer/core/loader/link_loader_test.cc
+--- a/third_party/blink/renderer/core/loader/link_loader_test.cc
++++ b/third_party/blink/renderer/core/loader/link_loader_test.cc
+@@ -598,15 +598,16 @@ TEST_F(LinkLoaderTest, Prefetch) {
+     const bool expecting_load;
+     const network::mojom::ReferrerPolicy expected_referrer_policy;
+   } cases[] = {
+-      // Referrer Policy
++      // davidium: rel=prefetch never loads (Tor Browser: network.prefetch-next
++      // = false), whatever the referrer policy.
+       {"http://example.test/cat.jpg", "image/jpg", "",
+-       network::mojom::ReferrerPolicy::kOrigin, true, true,
++       network::mojom::ReferrerPolicy::kOrigin, true, false,
+        network::mojom::ReferrerPolicy::kOrigin},
+       {"http://example.test/cat.jpg", "image/jpg", "",
+-       network::mojom::ReferrerPolicy::kOriginWhenCrossOrigin, true, true,
++       network::mojom::ReferrerPolicy::kOriginWhenCrossOrigin, true, false,
+        network::mojom::ReferrerPolicy::kOriginWhenCrossOrigin},
+       {"http://example.test/cat.jpg", "image/jpg", "",
+-       network::mojom::ReferrerPolicy::kNever, true, true,
++       network::mojom::ReferrerPolicy::kNever, true, false,
+        network::mojom::ReferrerPolicy::kNever},
+   };
+ 
+@@ -774,6 +775,9 @@ class DictionaryLinkTest : public testing::Test {
+   }
+ 
+  protected:
++  // davidium: the dictionary link fetch needs the runtime feature, which
++  // davidium turns off in the browser (fingerprinting.cc).
++  ScopedCompressionDictionaryTransportForTest scoped_cdt_{true};
+   test::TaskEnvironment task_environment_;
+   ScopedTestingPlatformSupport<TestingPlatformSupport> platform_;
+   scoped_refptr<base::TestMockTimeTaskRunner> test_task_runner_;
+@@ -842,6 +846,8 @@ class DictionaryLoadFromHeaderTest : public SimTest {
+   static constexpr char page_href_[] = "http://example.test/test.html";
+   static constexpr char dict_href_[] = "http://example.test/test.dict";
+ 
++  // davidium: see DictionaryLinkTest.
++  ScopedCompressionDictionaryTransportForTest scoped_cdt_{true};
+   std::unique_ptr<SimRequest> main_resource_;
+ };
+ 
+diff --git a/third_party/blink/renderer/core/loader/preload_helper.cc b/third_party/blink/renderer/core/loader/preload_helper.cc
+--- a/third_party/blink/renderer/core/loader/preload_helper.cc
++++ b/third_party/blink/renderer/core/loader/preload_helper.cc
+@@ -797,6 +797,18 @@ void PreloadHelper::ModulePreloadIfNeeded(
+ void PreloadHelper::PrefetchIfNeeded(const LinkLoadParameters& params,
+                                      Document& document,
+                                      PendingLinkPreload* pending_preload) {
++  // davidium: no <link rel=prefetch> and no "Link: <...>; rel=prefetch" header
++  // request, and no prefetch of an alternate SXG subresource
++  // (LoadLinksFromHeader switches it to rel=prefetch). Tor Browser (Firefox)
++  // sets network.prefetch-next = false (browser/app/profile/001-base-profile.js),
++  // which turns off both. rel=preload and rel=modulepreload use other
++  // functions (PreloadIfNeeded, ModulePreloadIfNeeded) and stay as they are, as
++  // in Firefox.
++  constexpr bool kPrefetchAllowed = false;
++  if (!kPrefetchAllowed) {
++    return;
++  }
++
+   if (document.Loader() && document.Loader()->Archive())
+     return;
+ 
+@@ -1039,6 +1051,18 @@ void PreloadHelper::FetchCompressionDictionaryIfNeeded(
+     const LinkLoadParameters& params,
+     Document& document,
+     PendingLinkPreload* pending_preload) {
++  // davidium: no <link rel=compression-dictionary> and no "Link: ...;
++  // rel=compression-dictionary" fetch while Compression Dictionary Transport is
++  // off (it is: fingerprinting.cc disables the feature). The rel value is
++  // parsed and both callers reach this function without checking the runtime
++  // feature.
++  // Tor Browser: network.http.dictionaries.enable is off in release builds
++  // (modules/libpref/init/StaticPrefList.yaml).
++  if (!RuntimeEnabledFeatures::CompressionDictionaryTransportEnabled(
++          document.GetExecutionContext())) {
++    return;
++  }
++
+   if (!document.Loader() || document.Loader()->Archive()) {
+     return;
+   }

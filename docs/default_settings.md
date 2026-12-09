@@ -17,7 +17,6 @@ Link Doctor (alternate error pages) | Disabled | Not in the settings
 Offer to save passwords | Disabled | chrome://settings/passwords
 Payment autofill | Disabled | chrome://settings/payments
 Address autofill | Disabled | chrome://settings/addresses
-Preload pages | Disabled | chrome://settings/performance
 Search suggestions | Disabled | chrome://settings/syncSetup
 Show bookmark bar | Enabled | chrome://settings/appearance
 Third-party sign-in (FedCM) | Disabled | `--enable-features=FedCm`
@@ -37,10 +36,11 @@ Accept-Language | `en-US,en`, whatever the interface language is | So that the h
 Autofill AI, payment card CVC storage and card benefits | Disabled | Tor Browser turns off form autofill and its AI features.
 Password leak detection | Disabled | It would send hashed credentials to a Google service.
 Profile | Always ephemeral | The profile is deleted when the browser exits. Policies cannot turn this off. The HTTP cache is in memory. The Docker image and the Flatpak also keep the whole profile in memory (a tmpfs). A plain run of the build output has no tmpfs, so its profile is on disk until the browser exits. See [design.md](design.md#session-reset).
-Security level | Standard | chrome://settings/system. Safer and Safest turn off more features. A change applies after a restart. See [design.md](design.md#security-levels).
+Security level | Standard | chrome://settings/system. Safer and Safest turn off more features. A change applies after a restart. A toolbar button after the location bar shows the level and opens a panel with a link to the setting. See [design.md](design.md#security-levels).
 Tor exit country | Random | chrome://settings/system. A country can be chosen. Choosing one restarts Tor.
 Tor bridges, proxy and firewall | All off | chrome://settings/system, Connection. Bridges can be built-in (obfs4, meek, snowflake) or custom lines. The proxy can be SOCKS4, SOCKS5 or HTTP/HTTPS. The firewall setting limits Tor to the ports you enter (the field is empty and shows `80, 443` as an example). Saving a change restarts Tor. The settings are kept in Local State, in plain text, so they stay after the session reset. They are refused in direct mode. See [design.md](design.md#the-bundled-tor).
-Onion site keys | None saved | chrome://settings/system. A key is saved only if you tick "Remember this key" when an onion site asks for it. See [design.md](design.md#onion-services).
+Onion site keys | None saved | chrome://settings/system. A key is saved only if you tick "Remember this key" when an onion site asks for it. Other keys are kept in memory until the browser exits or New Identity, and are added to Tor again when davidium restarts it. See [design.md](design.md#onion-services).
+Preloading, prefetch, prerender and preconnect | Always off, not configurable | The "Preload pages" row is removed from `chrome://settings/performance`. Whatever the stored preference or a policy says, the browser does not preload. Early Hints never preconnect; their preload hints still go through Tor. Not in the settings. See [design.md](design.md#all-traffic-goes-through-tor).
 Browsing history | Not recorded | Not in the settings (`davidium.history_recording_disabled`). The downloads list, "Reopen closed tab" and the Recent tabs menu still work during the session. See [design.md](design.md#session-reset).
 Spell-check language | `en-US`, whatever the interface language is | The only dictionary is the bundled en-US one, and nothing is downloaded. Not in the settings: the Languages section is removed. See [design.md](design.md#spell-checking).
 Proxy settings row | Removed from the settings | All traffic goes through Tor, so there is no proxy to set. See [design.md](design.md#all-traffic-goes-through-tor).
@@ -53,7 +53,7 @@ Proxy | Fixed to Tor, including `localhost` and other loopback addresses | `--pr
 TLS session resumption | Off while Tor carries the connection | Not in the settings. New Identity also clears the session cache.
 Certificate trust | Chrome Root Store only; static key pins enforced for every chain | The NSS user database and the system NSS trust settings are ignored, so a locally installed CA does not validate. Tor mode and direct mode.
 Storage quota | `navigator.storage.estimate()` reports usage plus 10 GiB | The pool is 50 GiB, capped at half of the volume that holds the profile. A site may use a fifth of the pool, at most 10 GiB. Not in the settings.
-Service workers | Refused for web content (`navigator.serviceWorker` throws a `SecurityError`) | Extensions and browser pages keep them. Not in the settings.
+Service workers | Hidden and refused: `navigator.serviceWorker` and the service worker interfaces are undefined in windows and in dedicated and shared workers, and the browser refuses every web scope | Extension background service workers keep working. Extension and browser pages lose `navigator.serviceWorker` too, as in Tor Browser. Not in the settings. See [design.md](design.md#fingerprinting).
 External applications (`mailto:`, `tel:` and every other scheme) | Never launched | No "Open app?" prompt. Typing such a scheme in the address bar searches for it. Direct mode too.
 Cast (Media Router) | Removed | No toolbar button, menu entry or local-network discovery. Policies and flags cannot turn it on.
 Protected content (EME, Widevine) | Off | Widevine is not built. `navigator.requestMediaKeySystemAccess` exists and accepts only Clear Key.
@@ -61,6 +61,10 @@ PDF scripting and XFA | Never run | PDF viewing is unchanged.
 Warning "Be careful opening downloads" | Shown until you press "Got it" | In the download bubble and on `chrome://downloads`. Not shown in direct mode. The choice is kept in Local State (`davidium.download_tor_warning_dismissed`).
 Crash dumps | Uploads off; dumps are deleted at start and exit | Crashpad writes to `$XDG_RUNTIME_DIR/davidium/Crash Reports`, or to a `davidium/Crash Reports` folder in the default user data directory. Tor's `notice.log` is deleted when Tor stops.
 XSLT, WebCodecs, `performance.memory` and `console.memory` | Not exposed | See [design.md](design.md#fingerprinting).
+HEVC (H.265) | Reported as unsupported | As in Tor Browser (`media.hevc.enabled` is false). `flags.gn` turns the HEVC parser and hardware decoder off, and the media code answers "not supported" in every build. Not in the settings. See [design.md](design.md#fingerprinting).
+WebGL limits | Tor Browser's common limits, enforced | Texture units, vertex attributes, uniform and varying vectors and `gl_PointSize` are limited in ANGLE for every WebGL context. Not in the settings. See [design.md](design.md#fingerprinting).
+Onion-Location | A ".onion available" button appears in the location bar when an `https` page names its onion service; nothing redirects by itself | The first time, a "Try Onion Services" bubble opens under the button (Local State `davidium.onion_location.notification_shown`). Not in the settings. Tor mode only. See [design.md](design.md#onion-services).
+Crypto address warning | A dialog when a plain `http` page copies something that looks like a Bitcoin, Ethereum, Zcash t-address or Monero address | Offers "Reload Tab with a New Circuit". The copy is never blocked. Not in the settings. Tor mode only. See [design.md](design.md#links-and-drags).
 `.onion` sites | `http://` is treated as potentially trustworthy, no HTTPS upgrade, no Referer sent to other hosts, `Origin: null` for cross-origin requests, onion-specific error pages | As in Tor Browser. Tor mode only for the trust and the upgrade exemption: direct mode treats `.onion` as an ordinary host. See [design.md](design.md#onion-services).
 uBlock Origin Lite | Complete filtering on all sites, every ruleset enabled | In the extension's own settings.
 NoScript | Policy of Tor Browser's current security level | In the extension's own settings.

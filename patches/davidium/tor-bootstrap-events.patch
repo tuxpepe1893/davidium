@@ -1,0 +1,1040 @@
+# Parse Tor's STATUS_CLIENT BOOTSTRAP events (progress, failure, log fallback) and track the first failure, as Tor Browser 16.0 TorProvider does; pure and unit-tested.
+diff --git a/chrome/browser/davidium/tor_control_parse.cc b/chrome/browser/davidium/tor_control_parse.cc
+--- a/chrome/browser/davidium/tor_control_parse.cc
++++ b/chrome/browser/davidium/tor_control_parse.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/davidium/tor_control_parse.h"
+ 
++#include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
+ #include <utility>
+@@ -969,4 +970,400 @@ std::string ShortenOnionAddress(std::string_view address) {
+   return out;
+ }
+ 
++// ---- Bootstrap progress and failures --------------------------------------
++
++namespace {
++
++constexpr size_t kMaxBootstrapValueBytes = 1024;
++constexpr size_t kMaxBootstrapLineBytes = 8192;
++
++// The length of the well-formed UTF-8 sequence that starts at `text[i]`
++// (RFC 3629: no overlong forms, no surrogates, nothing above U+10FFFF), or 0.
++size_t Utf8SequenceLength(std::string_view text, size_t i) {
++  const unsigned char c = static_cast<unsigned char>(text[i]);
++  size_t length = 0;
++  if (c < 0x80) {
++    return 1;
++  } else if (c >= 0xC2 && c <= 0xDF) {
++    length = 2;
++  } else if (c >= 0xE0 && c <= 0xEF) {
++    length = 3;
++  } else if (c >= 0xF0 && c <= 0xF4) {
++    length = 4;
++  } else {
++    return 0;
++  }
++  if (i + length > text.size()) {
++    return 0;
++  }
++  for (size_t k = 1; k < length; ++k) {
++    if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) {
++      return 0;
++    }
++  }
++  const unsigned char second = static_cast<unsigned char>(text[i + 1]);
++  if ((c == 0xE0 && second < 0xA0) || (c == 0xED && second > 0x9F) ||
++      (c == 0xF0 && second < 0x90) || (c == 0xF4 && second > 0x8F)) {
++    return 0;
++  }
++  return length;
++}
++
++// `text` as valid UTF-8, of at most `max_bytes`: bytes that are not part of a
++// well-formed sequence become '?', and the cut never splits a character. Tor's
++// own strings are ASCII, but the callers put these in places that need UTF-8
++// (base::Value, for one), so they are made safe here.
++std::string ToBoundedUtf8(std::string_view text, size_t max_bytes) {
++  std::string out;
++  size_t i = 0;
++  while (i < text.size()) {
++    const size_t length = Utf8SequenceLength(text, i);
++    const size_t take = length == 0 ? 1 : length;
++    if (out.size() + take > max_bytes) {
++      break;
++    }
++    if (length == 0) {
++      out.push_back('?');
++    } else {
++      out.append(text.substr(i, length));
++    }
++    i += take;
++  }
++  return out;
++}
++
++// Reads the KEY=value pairs of `text`, where a value is a quoted string with
++// C escapes or a run of characters that are not white space. Tor Browser does
++// the same with one regular expression (TorControlPort.sys.mjs, #getKeyValues:
++// \s*([^=]+)=("(?:[^"\\]|\\.)*"|\S+)\s*). A later pair with the same key
++// replaces an earlier one. Reading stops at the first thing that is not a
++// pair.
++std::vector<std::pair<std::string, std::string>> ReadKeyValues(
++    std::string_view text) {
++  std::vector<std::pair<std::string, std::string>> pairs;
++  size_t i = 0;
++  while (i < text.size()) {
++    while (i < text.size() && IsSpace(text[i])) {
++      ++i;
++    }
++    const size_t key_start = i;
++    while (i < text.size() && text[i] != '=' && !IsSpace(text[i])) {
++      ++i;
++    }
++    if (i >= text.size() || text[i] != '=' || i == key_start) {
++      break;
++    }
++    const std::string key(text.substr(key_start, i - key_start));
++    ++i;  // '='
++    std::string value;
++    if (i < text.size() && text[i] == '"') {
++      size_t j = i + 1;
++      while (j < text.size() && text[j] != '"') {
++        j += (text[j] == '\\') ? 2 : 1;
++      }
++      if (j >= text.size()) {
++        // No closing quote: take the rest as it is.
++        value = std::string(text.substr(i + 1));
++        i = text.size();
++      } else {
++        const std::string_view quoted = text.substr(i, j + 1 - i);
++        std::optional<std::string> unescaped = UnescapeControlString(quoted);
++        value = unescaped ? std::move(*unescaped)
++                          : std::string(quoted.substr(1, quoted.size() - 2));
++        i = j + 1;
++      }
++    } else {
++      const size_t value_start = i;
++      while (i < text.size() && !IsSpace(text[i])) {
++        ++i;
++      }
++      value = std::string(text.substr(value_start, i - value_start));
++    }
++    value = ToBoundedUtf8(value, kMaxBootstrapValueBytes);
++    bool replaced = false;
++    for (auto& pair : pairs) {
++      if (pair.first == key) {
++        pair.second = value;
++        replaced = true;
++      }
++    }
++    if (!replaced) {
++      pairs.emplace_back(key, std::move(value));
++    }
++  }
++  return pairs;
++}
++
++// A whole number of at most nine digits.
++std::optional<int> ParseSmallInt(std::string_view text) {
++  if (text.empty() || text.size() > 9) {
++    return std::nullopt;
++  }
++  int value = 0;
++  for (char c : text) {
++    if (!IsDigit(c)) {
++      return std::nullopt;
++    }
++    value = value * 10 + (c - '0');
++  }
++  return value;
++}
++
++}  // namespace
++
++std::optional<BootstrapStatus> ParseBootstrapStatus(std::string_view text) {
++  if (text.size() > kMaxBootstrapLineBytes) {
++    return std::nullopt;
++  }
++  // Tor Browser: /^(NOTICE|WARN) BOOTSTRAP\s*(.*)/. It does not accept ERR
++  // (a comment there asks whether it can happen at all); this does, and
++  // IsBootstrapFailure() ignores it, so the outcome is the same.
++  const size_t space = text.find(' ');
++  if (space == std::string_view::npos) {
++    return std::nullopt;
++  }
++  BootstrapStatus status;
++  const std::string_view severity = text.substr(0, space);
++  if (severity == "NOTICE") {
++    status.severity = BootstrapStatus::Severity::kNotice;
++  } else if (severity == "WARN") {
++    status.severity = BootstrapStatus::Severity::kWarn;
++  } else if (severity == "ERR") {
++    status.severity = BootstrapStatus::Severity::kErr;
++  } else {
++    return std::nullopt;
++  }
++  std::string_view rest = text.substr(space + 1);
++  constexpr std::string_view kAction = "BOOTSTRAP";
++  if (!StartsWith(rest, kAction) ||
++      (rest.size() > kAction.size() && !IsSpace(rest[kAction.size()]))) {
++    return std::nullopt;
++  }
++  rest.remove_prefix(kAction.size());
++
++  for (const auto& [key, value] : ReadKeyValues(rest)) {
++    if (key == "PROGRESS") {
++      const std::optional<int> progress = ParseSmallInt(value);
++      if (!progress || *progress > 100) {
++        return std::nullopt;
++      }
++      status.progress = *progress;
++    } else if (key == "TAG") {
++      status.tag = value;
++    } else if (key == "SUMMARY") {
++      status.summary = value;
++    } else if (key == "WARNING") {
++      status.warning = value;
++    } else if (key == "REASON") {
++      status.reason = value;
++    } else if (key == "COUNT") {
++      const std::optional<int> count = ParseSmallInt(value);
++      status.count = count ? *count : -1;
++    } else if (key == "RECOMMENDATION") {
++      status.recommendation = value;
++    } else if (key == "HOSTID") {
++      status.host_id = value;
++    } else if (key == "HOSTADDR") {
++      status.host_addr = value;
++    }
++  }
++  return status;
++}
++
++bool IsBootstrapFailure(const BootstrapStatus& status) {
++  // Tor Browser: TorProvider.sys.mjs, #processBootstrapStatus.
++  return status.severity == BootstrapStatus::Severity::kWarn &&
++         status.progress != 100 && status.recommendation != "ignore";
++}
++
++std::optional<BootstrapStatus> FindBootstrapProblemInLog(
++    std::string_view log_text) {
++  // tor 0.4.9.18, control_bootstrap.c: "Problem bootstrapping. Stuck at %d%%
++  // (%s): %s. (%s; %s; count %d; recommendation %s; host %s at %s)".
++  constexpr std::string_view kMarker = "Problem bootstrapping. Stuck at ";
++  size_t pos = 0;
++  while ((pos = log_text.find(kMarker, pos)) != std::string_view::npos) {
++    const size_t line_end = std::min(log_text.find('\n', pos), log_text.size());
++    std::string_view line = log_text.substr(pos, line_end - pos);
++    pos = line_end;
++    if (!line.empty() && line.back() == '\r') {
++      line.remove_suffix(1);
++    }
++    line.remove_prefix(kMarker.size());
++    if (line.size() > kMaxBootstrapLineBytes) {
++      continue;
++    }
++
++    // "<progress>% (<tag>): <summary>. (<details>)"
++    const size_t percent = line.find("% (");
++    if (percent == std::string_view::npos) {
++      continue;
++    }
++    const std::optional<int> progress = ParseSmallInt(line.substr(0, percent));
++    if (!progress || *progress > 100) {
++      continue;
++    }
++    std::string_view rest = line.substr(percent + 3);
++    const size_t tag_end = rest.find("): ");
++    if (tag_end == std::string_view::npos) {
++      continue;
++    }
++    BootstrapStatus status;
++    status.severity = BootstrapStatus::Severity::kWarn;
++    status.progress = *progress;
++    status.tag =
++        ToBoundedUtf8(rest.substr(0, tag_end), kMaxBootstrapValueBytes);
++    rest.remove_prefix(tag_end + 3);
++    const size_t details_start = rest.find(". (");
++    if (details_start == std::string_view::npos || rest.back() != ')') {
++      continue;
++    }
++    status.summary =
++        ToBoundedUtf8(rest.substr(0, details_start), kMaxBootstrapValueBytes);
++    std::string_view details =
++        rest.substr(details_start + 3, rest.size() - details_start - 4);
++    // "<warning>; <reason>; count <n>; recommendation <r>; host <id> at <addr>"
++    // The warning is text from Tor and could hold "; ", so the fields are read
++    // from the end.
++    std::vector<std::string_view> fields;
++    while (fields.size() < 4) {
++      const size_t sep = details.rfind("; ");
++      if (sep == std::string_view::npos) {
++        break;
++      }
++      fields.push_back(details.substr(sep + 2));
++      details = details.substr(0, sep);
++    }
++    if (fields.size() < 4) {
++      continue;
++    }
++    // fields: host, recommendation, count, reason (from the end).
++    const std::string_view recommendation = fields[1];
++    const std::string_view count = fields[2];
++    constexpr std::string_view kRecommendation = "recommendation ";
++    constexpr std::string_view kCount = "count ";
++    if (!StartsWith(recommendation, kRecommendation) ||
++        !StartsWith(count, kCount)) {
++      continue;
++    }
++    status.recommendation = ToBoundedUtf8(
++        recommendation.substr(kRecommendation.size()), kMaxBootstrapValueBytes);
++    const std::optional<int> count_value =
++        ParseSmallInt(count.substr(kCount.size()));
++    status.count = count_value ? *count_value : -1;
++    status.reason = ToBoundedUtf8(fields[3], kMaxBootstrapValueBytes);
++    status.warning = ToBoundedUtf8(details, kMaxBootstrapValueBytes);
++    return status;
++  }
++  return std::nullopt;
++}
++
++BootstrapTracker::BootstrapTracker() = default;
++
++void BootstrapTracker::Reset() {
++  snapshot_ = Snapshot();
++  failures_ = 0;
++  have_last_ = false;
++  last_tag_.clear();
++  last_reason_.clear();
++}
++
++bool BootstrapTracker::OnEvent(const BootstrapStatus& status) {
++  const Snapshot before = snapshot_;
++  if (IsBootstrapFailure(status)) {
++    RecordFailure(status);
++  } else if (status.severity != BootstrapStatus::Severity::kErr) {
++    OnSnapshot(status);
++  }
++  return !(snapshot_ == before);
++}
++
++bool BootstrapTracker::OnSnapshot(const BootstrapStatus& status) {
++  const Snapshot before = snapshot_;
++  // Progress never goes back within one Tor process.
++  if (status.progress >= snapshot_.progress && status.progress >= 0) {
++    snapshot_.progress = status.progress;
++    snapshot_.tag = status.tag;
++    snapshot_.summary = status.summary;
++    if (status.progress == 100) {
++      snapshot_.done = true;
++      snapshot_.failed = false;
++      snapshot_.failure = BootstrapFailure();
++    }
++  }
++  return !(snapshot_ == before);
++}
++
++bool BootstrapTracker::OnLogProgress(int percent) {
++  if (percent <= snapshot_.progress || percent > 100) {
++    return false;
++  }
++  snapshot_.progress = percent;
++  // The log line has a tag and summary too, but they are not read from it.
++  snapshot_.tag.clear();
++  snapshot_.summary.clear();
++  if (percent == 100) {
++    snapshot_.done = true;
++    snapshot_.failed = false;
++    snapshot_.failure = BootstrapFailure();
++  }
++  return true;
++}
++
++bool BootstrapTracker::OnLogProblem(const BootstrapStatus& status) {
++  const Snapshot before = snapshot_;
++  if (IsBootstrapFailure(status)) {
++    RecordFailure(status);
++  }
++  return !(snapshot_ == before);
++}
++
++BootstrapAttemptStatus JudgeBootstrapAttempt(
++    const BootstrapTracker::Snapshot& snapshot,
++    bool process_gone,
++    bool timed_out) {
++  if (snapshot.done) {
++    return BootstrapAttemptStatus::kBootstrapped;
++  }
++  if (snapshot.failed) {
++    return BootstrapAttemptStatus::kFailed;
++  }
++  if (process_gone) {
++    return BootstrapAttemptStatus::kProcessGone;
++  }
++  if (timed_out) {
++    return BootstrapAttemptStatus::kTimedOut;
++  }
++  return BootstrapAttemptStatus::kRunning;
++}
++
++bool BootstrapTracker::RecordFailure(const BootstrapStatus& status) {
++  // Tor Browser: TorProvider.sys.mjs, #notifyBootstrapError. A failure whose
++  // TAG and REASON are those of the last one is not told again.
++  if (have_last_ && status.tag == last_tag_ && status.reason == last_reason_) {
++    return false;
++  }
++  have_last_ = true;
++  last_tag_ = status.tag;
++  last_reason_ = status.reason;
++  ++failures_;
++  if (snapshot_.done || snapshot_.failed) {
++    // Only the first failure is kept (and none after Tor got to 100%).
++    return false;
++  }
++  snapshot_.failed = true;
++  snapshot_.failure.tag = status.tag;
++  snapshot_.failure.summary = status.summary;
++  snapshot_.failure.warning = status.warning;
++  snapshot_.failure.reason = status.reason;
++  snapshot_.failure.progress = std::max(status.progress, 0);
++  snapshot_.failure.count = std::max(status.count, 0);
++  if (status.progress >= snapshot_.progress) {
++    snapshot_.progress = std::max(status.progress, 0);
++    snapshot_.tag = status.tag;
++    snapshot_.summary = status.summary;
++  }
++  return true;
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_control_parse.h b/chrome/browser/davidium/tor_control_parse.h
+--- a/chrome/browser/davidium/tor_control_parse.h
++++ b/chrome/browser/davidium/tor_control_parse.h
+@@ -258,6 +258,185 @@ bool OnionClientAuthRemoveSucceeded(int status);
+ // (TorUIUtils.sys.mjs, shortenOnionAddress). The ellipsis is U+2026 in UTF-8.
+ std::string ShortenOnionAddress(std::string_view address);
+ 
++// ---- Bootstrap progress and failures --------------------------------------
++
++// Tor Browser 16.0 (toolkit/components/tor-launcher/TorProvider.sys.mjs,
++// #processBootstrapStatus and #notifyBootstrapError, and TorControlPort.sys.mjs,
++// #handleNotification and #parseBootstrapStatus) turns on the STATUS_CLIENT
++// event and reads Tor's BOOTSTRAP statuses from it. Tor 0.4.9.18 writes them
++// in control_bootstrap.c (control_event_bootstrap_core and
++// control_event_bootstrap_problem):
++//
++//   650 STATUS_CLIENT NOTICE BOOTSTRAP PROGRESS=10 TAG=conn_done
++//       SUMMARY="Connected to a relay"
++//   650 STATUS_CLIENT WARN BOOTSTRAP PROGRESS=10 TAG=conn_pt
++//       SUMMARY="Connecting to pluggable transport" WARNING="Connection timed
++//       out" REASON=TIMEOUT COUNT=10 RECOMMENDATION=warn HOSTID="?" HOSTADDR="?"
++//
++// (each on one line). GETINFO status/bootstrap-phase answers with the same
++// text after "status/bootstrap-phase=".
++struct BootstrapStatus {
++  enum class Severity { kNotice, kWarn, kErr };
++
++  Severity severity = Severity::kNotice;
++  // 0 to 100, or -1 when the line has no PROGRESS.
++  int progress = -1;
++  // The phase, for example "conn_pt" or "done", and its English summary.
++  std::string tag;
++  std::string summary;
++  // Only in a problem report (WARN): what went wrong, a short tag for it
++  // ("TIMEOUT", "CONNECTREFUSED", ...), how many problems this phase had, and
++  // whether Tor thinks the user should be told: "warn", or "ignore" while it
++  // is only the first few problems.
++  std::string warning;
++  std::string reason;
++  int count = -1;
++  std::string recommendation;
++  // The relay (fingerprint) and "address:port" the problem is about; "?" when
++  // Tor does not know. Can name a bridge, so callers must not log them.
++  std::string host_id;
++  std::string host_addr;
++};
++
++// Parses the text of a STATUS_CLIENT event without its event name
++// ("NOTICE BOOTSTRAP PROGRESS=..."), which is ControlEvent::data of an event
++// whose type is "STATUS_CLIENT", or the value of GETINFO status/bootstrap-phase.
++// nullopt for any other status line (STATUS_CLIENT has other actions, such as
++// CIRCUIT_ESTABLISHED), or a PROGRESS that is not 0 to 100. Values may be long
++// (they come from the control socket): each is cut at 1024 bytes, never in the
++// middle of a UTF-8 character, and bytes that are not valid UTF-8 become '?',
++// so every string of the result is valid UTF-8 (safe for a base::Value).
++std::optional<BootstrapStatus> ParseBootstrapStatus(std::string_view text);
++
++// Tor Browser's test for a bootstrap error (TorProvider.sys.mjs,
++// #processBootstrapStatus): a status that came as an event (a snapshot from
++// GETINFO is never an error), has severity WARN, is not at 100%, and whose
++// RECOMMENDATION is not "ignore". Tor only sets "warn" after ten problems in
++// one phase, or at once when it cannot connect to any bridge or has no route
++// (control_bootstrap.c). Tor Browser tests for "not ignore", so a WARN without
++// a RECOMMENDATION counts as an error as well.
++bool IsBootstrapFailure(const BootstrapStatus& status);
++
++// The first bootstrap problem in the text of Tor's notice log, as the WARN
++// status Tor sent for it, for when the control socket cannot be used. Tor logs
++// a problem only when its recommendation is "warn" (control_bootstrap.c logs it
++// at INFO otherwise), in the form
++//   [warn] Problem bootstrapping. Stuck at 10% (conn_pt): Connecting to
++//   pluggable transport. (Connection timed out; TIMEOUT; count 10;
++//   recommendation warn; host ? at ?)
++// The result has severity kWarn, the progress, tag, summary, warning, reason,
++// count and recommendation "warn". nullopt if there is no such line. The strings
++// are cut and made valid UTF-8 as for ParseBootstrapStatus().
++std::optional<BootstrapStatus> FindBootstrapProblemInLog(
++    std::string_view log_text);
++
++// What is known about a failed bootstrap: the part of BootstrapStatus that
++// is meant to be shown. Every string is valid UTF-8 and at most 1024 bytes (see
++// ParseBootstrapStatus()), so it can go into a base::Value as it is.
++struct BootstrapFailure {
++  bool operator==(const BootstrapFailure&) const = default;
++
++  // Phase and summary, as Tor names them ("conn_pt", "Connecting to pluggable
++  // transport"). Tor Browser shows its own text for each tag (TorStrings
++  // bootstrapStatus in TorStrings.sys.mjs).
++  std::string tag;
++  std::string summary;
++  // Tor's own description of the problem and its short reason tag. They name
++  // no address.
++  std::string warning;
++  std::string reason;
++  // The progress at which Tor got stuck.
++  int progress = 0;
++  // How many problems Tor had counted in that phase.
++  int count = 0;
++};
++
++// Follows the BOOTSTRAP statuses of one Tor process: its progress, and its
++// first failure. Plain state, no threads: the owner feeds it and reads it from
++// one sequence. Make a new one (or Reset()) for every new Tor process.
++class BootstrapTracker {
++ public:
++  // What the tracker knows. Equal values mean nothing visible changed.
++  struct Snapshot {
++    bool operator==(const Snapshot&) const = default;
++
++    // The last PROGRESS, 0 before any is known.
++    int progress = 0;
++    std::string tag;
++    std::string summary;
++    // True once the PROGRESS was 100.
++    bool done = false;
++    // True once a failure was seen, and `failure` is then the first one. Both
++    // are cleared when Tor reaches 100%: a Tor that got there was not stuck.
++    bool failed = false;
++    BootstrapFailure failure;
++  };
++
++  BootstrapTracker();
++
++  // Forgets everything.
++  void Reset();
++
++  // A STATUS_CLIENT event. Returns true if the snapshot changed.
++  //
++  // A failure is recorded once per process, the first one; a later failure
++  // does not replace it. Tor Browser tells its listeners about a failure only
++  // when its TAG or REASON differs from the last one it told them about
++  // (TorProvider.sys.mjs, #lastWarning): failures() counts those, so a report
++  // that repeats does not count twice.
++  bool OnEvent(const BootstrapStatus& status);
++
++  // The answer to GETINFO status/bootstrap-phase: the state now, which is never
++  // a failure (Tor Browser passes isNotification=false for it).
++  bool OnSnapshot(const BootstrapStatus& status);
++
++  // The progress from the log text ("Bootstrapped N%"), for when there is no
++  // control connection. Only moves forward. Returns true if it changed.
++  bool OnLogProgress(int percent);
++
++  // A bootstrap problem found in the log (FindBootstrapProblemInLog()).
++  bool OnLogProblem(const BootstrapStatus& status);
++
++  const Snapshot& snapshot() const { return snapshot_; }
++  // How many failures with a TAG or REASON that differs from the previous one
++  // were seen.
++  int failures() const { return failures_; }
++
++ private:
++  bool RecordFailure(const BootstrapStatus& status);
++
++  Snapshot snapshot_;
++  int failures_ = 0;
++  bool have_last_ = false;
++  std::string last_tag_;
++  std::string last_reason_;
++};
++
++// Where a try at bootstrapping with other bridges stands, from what the
++// tracker knows (TorService::TryTemporaryBridges()).
++enum class BootstrapAttemptStatus {
++  kRunning,
++  // Tor reached 100%.
++  kBootstrapped,
++  // Tor reported its first failure (IsBootstrapFailure()).
++  kFailed,
++  // Neither happened in time. Tor Browser has no time limit here
++  // (TorBootstrapRequest.sys.mjs, `timeout = 0`); davidium has one so that an
++  // attempt always ends.
++  kTimedOut,
++  // The Tor process is gone.
++  kProcessGone,
++};
++
++// Tor Browser's AutoBootstrapAttempt ends an attempt when the bootstrap
++// completes or on the first error (TorConnect.sys.mjs, #runBootstrapAttempt
++// and TorBootstrapRequest.sys.mjs). Completion wins over everything else, then
++// a failure, then a vanished process, then the time limit.
++BootstrapAttemptStatus JudgeBootstrapAttempt(
++    const BootstrapTracker::Snapshot& snapshot,
++    bool process_gone,
++    bool timed_out);
++
+ }  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_DAVIDIUM_TOR_CONTROL_PARSE_H_
+diff --git a/chrome/browser/davidium/tor_control_parse_unittest.cc b/chrome/browser/davidium/tor_control_parse_unittest.cc
+--- a/chrome/browser/davidium/tor_control_parse_unittest.cc
++++ b/chrome/browser/davidium/tor_control_parse_unittest.cc
+@@ -4,7 +4,9 @@
+ 
+ #include "chrome/browser/davidium/tor_control_parse.h"
+ 
++#include <optional>
+ #include <string>
++#include <string_view>
+ 
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+@@ -464,4 +466,424 @@ TEST(ShortenOnionAddressTest, Shortens) {
+   EXPECT_EQ(alias, ShortenOnionAddress(alias));
+ }
+ 
++
++// ---- Bootstrap progress and failures --------------------------------------
++
++namespace {
++
++// The lines are the shapes tor 0.4.9.18 writes (control_bootstrap.c).
++constexpr char kProgressEvent[] =
++    "NOTICE BOOTSTRAP PROGRESS=10 TAG=conn_done "
++    "SUMMARY=\"Connected to a relay\"";
++constexpr char kProblemEvent[] =
++    "WARN BOOTSTRAP PROGRESS=10 TAG=conn_pt "
++    "SUMMARY=\"Connecting to pluggable transport\" "
++    "WARNING=\"Connection timed out\" REASON=TIMEOUT COUNT=10 "
++    "RECOMMENDATION=warn HOSTID=\"?\" HOSTADDR=\"192.0.2.10:443\"";
++constexpr char kIgnoredProblemEvent[] =
++    "WARN BOOTSTRAP PROGRESS=14 TAG=handshake "
++    "SUMMARY=\"Handshaking with a relay\" "
++    "WARNING=\"Connection reset by peer\" REASON=CONNECTRESET COUNT=3 "
++    "RECOMMENDATION=ignore "
++    "HOSTID=\"0123456789ABCDEF0123456789ABCDEF01234567\" "
++    "HOSTADDR=\"198.51.100.7:9001\"";
++
++BootstrapStatus MustParseBootstrap(std::string_view text) {
++  std::optional<BootstrapStatus> status = ParseBootstrapStatus(text);
++  EXPECT_TRUE(status.has_value()) << text;
++  return status.value_or(BootstrapStatus());
++}
++
++}  // namespace
++
++TEST(BootstrapStatusTest, ParsesProgress) {
++  const BootstrapStatus status = MustParseBootstrap(kProgressEvent);
++  EXPECT_EQ(BootstrapStatus::Severity::kNotice, status.severity);
++  EXPECT_EQ(10, status.progress);
++  EXPECT_EQ("conn_done", status.tag);
++  EXPECT_EQ("Connected to a relay", status.summary);
++  EXPECT_EQ("", status.reason);
++  EXPECT_EQ(-1, status.count);
++  EXPECT_FALSE(IsBootstrapFailure(status));
++}
++
++TEST(BootstrapStatusTest, ParsesProblem) {
++  const BootstrapStatus status = MustParseBootstrap(kProblemEvent);
++  EXPECT_EQ(BootstrapStatus::Severity::kWarn, status.severity);
++  EXPECT_EQ(10, status.progress);
++  EXPECT_EQ("conn_pt", status.tag);
++  EXPECT_EQ("Connecting to pluggable transport", status.summary);
++  EXPECT_EQ("Connection timed out", status.warning);
++  EXPECT_EQ("TIMEOUT", status.reason);
++  EXPECT_EQ(10, status.count);
++  EXPECT_EQ("warn", status.recommendation);
++  EXPECT_EQ("?", status.host_id);
++  EXPECT_EQ("192.0.2.10:443", status.host_addr);
++  EXPECT_TRUE(IsBootstrapFailure(status));
++}
++
++TEST(BootstrapStatusTest, IgnoredProblemIsNotAFailure) {
++  const BootstrapStatus status = MustParseBootstrap(kIgnoredProblemEvent);
++  EXPECT_EQ(BootstrapStatus::Severity::kWarn, status.severity);
++  EXPECT_EQ("ignore", status.recommendation);
++  EXPECT_FALSE(IsBootstrapFailure(status));
++}
++
++TEST(BootstrapStatusTest, WarnWithoutRecommendationIsAFailure) {
++  // Tor Browser tests for "not ignore".
++  const BootstrapStatus status = MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=5 TAG=conn SUMMARY=\"Connecting to a relay\"");
++  EXPECT_TRUE(IsBootstrapFailure(status));
++}
++
++TEST(BootstrapStatusTest, NoticeAndErrAreNeverFailures) {
++  BootstrapStatus status = MustParseBootstrap(kProblemEvent);
++  status.severity = BootstrapStatus::Severity::kNotice;
++  EXPECT_FALSE(IsBootstrapFailure(status));
++  const BootstrapStatus err = MustParseBootstrap(
++      "ERR BOOTSTRAP PROGRESS=10 TAG=conn RECOMMENDATION=warn");
++  EXPECT_EQ(BootstrapStatus::Severity::kErr, err.severity);
++  EXPECT_FALSE(IsBootstrapFailure(err));
++}
++
++TEST(BootstrapStatusTest, ProblemAt100IsNotAFailure) {
++  const BootstrapStatus status = MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\" "
++      "RECOMMENDATION=warn");
++  EXPECT_FALSE(IsBootstrapFailure(status));
++}
++
++TEST(BootstrapStatusTest, DoneAndBootstrapPhaseValue) {
++  const BootstrapStatus status =
++      MustParseBootstrap("NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"");
++  EXPECT_EQ(100, status.progress);
++  EXPECT_EQ("done", status.tag);
++  EXPECT_EQ("Done", status.summary);
++}
++
++TEST(BootstrapStatusTest, ReadsAnEventOfAReply) {
++  ControlReplyReader reader;
++  reader.Append(std::string("650 STATUS_CLIENT ") + kProblemEvent + "\r\n");
++  ControlReply reply;
++  ASSERT_TRUE(reader.Next(&reply));
++  std::optional<ControlEvent> event = ParseEvent(reply);
++  ASSERT_TRUE(event);
++  EXPECT_EQ("STATUS_CLIENT", event->type);
++  const BootstrapStatus status = MustParseBootstrap(event->data);
++  EXPECT_EQ("TIMEOUT", status.reason);
++}
++
++TEST(BootstrapStatusTest, ReadsGetInfoBootstrapPhase) {
++  ControlReplyReader reader;
++  reader.Append(
++      "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=45 "
++      "TAG=loading_status SUMMARY=\"Loading networkstatus consensus\"\r\n"
++      "250 OK\r\n");
++  ControlReply reply;
++  ASSERT_TRUE(reader.Next(&reply));
++  std::optional<std::string> value =
++      GetInfoValue(reply, "status/bootstrap-phase");
++  ASSERT_TRUE(value);
++  const BootstrapStatus status = MustParseBootstrap(*value);
++  EXPECT_EQ(45, status.progress);
++  EXPECT_EQ("loading_status", status.tag);
++  EXPECT_EQ("Loading networkstatus consensus", status.summary);
++}
++
++TEST(BootstrapStatusTest, OtherStatusLinesAreNotBootstrap) {
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE CIRCUIT_ESTABLISHED"));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE ENOUGH_DIR_INFO"));
++  EXPECT_FALSE(ParseBootstrapStatus("WARN DANGEROUS_VERSION CURRENT=0.4.9.18"));
++  EXPECT_FALSE(ParseBootstrapStatus("INFO BOOTSTRAP PROGRESS=10"));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAPPED PROGRESS=10"));
++  EXPECT_FALSE(ParseBootstrapStatus("BOOTSTRAP PROGRESS=10"));
++  EXPECT_FALSE(ParseBootstrapStatus(""));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE"));
++}
++
++TEST(BootstrapStatusTest, RejectsBadProgress) {
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAP PROGRESS=101 TAG=x"));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAP PROGRESS=ten TAG=x"));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAP PROGRESS=-1 TAG=x"));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAP PROGRESS= TAG=x"));
++  // No PROGRESS at all is allowed: progress stays -1.
++  const BootstrapStatus status = MustParseBootstrap("NOTICE BOOTSTRAP TAG=x");
++  EXPECT_EQ(-1, status.progress);
++}
++
++TEST(BootstrapStatusTest, QuotedValuesWithEscapesAndSpaces) {
++  const BootstrapStatus status = MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=10 TAG=conn "
++      "SUMMARY=\"a \\\"quoted\\\" word REASON=fake\" REASON=DONE "
++      "WARNING=\"back\\\\slash\"");
++  EXPECT_EQ("a \"quoted\" word REASON=fake", status.summary);
++  EXPECT_EQ("DONE", status.reason);
++  EXPECT_EQ("back\\slash", status.warning);
++}
++
++TEST(BootstrapStatusTest, LaterKeyReplacesEarlierOne) {
++  const BootstrapStatus status =
++      MustParseBootstrap("NOTICE BOOTSTRAP PROGRESS=5 TAG=a TAG=b");
++  EXPECT_EQ("b", status.tag);
++}
++
++TEST(BootstrapStatusTest, UnterminatedQuoteAndExtraSpaces) {
++  const BootstrapStatus status = MustParseBootstrap(
++      "WARN BOOTSTRAP   PROGRESS=10   TAG=conn   SUMMARY=\"cut off");
++  EXPECT_EQ(10, status.progress);
++  EXPECT_EQ("conn", status.tag);
++  EXPECT_EQ("cut off", status.summary);
++}
++
++TEST(BootstrapStatusTest, LongValuesAreCut) {
++  const std::string text = "WARN BOOTSTRAP PROGRESS=10 TAG=conn WARNING=\"" +
++                           std::string(5000, 'x') + "\" REASON=TIMEOUT";
++  const BootstrapStatus status = MustParseBootstrap(text);
++  EXPECT_EQ(1024u, status.warning.size());
++  EXPECT_EQ("TIMEOUT", status.reason);
++  EXPECT_FALSE(ParseBootstrapStatus(std::string(9000, 'A')));
++  EXPECT_FALSE(ParseBootstrapStatus("NOTICE BOOTSTRAP TAG=" +
++                                    std::string(9000, 'x')));
++}
++
++TEST(BootstrapStatusTest, ValuesAreCutAtACharacterAndValidUtf8) {
++  // 1023 bytes, then a two-byte character: the cut must not split it.
++  std::string text = "WARN BOOTSTRAP PROGRESS=10 TAG=conn WARNING=\"" +
++                     std::string(1023, 'x') + "\xC3\xA9\" REASON=TIMEOUT";
++  BootstrapStatus status = MustParseBootstrap(text);
++  EXPECT_EQ(std::string(1023, 'x'), status.warning);
++  // A byte that is not UTF-8, and a truncated sequence at the end of a value.
++  status = MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=10 TAG=conn WARNING=\"a\xFF" "b\xE2\x82\" "
++      "REASON=TIMEOUT");
++  EXPECT_EQ("a?b??", status.warning);
++  // A whole character is kept.
++  status = MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=10 TAG=conn WARNING=\"caf\xC3\xA9\"");
++  EXPECT_EQ("caf\xC3\xA9", status.warning);
++}
++
++TEST(BootstrapProblemInLogTest, ValuesAreValidUtf8) {
++  const std::string log =
++      "Dec 09 12:00:30.000 [warn] Problem bootstrapping. Stuck at 10% "
++      "(conn_pt): Connecting to pluggable transport. (Bad \xFF text; "
++      "TIMEOUT; count 10; recommendation warn; host ? at ?)\n";
++  std::optional<BootstrapStatus> status = FindBootstrapProblemInLog(log);
++  ASSERT_TRUE(status);
++  EXPECT_EQ("Bad ? text", status->warning);
++}
++
++TEST(BootstrapProblemInLogTest, ParsesTorsLogLine) {
++  const std::string log =
++      "Dec 09 12:00:00.000 [notice] Bootstrapped 5% (conn): Connecting to a "
++      "relay\n"
++      "Dec 09 12:00:30.000 [warn] Problem bootstrapping. Stuck at 10% "
++      "(conn_pt): Connecting to pluggable transport. (Connection timed out; "
++      "TIMEOUT; count 10; recommendation warn; host ? at 192.0.2.10:443)\n"
++      "Dec 09 12:00:31.000 [warn] Problem bootstrapping. Stuck at 10% "
++      "(conn_pt): Connecting to pluggable transport. (No route to host; "
++      "NOROUTE; count 11; recommendation warn; host ? at ?)\n";
++  std::optional<BootstrapStatus> status = FindBootstrapProblemInLog(log);
++  ASSERT_TRUE(status);
++  EXPECT_EQ(BootstrapStatus::Severity::kWarn, status->severity);
++  EXPECT_EQ(10, status->progress);
++  EXPECT_EQ("conn_pt", status->tag);
++  EXPECT_EQ("Connecting to pluggable transport", status->summary);
++  EXPECT_EQ("Connection timed out", status->warning);
++  EXPECT_EQ("TIMEOUT", status->reason);
++  EXPECT_EQ(10, status->count);
++  EXPECT_EQ("warn", status->recommendation);
++  EXPECT_TRUE(IsBootstrapFailure(*status));
++}
++
++TEST(BootstrapProblemInLogTest, WarningMayHoldASemicolon) {
++  std::optional<BootstrapStatus> status = FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 85% (ap_conn_done): Connected "
++      "to a relay to build circuits. (Something; odd happened; MISC; count 10; "
++      "recommendation warn; host ABCD at [2001:db8::1]:443)\r\n");
++  ASSERT_TRUE(status);
++  EXPECT_EQ(85, status->progress);
++  EXPECT_EQ("ap_conn_done", status->tag);
++  EXPECT_EQ("Something; odd happened", status->warning);
++  EXPECT_EQ("MISC", status->reason);
++}
++
++TEST(BootstrapProblemInLogTest, NoProblem) {
++  EXPECT_FALSE(FindBootstrapProblemInLog(""));
++  EXPECT_FALSE(FindBootstrapProblemInLog(
++      "[notice] Bootstrapped 100% (done): Done\n"));
++  // Not in the shape Tor writes.
++  EXPECT_FALSE(FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at x% (a): b. (c; d)\n"));
++  EXPECT_FALSE(FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 10% (a): b. (c; d; e)\n"));
++  EXPECT_FALSE(FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 10% (a)\n"));
++  EXPECT_FALSE(FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 300% (a): b. (w; R; count 1; "
++      "recommendation warn; host ? at ?)\n"));
++}
++
++TEST(BootstrapTrackerTest, FollowsProgress) {
++  BootstrapTracker tracker;
++  EXPECT_EQ(0, tracker.snapshot().progress);
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(kProgressEvent)));
++  EXPECT_EQ(10, tracker.snapshot().progress);
++  EXPECT_EQ("conn_done", tracker.snapshot().tag);
++  EXPECT_EQ("Connected to a relay", tracker.snapshot().summary);
++  EXPECT_FALSE(tracker.snapshot().done);
++  // The same again changes nothing.
++  EXPECT_FALSE(tracker.OnEvent(MustParseBootstrap(kProgressEvent)));
++  // Progress never goes back.
++  EXPECT_FALSE(tracker.OnEvent(
++      MustParseBootstrap("NOTICE BOOTSTRAP PROGRESS=5 TAG=conn SUMMARY=\"x\"")));
++  EXPECT_EQ(10, tracker.snapshot().progress);
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(
++      "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"")));
++  EXPECT_TRUE(tracker.snapshot().done);
++  EXPECT_EQ(100, tracker.snapshot().progress);
++}
++
++TEST(BootstrapTrackerTest, RecordsOnlyTheFirstFailure) {
++  BootstrapTracker tracker;
++  tracker.OnEvent(MustParseBootstrap(kProgressEvent));
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(kProblemEvent)));
++  ASSERT_TRUE(tracker.snapshot().failed);
++  EXPECT_EQ("conn_pt", tracker.snapshot().failure.tag);
++  EXPECT_EQ("Connecting to pluggable transport",
++            tracker.snapshot().failure.summary);
++  EXPECT_EQ("Connection timed out", tracker.snapshot().failure.warning);
++  EXPECT_EQ("TIMEOUT", tracker.snapshot().failure.reason);
++  EXPECT_EQ(10, tracker.snapshot().failure.progress);
++  EXPECT_EQ(10, tracker.snapshot().failure.count);
++  EXPECT_EQ(1, tracker.failures());
++
++  // The same TAG and REASON again: not counted, nothing changes.
++  EXPECT_FALSE(tracker.OnEvent(MustParseBootstrap(kProblemEvent)));
++  EXPECT_EQ(1, tracker.failures());
++
++  // Another phase or reason is counted, but the first failure stays.
++  EXPECT_FALSE(tracker.OnEvent(MustParseBootstrap(
++      "WARN BOOTSTRAP PROGRESS=10 TAG=conn_pt SUMMARY=\"s\" WARNING=\"w\" "
++      "REASON=NOROUTE COUNT=11 RECOMMENDATION=warn")));
++  EXPECT_EQ(2, tracker.failures());
++  EXPECT_EQ("TIMEOUT", tracker.snapshot().failure.reason);
++  // A repeat of the first pair after a different one counts again, as Tor
++  // Browser compares with the last one only.
++  EXPECT_FALSE(tracker.OnEvent(MustParseBootstrap(kProblemEvent)));
++  EXPECT_EQ(3, tracker.failures());
++}
++
++TEST(BootstrapTrackerTest, IgnoredProblemsAreOnlyProgress) {
++  BootstrapTracker tracker;
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(kIgnoredProblemEvent)));
++  EXPECT_FALSE(tracker.snapshot().failed);
++  EXPECT_EQ(0, tracker.failures());
++  EXPECT_EQ(14, tracker.snapshot().progress);
++  EXPECT_EQ("handshake", tracker.snapshot().tag);
++}
++
++TEST(BootstrapTrackerTest, SnapshotIsNeverAFailure) {
++  BootstrapTracker tracker;
++  EXPECT_TRUE(tracker.OnSnapshot(MustParseBootstrap(kProblemEvent)));
++  EXPECT_FALSE(tracker.snapshot().failed);
++  EXPECT_EQ(0, tracker.failures());
++  EXPECT_EQ(10, tracker.snapshot().progress);
++}
++
++TEST(BootstrapTrackerTest, ReachingDoneClearsAFailure) {
++  BootstrapTracker tracker;
++  tracker.OnEvent(MustParseBootstrap(kProblemEvent));
++  ASSERT_TRUE(tracker.snapshot().failed);
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(
++      "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"")));
++  EXPECT_FALSE(tracker.snapshot().failed);
++  EXPECT_EQ(BootstrapFailure(), tracker.snapshot().failure);
++  // And a failure report after that is not recorded.
++  tracker.OnEvent(MustParseBootstrap(kProblemEvent));
++  EXPECT_FALSE(tracker.snapshot().failed);
++}
++
++TEST(BootstrapTrackerTest, ErrStatusIsIgnored) {
++  BootstrapTracker tracker;
++  EXPECT_FALSE(tracker.OnEvent(MustParseBootstrap(
++      "ERR BOOTSTRAP PROGRESS=50 TAG=x SUMMARY=\"y\" RECOMMENDATION=warn")));
++  EXPECT_EQ(0, tracker.snapshot().progress);
++  EXPECT_FALSE(tracker.snapshot().failed);
++}
++
++TEST(BootstrapTrackerTest, ResetForgetsEverything) {
++  BootstrapTracker tracker;
++  tracker.OnEvent(MustParseBootstrap(kProblemEvent));
++  tracker.Reset();
++  EXPECT_EQ(BootstrapTracker::Snapshot(), tracker.snapshot());
++  EXPECT_EQ(0, tracker.failures());
++  // The failure of the old process is new again for the new one.
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(kProblemEvent)));
++  EXPECT_TRUE(tracker.snapshot().failed);
++}
++
++TEST(BootstrapTrackerTest, FromTheLogWhenThereIsNoControlConnection) {
++  BootstrapTracker tracker;
++  EXPECT_TRUE(tracker.OnLogProgress(10));
++  EXPECT_FALSE(tracker.OnLogProgress(10));
++  EXPECT_FALSE(tracker.OnLogProgress(5));
++  EXPECT_EQ(10, tracker.snapshot().progress);
++  std::optional<BootstrapStatus> problem = FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 10% (conn_pt): Connecting to "
++      "pluggable transport. (Connection timed out; TIMEOUT; count 10; "
++      "recommendation warn; host ? at ?)\n");
++  ASSERT_TRUE(problem);
++  EXPECT_TRUE(tracker.OnLogProblem(*problem));
++  EXPECT_TRUE(tracker.snapshot().failed);
++  // The same problem found again on the next look at the log changes nothing.
++  EXPECT_FALSE(tracker.OnLogProblem(*problem));
++  EXPECT_EQ(1, tracker.failures());
++  EXPECT_TRUE(tracker.OnLogProgress(100));
++  EXPECT_TRUE(tracker.snapshot().done);
++  EXPECT_FALSE(tracker.snapshot().failed);
++}
++
++TEST(BootstrapTrackerTest, LogProblemAfterAMonitorSnapshotIsAFailure) {
++  // The failure came before the monitor connected: what GETINFO then says is a
++  // snapshot (never a failure), and the log still has the problem line.
++  BootstrapTracker tracker;
++  EXPECT_TRUE(tracker.OnSnapshot(MustParseBootstrap(kProblemEvent)));
++  ASSERT_FALSE(tracker.snapshot().failed);
++  std::optional<BootstrapStatus> problem = FindBootstrapProblemInLog(
++      "[warn] Problem bootstrapping. Stuck at 10% (conn_pt): Connecting to "
++      "pluggable transport. (Connection timed out; TIMEOUT; count 10; "
++      "recommendation warn; host ? at ?)\n");
++  ASSERT_TRUE(problem);
++  EXPECT_TRUE(tracker.OnLogProblem(*problem));
++  EXPECT_TRUE(tracker.snapshot().failed);
++  EXPECT_EQ("conn_pt", tracker.snapshot().failure.tag);
++  EXPECT_EQ(10, tracker.snapshot().progress);
++  // Once Tor is at 100% a problem line of the log changes nothing.
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(
++      "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"")));
++  EXPECT_FALSE(tracker.OnLogProblem(*problem));
++  EXPECT_FALSE(tracker.snapshot().failed);
++}
++
++TEST(JudgeBootstrapAttemptTest, Order) {
++  BootstrapTracker tracker;
++  EXPECT_EQ(BootstrapAttemptStatus::kRunning,
++            JudgeBootstrapAttempt(tracker.snapshot(), false, false));
++  EXPECT_EQ(BootstrapAttemptStatus::kTimedOut,
++            JudgeBootstrapAttempt(tracker.snapshot(), false, true));
++  EXPECT_EQ(BootstrapAttemptStatus::kProcessGone,
++            JudgeBootstrapAttempt(tracker.snapshot(), true, true));
++
++  tracker.OnEvent(MustParseBootstrap(kProblemEvent));
++  EXPECT_EQ(BootstrapAttemptStatus::kFailed,
++            JudgeBootstrapAttempt(tracker.snapshot(), true, true));
++
++  BootstrapTracker done;
++  done.OnEvent(MustParseBootstrap(
++      "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\""));
++  EXPECT_EQ(BootstrapAttemptStatus::kBootstrapped,
++            JudgeBootstrapAttempt(done.snapshot(), true, true));
++}
++
+ }  // namespace davidium
