@@ -148,6 +148,13 @@ run_build() { # work [function to run instead of main]
     source "$repo/docker/build/build.sh"
     step_download() { rm -rf "$SRC" "$WORK/domsubcache.tar.gz"; cp -a "$up" "$SRC"; }
     step_prune() { :; }
+    # A run killed while a source step changes the tree: part of the change is made, then it stops.
+    if [ "${KILL_IN:-}" = patch ]; then
+      step_patch() { echo partial >>"$SRC/a.c"; echo "killed during patch" >&2; exit 1; }
+    fi
+    if [ "${KILL_IN:-}" = domsub ]; then
+      step_domsub() { echo partial >>"$SRC/a.c"; echo "killed during domsub" >&2; exit 1; }
+    fi
     step_toolchain() {
       [ "${FAIL_TOOLCHAIN:-0}" = 1 ] && { echo "toolchain interrupted" >&2; exit 1; }
       mkdir -p "$SRC/third_party/llvm-build"
@@ -291,6 +298,28 @@ n=$(lines)
 run_build "$w3" >"$log" 2>&1
 check "changed gn arguments redo gn and compile" saw "$log" 'gn arguments changed'
 check "and are in args.gn" grep -q 'extra_flag=true' "$w3/src/out/arm64/args.gn"
+
+# 13b. a run killed during patch or domsub leaves a marker, and the next run extracts the tree again
+# instead of patching a half-patched tree (issue 14)
+for killed in patch domsub; do
+  wk=$tmp/work-kill-$killed
+  KILL_IN=$killed run_build "$wk" >"$log" 2>&1
+  check "a run killed during $killed fails" saw "$log" "killed during $killed"
+  check "and leaves the marker" test -f "$wk/state/UPDATING"
+  run_build "$wk" >"$log" 2>&1
+  check "the next run extracts the tree again ($killed)" saw "$log" 'source tree: fresh (an earlier in-place update did not finish'
+  check "the half-patched file is gone ($killed)" bash -c "! grep -q partial '$wk/src/a.c' && test \"\$(grep -c 'return 14' '$wk/src/a.c')\" = 1"
+  check "and the marker is gone ($killed)" test ! -f "$wk/state/UPDATING"
+done
+
+# 13c. DAVIDIUM_REBUILD for a source step starts from a fresh extraction (issue 15): patches and domain
+# substitution cannot run twice on one tree
+for step in patch domsub; do
+  DAVIDIUM_REBUILD=$step run_build "$w3" >"$log" 2>&1
+  check "DAVIDIUM_REBUILD=$step succeeds on a kept tree" bash -c "! grep -q 'does not apply\\|FAILED\\|Reversed' '$log'"
+  check "and extracts the tree again ($step)" saw "$log" 'source tree: fresh'
+  check "and the tree is patched once ($step)" test "$(grep -c 'return 14' "$w3/src/a.c")" = 1
+done
 
 # 14. two builds in one work directory are refused
 (

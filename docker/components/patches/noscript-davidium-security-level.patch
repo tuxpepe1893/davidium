@@ -1,6 +1,6 @@
 --- a/bg/main.js
 +++ b/bg/main.js
-@@ -132,8 +132,69 @@
+@@ -132,9 +132,85 @@
      } catch (e) {
  
      }
@@ -11,15 +11,28 @@
 +    }
      log("STARTED");
    };
-+
-+  // davidium: configure NoScript the way Tor Browser does.
+ 
++  // davidium: configure NoScript the way Tor Browser 16.0 does.
 +  //
-+  // Tor Browser sends NoScript a policy for its Standard, Safer and Safest
-+  // security levels (see SecurityLevel.sys.mjs in Tor Browser). davidium calls
-+  // them Safe, Safer and Safest. The browser writes the chosen level to
-+  // davidium-level.json in this extension's directory before loading it, and
-+  // the same policy is applied here. It is applied again only when the level
-+  // changes, so per-site choices made in between are kept.
++  // Tor Browser sends NoScript an "updateSettings" message for the Standard
++  // (0), Safer (1) or Safest (2) security level once NoScript has started.
++  // That message is what makes NoScript behave as it does in Tor Browser: it
++  // sets isTorBrowser (.onion sites count as secure, restrictions cascade to
++  // frames, the mouse gesture is off, the options UI is reloaded).
++  // The capability tables and the policy below are the ones in
++  // toolkit/components/securitylevel/SecurityLevel.sys.mjs (max_caps,
++  // min_caps, untrusted_caps, default_caps, noscriptSettings()), branch
++  // tor-browser-153.9.0esr-16.0-1 of
++  // https://gitlab.torproject.org/tpo/applications/tor-browser
++  //   Standard: all capabilities for every site.
++  //   Safer:    http: sites are untrusted and get frame, font, object, other
++  //             (no scripts, fetch, media, WebGL or wasm); every other site
++  //             (https) gets fetch, font, frame, object, other and script
++  //             (no media, WebGL or wasm).
++  //   Safest:   frame and other only (no scripts, fonts, media, WebGL, wasm).
++  // The browser writes the chosen level to davidium-level.json in this
++  // extension's directory before loading it. The policy is applied again only
++  // when the level changes, so per-site choices made in between are kept.
 +  const DAVIDIUM_MAX_CAPS = [
 +    "fetch", "font", "frame", "media", "object", "other", "script", "wasm",
 +    "webgl", "noscript",
@@ -64,9 +77,12 @@
 +      throw new Error(`bad security level ${level}`);
 +    }
 +    if (ns.local.davidiumLevel === level && ns.local.isTorBrowser) return;
-+    await Settings.update(davidiumSettings(level));
++    // The handler Tor Browser's message reaches: it also turns the gesture
++    // off and refreshes the context menu.
++    await messageHandler.updateSettings(davidiumSettings(level));
 +    log(`davidium security level ${level} applied`);
 +  }
- 
++
    const Commands = {
      openPageUI() {
+       messageHandler.openStandalonePopup();
