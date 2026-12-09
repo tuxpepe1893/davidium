@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1017,6 +1017,10 @@ source_set("core") {
+@@ -1012,6 +1012,10 @@ source_set("core") {
      "davidium/davidium.h",
      "davidium/fingerprinting.cc",
      "davidium/fingerprinting.h",
@@ -13,7 +13,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/onion_auth.cc",
      "davidium/onion_auth.h",
      "davidium/onion_auth_prompt.cc",
-@@ -1070,6 +1074,8 @@ source_set("core") {
+@@ -1065,6 +1069,8 @@ source_set("core") {
    deps = [
      "//chrome/browser/davidium:crypto_address_matcher",
      "//chrome/browser/davidium:exit_country",
@@ -1323,7 +1323,7 @@ diff --git a/net/socket/davidium_socks_auth_unittest.cc b/net/socket/davidium_so
 diff --git a/services/network/network_context.cc b/services/network/network_context.cc
 --- a/services/network/network_context.cc
 +++ b/services/network/network_context.cc
-@@ -745,6 +745,18 @@ NetworkContext::NetworkContext(
+@@ -813,6 +813,18 @@ NetworkContext::NetworkContext(
        variations_headers_(std::move(params_->initial_variations_headers)) {
    TRACE_EVENT0("loading", "NetworkContext::NetworkContext");
  
@@ -1342,7 +1342,7 @@ diff --git a/services/network/network_context.cc b/services/network/network_cont
    if (features::ShouldBindNetworkContextDirectReceiver()) {
      receiver_.emplace<DirectReceiver>(mojo::DirectReceiverKey{}, this);
    }
-@@ -995,6 +1007,11 @@ void NetworkContext::CreateNetLogEntriesForActiveWebSockets(
+@@ -1057,6 +1069,11 @@ void NetworkContext::CreateNetLogEntriesForActiveWebSockets(
  NetworkContext::~NetworkContext() {
    is_destructing_ = true;
  
@@ -1357,7 +1357,7 @@ diff --git a/services/network/network_context.cc b/services/network/network_cont
 diff --git a/services/network/network_context.h b/services/network/network_context.h
 --- a/services/network/network_context.h
 +++ b/services/network/network_context.h
-@@ -1191,6 +1191,10 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+@@ -1276,6 +1276,10 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
    // according to the spec.
    bool acam_preflight_spec_conformant_ = true;
  
@@ -1371,7 +1371,7 @@ diff --git a/services/network/network_context.h b/services/network/network_conte
 diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
 --- a/services/network/public/mojom/network_context.mojom
 +++ b/services/network/public/mojom/network_context.mojom
-@@ -352,6 +352,19 @@ struct SocketBrokerRemotes {
+@@ -357,6 +357,19 @@ struct SocketBrokerRemotes {
  };
  
  // Parameters for constructing a network context.
@@ -1391,7 +1391,7 @@ diff --git a/services/network/public/mojom/network_context.mojom b/services/netw
  struct NetworkContextParams {
    // The user agent string.
    string user_agent;
-@@ -447,6 +460,12 @@ struct NetworkContextParams {
+@@ -452,6 +465,12 @@ struct NetworkContextParams {
    ProxyConfigWithAnnotation? initial_proxy_config;
    pending_receiver<ProxyConfigClient>? proxy_config_client_receiver;
  

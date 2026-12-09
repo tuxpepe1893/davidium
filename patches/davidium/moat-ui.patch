@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3979,6 +3979,87 @@
+@@ -3944,6 +3944,87 @@
        <message name="IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC" desc="Explains how to enter bridge addresses.">
          One bridge per line, like: obfs4 192.0.2.1:443 FINGERPRINT cert=KEY iat-mode=0
        </message>
@@ -207,7 +207,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
    <div class="cr-row">
      <div class="flex cr-row-text">
        <div id="davidiumProxyLabel">$i18n{davidiumProxyLabel}</div>
-@@ -358,6 +419,82 @@ export function getHtml(this: SettingsSystemPageElement) {
+@@ -356,6 +417,82 @@ export function getHtml(this: SettingsSystemPageElement) {
          @close="${this.onRelaunchDialogClose}">
      </relaunch-confirmation-dialog>
    ` : ''}
@@ -289,7 +289,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +  </cr-dialog>
  </settings-section>
  <!--_html_template_end_-->`;
-   // clang-format on
+ }
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
@@ -359,7 +359,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  // request of an earlier dialog is ignored.
 +  private davidiumMoatSession_: number = 0;
 +
-   protected accessor hardwareAccelerationModeEnabledPref_:
+   private accessor hardwareAccelerationModeEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
    // <if expr="is_win">
 @@ -281,7 +311,9 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
@@ -670,7 +670,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4398,6 +4398,33 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4427,6 +4427,33 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumBridgeTypeLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_TYPE_LABEL},
        {"davidiumBridgeCustomLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_LABEL},
        {"davidiumBridgeCustomDesc", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC},

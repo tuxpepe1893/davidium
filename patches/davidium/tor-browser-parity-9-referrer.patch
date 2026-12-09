@@ -2,7 +2,7 @@
 diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
 --- a/content/browser/renderer_host/navigation_request.cc
 +++ b/content/browser/renderer_host/navigation_request.cc
-@@ -4134,7 +4134,17 @@ void NavigationRequest::OnRequestRedirected(
+@@ -4141,7 +4141,17 @@ void NavigationRequest::OnRequestRedirected(
      ad_status_ = AdStatus::kAdTagged;
    }
  
@@ -21,7 +21,7 @@ diff --git a/content/browser/renderer_host/navigation_request.cc b/content/brows
    common_params_->referrer = Referrer::SanitizeForRequest(
        common_params_->url, *common_params_->referrer);
  
-@@ -10057,7 +10067,13 @@ void NavigationRequest::UpdateStateFollowingRedirect(
+@@ -10040,7 +10050,13 @@ void NavigationRequest::UpdateStateFollowingRedirect(
  
    // Update the navigation parameters.
    if (!(common_params_->transition & ui::PAGE_TRANSITION_CLIENT_REDIRECT)) {

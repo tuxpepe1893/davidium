@@ -45,7 +45,7 @@ diff --git a/third_party/blink/renderer/core/loader/link_loader_test.cc b/third_
 diff --git a/third_party/blink/renderer/core/loader/preload_helper.cc b/third_party/blink/renderer/core/loader/preload_helper.cc
 --- a/third_party/blink/renderer/core/loader/preload_helper.cc
 +++ b/third_party/blink/renderer/core/loader/preload_helper.cc
-@@ -797,6 +797,18 @@ void PreloadHelper::ModulePreloadIfNeeded(
+@@ -796,6 +796,18 @@ void PreloadHelper::ModulePreloadIfNeeded(
  void PreloadHelper::PrefetchIfNeeded(const LinkLoadParameters& params,
                                       Document& document,
                                       PendingLinkPreload* pending_preload) {
@@ -64,7 +64,7 @@ diff --git a/third_party/blink/renderer/core/loader/preload_helper.cc b/third_pa
    if (document.Loader() && document.Loader()->Archive())
      return;
  
-@@ -1039,6 +1051,18 @@ void PreloadHelper::FetchCompressionDictionaryIfNeeded(
+@@ -1038,6 +1050,18 @@ void PreloadHelper::FetchCompressionDictionaryIfNeeded(
      const LinkLoadParameters& params,
      Document& document,
      PendingLinkPreload* pending_preload) {
