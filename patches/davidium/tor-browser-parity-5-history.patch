@@ -1,18 +1,102 @@
-# Do not record browsing history (history.saving_disabled defaults to true), like Tor Browser's permanent private browsing mode (browser.privatebrowsing.autostart); downloads keep working.
+# Do not record browsing history, like Tor Browser's permanent private browsing mode (browser.privatebrowsing.autostart): new pref davidium.history_recording_disabled (default true in real profiles only) makes HistoryServiceFactory withhold the history service from implicit access; history.saving_disabled stays false so Reopen closed tab and Recent tabs keep working; downloads keep working.
+diff --git a/chrome/browser/history/history_service_factory.cc b/chrome/browser/history/history_service_factory.cc
+--- a/chrome/browser/history/history_service_factory.cc
++++ b/chrome/browser/history/history_service_factory.cc
+@@ -30,6 +30,19 @@ std::unique_ptr<KeyedService> BuildHistoryService(
+   return history_service;
+ }
+ 
++// davidium: also true when kDavidiumHistoryRecordingDisabled is set (the
++// default in real profiles), so no visits are recorded, like Tor Browser's
++// permanent private browsing (001-base-profile.js:
++// browser.privatebrowsing.autostart). Downloads keep working (explicit
++// access). A separate pref is used, not kSavingBrowserHistoryDisabled, because
++// that one also disables tab restore and the Recent tabs menu, which Tor
++// Browser keeps (in memory).
++bool IsHistoryRecordingDisabled(Profile* profile) {
++  PrefService* prefs = profile->GetPrefs();
++  return prefs->GetBoolean(prefs::kSavingBrowserHistoryDisabled) ||
++         prefs->GetBoolean(prefs::kDavidiumHistoryRecordingDisabled);
++}
++
+ }  // namespace
+ 
+ // static
+@@ -38,7 +51,7 @@ history::HistoryService* HistoryServiceFactory::GetForProfile(
+     ServiceAccessType sat) {
+   // If saving history is disabled, only allow explicit access.
+   if (sat != ServiceAccessType::EXPLICIT_ACCESS &&
+-      profile->GetPrefs()->GetBoolean(prefs::kSavingBrowserHistoryDisabled)) {
++      IsHistoryRecordingDisabled(profile)) {
+     return nullptr;
+   }
+ 
+@@ -52,7 +65,7 @@ history::HistoryService* HistoryServiceFactory::GetForProfileIfExists(
+     ServiceAccessType sat) {
+   // If saving history is disabled, only allow explicit access.
+   if (sat != ServiceAccessType::EXPLICIT_ACCESS &&
+-      profile->GetPrefs()->GetBoolean(prefs::kSavingBrowserHistoryDisabled)) {
++      IsHistoryRecordingDisabled(profile)) {
+     return nullptr;
+   }
+ 
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc
-@@ -412,7 +412,12 @@ std::unique_ptr<Profile> Profile::CreateProfile(const base::FilePath& path,
- // static
+@@ -413,6 +413,10 @@ std::unique_ptr<Profile> Profile::CreateProfile(const base::FilePath& path,
  void ProfileImpl::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
--  registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, false);
-+  // davidium: record no browsing history, like Tor Browser's permanent private
-+  // browsing mode (001-base-profile.js: browser.privatebrowsing.autostart is
-+  // true). Visits, :visited links and omnibox history suggestions then stay
-+  // empty during the session. Downloads still use EXPLICIT_ACCESS to the
-+  // history service, so the downloads list keeps working.
-+  registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, true);
+   registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, false);
++  // davidium: registered false so that TestingProfile keeps recording; the
++  // real default (true) is set in ProfileImpl::OnPrefsLoaded.
++  registry->RegisterBooleanPref(prefs::kDavidiumHistoryRecordingDisabled,
++                                false);
    registry->RegisterBooleanPref(prefs::kAllowDeletingBrowserHistory, true);
    registry->RegisterBooleanPref(policy::policy_prefs::kForceGoogleSafeSearch,
                                  false);
+@@ -1266,6 +1270,17 @@ void ProfileImpl::OnPrefsLoaded(CreateMode create_mode, bool success) {
+     return;
+   }
+ 
++  // davidium: record no browsing history, like Tor Browser's permanent private
++  // browsing mode (001-base-profile.js: browser.privatebrowsing.autostart is
++  // true). Visits, :visited links and omnibox history suggestions then stay
++  // empty during the session (HistoryServiceFactory returns no service for
++  // implicit access). Downloads still use explicit access, so the downloads
++  // list keeps working; tab restore and the Recent tabs menu keep working too
++  // because kSavingBrowserHistoryDisabled stays false. Set as the default (not
++  // registered as true) so that TestingProfile and tests are unaffected.
++  prefs_->SetDefaultPrefValue(prefs::kDavidiumHistoryRecordingDisabled,
++                              base::Value(true));
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   switch (create_mode) {
+     case CreateMode::kSynchronous:
+diff --git a/components/history/core/common/pref_names.cc b/components/history/core/common/pref_names.cc
+--- a/components/history/core/common/pref_names.cc
++++ b/components/history/core/common/pref_names.cc
+@@ -13,4 +13,10 @@ const char kSavingBrowserHistoryDisabled[] = "history.saving_disabled";
+ // permitted.
+ const char kAllowDeletingBrowserHistory[] = "history.deleting_enabled";
+ 
++// davidium: Boolean controlling whether visits are recorded. Unlike
++// kSavingBrowserHistoryDisabled it leaves tab restore ("Reopen closed tab") and
++// the Recent tabs menu working.
++const char kDavidiumHistoryRecordingDisabled[] =
++    "davidium.history_recording_disabled";
++
+ }  // namespace prefs
+diff --git a/components/history/core/common/pref_names.h b/components/history/core/common/pref_names.h
+--- a/components/history/core/common/pref_names.h
++++ b/components/history/core/common/pref_names.h
+@@ -14,6 +14,10 @@ namespace prefs {
+ extern const char kSavingBrowserHistoryDisabled[];
+ extern const char kAllowDeletingBrowserHistory[];
+ 
++// davidium: Boolean, true by default in real profiles (ProfileImpl). History
++// recording is off, like Tor Browser's permanent private browsing mode.
++extern const char kDavidiumHistoryRecordingDisabled[];
++
+ }  // namespace prefs
+ 
+ #endif  // COMPONENTS_HISTORY_CORE_COMMON_PREF_NAMES_H_

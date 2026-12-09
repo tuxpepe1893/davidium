@@ -1,9 +1,20 @@
-# Drags that carry a URL with a host name offer other applications only an opaque marker (X11 selection owner and Wayland data source); drop targets in the browser still get the full data; Tor Browser DragDropFilter.sys.mjs, issue #33.
+# Drags that carry a URL with a host name offer other applications only an opaque marker (X11 selection owner and Wayland data source); drop targets in the browser still get the full data; plain text that spells a URL is not filtered; Tor Browser DragDropFilter.sys.mjs, issue #33.
+diff --git a/ui/base/BUILD.gn b/ui/base/BUILD.gn
+--- a/ui/base/BUILD.gn
++++ b/ui/base/BUILD.gn
+@@ -669,6 +669,7 @@ component("data_exchange") {
+   sources = [
+     "dragdrop/download_file_info.cc",
+     "dragdrop/download_file_info.h",
++    "dragdrop/davidium_drag_filter.h",
+     "dragdrop/download_file_interface.h",
+     "dragdrop/os_exchange_data_provider.h",
+     "dragdrop/os_exchange_data_provider_factory_ozone.cc",
 diff --git a/ui/base/dragdrop/davidium_drag_filter.h b/ui/base/dragdrop/davidium_drag_filter.h
 new file mode 100644
 --- /dev/null
 +++ b/ui/base/dragdrop/davidium_drag_filter.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,60 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -44,8 +55,13 @@ new file mode 100644
 +// Returns true if `provider` holds a URL that has a host name (http, https,
 +// ftp, ws and so on). file: URLs, which downloads use, and URLs without a host
 +// (mailto:, tel:, data:, blob:) do not count, like in Tor Browser (it checks
-+// URL.parse(link)?.hostname).
++// URL.parse(link)?.hostname). Plain text that merely spells a URL (some
++// providers coerce it in GetURLs()) does not count either: Tor Browser only
++// looks at text/x-moz-url, so a selected text is not filtered.
 +inline bool DragDataHasHostUrl(const OSExchangeDataProvider& provider) {
++  if (!provider.HasExplicitURL()) {
++    return false;
++  }
 +  for (const ClipboardUrlInfo& info :
 +       provider.GetURLs(FilenameToURLPolicy::DO_NOT_CONVERT_FILENAMES)) {
 +    if (info.url.is_valid() && !info.url.SchemeIsFile() &&
@@ -59,6 +75,49 @@ new file mode 100644
 +}  // namespace ui
 +
 +#endif  // UI_BASE_DRAGDROP_DAVIDIUM_DRAG_FILTER_H_
+diff --git a/ui/base/dragdrop/os_exchange_data_provider.h b/ui/base/dragdrop/os_exchange_data_provider.h
+--- a/ui/base/dragdrop/os_exchange_data_provider.h
++++ b/ui/base/dragdrop/os_exchange_data_provider.h
+@@ -96,6 +96,14 @@ class COMPONENT_EXPORT(UI_BASE_DATA_EXCHANGE) OSExchangeDataProvider {
+ 
+   virtual bool HasString() const = 0;
+   virtual bool HasURL(FilenameToURLPolicy policy) const = 0;
++  // davidium: true if a URL was set explicitly, as opposed to HasURL(), which
++  // is also true when plain text is coerced into a URL. Used by
++  // davidium_drag_filter.h, so that dragging selected text that spells a URL
++  // is not filtered (Tor Browser only looks at text/x-moz-url). Providers that
++  // do not coerce text can keep this default.
++  virtual bool HasExplicitURL() const {
++    return HasURL(FilenameToURLPolicy::DO_NOT_CONVERT_FILENAMES);
++  }
+   virtual bool HasFile() const = 0;
+   virtual bool HasCustomFormat(const ClipboardFormatType& format) const = 0;
+ 
+diff --git a/ui/base/dragdrop/os_exchange_data_provider_non_backed.cc b/ui/base/dragdrop/os_exchange_data_provider_non_backed.cc
+--- a/ui/base/dragdrop/os_exchange_data_provider_non_backed.cc
++++ b/ui/base/dragdrop/os_exchange_data_provider_non_backed.cc
+@@ -180,6 +180,10 @@ bool OSExchangeDataProviderNonBacked::HasString() const {
+   return (formats_ & OSExchangeData::STRING) != 0;
+ }
+ 
++bool OSExchangeDataProviderNonBacked::HasExplicitURL() const {
++  return (formats_ & OSExchangeData::URL) != 0;
++}
++
+ bool OSExchangeDataProviderNonBacked::HasURL(FilenameToURLPolicy policy) const {
+   if ((formats_ & OSExchangeData::URL) != 0) {
+     return true;
+diff --git a/ui/base/dragdrop/os_exchange_data_provider_non_backed.h b/ui/base/dragdrop/os_exchange_data_provider_non_backed.h
+--- a/ui/base/dragdrop/os_exchange_data_provider_non_backed.h
++++ b/ui/base/dragdrop/os_exchange_data_provider_non_backed.h
+@@ -67,6 +67,7 @@ class COMPONENT_EXPORT(UI_BASE) OSExchangeDataProviderNonBacked
+       const ClipboardFormatType& format) const override;
+   bool HasString() const override;
+   bool HasURL(FilenameToURLPolicy policy) const override;
++  bool HasExplicitURL() const override;
+   bool HasFile() const override;
+   bool HasCustomFormat(const ClipboardFormatType& format) const override;
+   void SetFileContents(const base::FilePath& filename,
 diff --git a/ui/base/dragdrop/os_exchange_data_unittest.cc b/ui/base/dragdrop/os_exchange_data_unittest.cc
 --- a/ui/base/dragdrop/os_exchange_data_unittest.cc
 +++ b/ui/base/dragdrop/os_exchange_data_unittest.cc

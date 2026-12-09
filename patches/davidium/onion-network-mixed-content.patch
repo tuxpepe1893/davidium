@@ -27,6 +27,18 @@ diff --git a/content/browser/renderer_host/mixed_content_checker.cc b/content/br
  }
  
  
+diff --git a/net/base/is_potentially_trustworthy.h b/net/base/is_potentially_trustworthy.h
+--- a/net/base/is_potentially_trustworthy.h
++++ b/net/base/is_potentially_trustworthy.h
+@@ -26,7 +26,7 @@ namespace net {
+ // davidium: http and ws origins on a .onion host are potentially trustworthy,
+ // as in Tor Browser (dom.securecontext.allowlist_onions=true in
+ // 000-tor-browser.js). On by default. The direct (no-Tor) mode switches it off
+-// (--disable-features=DavidiumOnionPotentiallyTrustworthy, added by
++// (--disable-features=OnionPotentiallyTrustworthy, added by
+ // davidium::ApplyEarlyStartupSwitches()): without Tor a .onion name is not
+ // authenticated by its address, so such a host must be treated like any other
+ // plain-HTTP host. Features reach every child process, so the renderer, the
 diff --git a/third_party/blink/renderer/core/loader/mixed_content_checker.cc b/third_party/blink/renderer/core/loader/mixed_content_checker.cc
 --- a/third_party/blink/renderer/core/loader/mixed_content_checker.cc
 +++ b/third_party/blink/renderer/core/loader/mixed_content_checker.cc

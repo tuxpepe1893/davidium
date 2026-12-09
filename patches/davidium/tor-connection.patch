@@ -2946,6 +2946,18 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
    static getInstance(): SystemPageBrowserProxy {
      return instance || (instance = new SystemPageBrowserProxyImpl());
    }
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -194,6 +194,8 @@ source_set("impl") {
+     "//chrome/app/vector_icons",
+     "//chrome/browser:browser_features",
+     "//chrome/browser:browser_process",
++    "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:tor_connection_config",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:chrome_content_browser_client",
+     "//chrome/browser:global_features",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
@@ -2988,7 +3000,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
 --- a/chrome/browser/ui/webui/settings/system_handler.cc
 +++ b/chrome/browser/ui/webui/settings/system_handler.cc
-@@ -8,12 +8,14 @@
+@@ -8,12 +8,15 @@
  #include <string>
  #include <utility>
  
@@ -2997,13 +3009,15 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  #include "base/functional/callback_helpers.h"
  #include "base/values.h"
  #include "chrome/browser/browser_process.h"
- #include "chrome/browser/davidium/davidium.h"
+-#include "chrome/browser/davidium/davidium.h"
++// davidium.h is in //chrome/browser:core, which depends on this target.
++#include "chrome/browser/davidium/davidium.h"  // nogncheck
  #include "chrome/browser/davidium/exit_country.h"
 +#include "chrome/browser/davidium/tor_connection_config.h"
  #include "chrome/browser/gpu/gpu_mode_manager.h"
  #include "content/public/browser/web_ui.h"
  #include "components/prefs/pref_service.h"
-@@ -21,6 +23,76 @@
+@@ -21,6 +24,76 @@
  
  namespace settings {
  
@@ -3080,7 +3094,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  SystemHandler::SystemHandler() = default;
  
  SystemHandler::~SystemHandler() = default;
-@@ -49,6 +121,14 @@ void SystemHandler::RegisterMessages() {
+@@ -49,6 +122,14 @@ void SystemHandler::RegisterMessages() {
        "davidiumNewCircuit",
        base::BindRepeating(&SystemHandler::HandleDavidiumNewCircuit,
                            base::Unretained(this)));
@@ -3095,7 +3109,7 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser
  }
  
  void SystemHandler::HandleDavidiumGetState(const base::ListValue& args) {
-@@ -133,4 +213,71 @@ void SystemHandler::HandleDavidiumNewCircuit(const base::ListValue& args) {
+@@ -133,4 +214,71 @@ void SystemHandler::HandleDavidiumNewCircuit(const base::ListValue& args) {
    davidium::TorService::Get().NewCircuits();
  }
  
