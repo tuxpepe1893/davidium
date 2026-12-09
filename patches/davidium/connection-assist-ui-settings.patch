@@ -52,7 +52,7 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_FINAL_DESC" desc="Explains Connection Assist when it could not make Tor connect. Wording from Tor Browser's finalErrorDescription (MPL-2.0).">
 +        Despite its best efforts, connection assist was not able to connect to Tor. Try troubleshooting your connection and adding a bridge manually instead.
 +      </message>
-+      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONNECTED_HEADING" desc="Heading of Connection Assist when Tor has connected to the Tor network. Wording from Tor Browser's torConnected (MPL-2.0).">
++      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_CONNECTED_HEADING" desc="Heading of Connection Assist when Tor has connected to the Tor network. Wording from Tor Browser's bootstrapStatus.done in torlauncher.properties and TorStrings.sys.mjs (MPL-2.0).">
 +        Connected to the Tor network!
 +      </message>
 +      <message name="IDS_SETTINGS_DAVIDIUM_ASSIST_LOCATION_LABEL" desc="Label of the list of locations in Connection Assist. Wording from Tor Browser's unblockInternetIn (MPL-2.0).">
@@ -184,7 +184,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
    <div class="cr-row">
      <div class="flex cr-row-text">
        <div id="davidiumBridgesLabel">$i18n{davidiumBridgesLabel}</div>
-@@ -495,6 +514,126 @@ export function getHtml(this: SettingsSystemPageElement) {
+@@ -495,6 +514,133 @@ export function getHtml(this: SettingsSystemPageElement) {
        ` : ''}
      </div>
    </cr-dialog>
@@ -272,7 +272,8 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +          $i18n{cancel}
 +        </cr-button>
 +        <cr-button id="davidiumAssistNoticeAccept" class="action-button"
-+            ?disabled="${this.davidiumAssistBusy_}"
++            ?disabled="${this.davidiumAssistBusy_ ||
++                !this.davidiumAssistNoticeReady_}"
 +            @click="${this.onDavidiumAssistNoticeAcceptClick_}">
 +          $i18n{davidiumMoatButtonAccept}
 +        </cr-button>
@@ -295,6 +296,12 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +            ${this.davidiumAssistTryLabel_()}
 +          </cr-button>
 +        ` : ''}
++        ${this.davidiumAssist_?.stage === 'Offline' ? html`
++          <cr-button id="davidiumAssistConfigureButton" class="action-button"
++              @click="${this.onDavidiumAssistConfigureClick_}">
++            $i18n{davidiumAssistButtonConfigure}
++          </cr-button>
++        ` : ''}
 +        ${this.davidiumAssist_?.stage === 'FinalError' ? html`
 +          <cr-button id="davidiumAssistRestart"
 +              @click="${this.onDavidiumAssistRestartClick_}">
@@ -314,7 +321,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
-@@ -37,17 +37,35 @@ import {loadTimeData} from '../i18n_setup.js';
+@@ -37,17 +37,39 @@ import {loadTimeData} from '../i18n_setup.js';
  import {MetricsBrowserProxyImpl} from '../metrics_browser_proxy.js';
  // </if>
  import {RelaunchMixinLit, RestartType} from '../relaunch_mixin_lit.js';
@@ -337,6 +344,10 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +const DAVIDIUM_ASSIST_FORM_STAGES: DavidiumAssistStage[] =
 +    ['ChooseRegion', 'RegionNotFound', 'ConfirmRegion'];
 +
++// How long the notice about the request outside Tor stays without a working OK
++// button, in milliseconds.
++const DAVIDIUM_ASSIST_NOTICE_DELAY_MS = 600;
++
 +// The stages that have a page in the Connection Assist dialog. 'Bootstrapped'
 +// only has one right after an attempt made Tor connect.
 +const DAVIDIUM_ASSIST_PAGE_STAGES: DavidiumAssistStage[] = [
@@ -351,7 +362,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
  export interface SettingsSystemPageElement {
    $: {
      hardwareAcceleration: SettingsToggleButtonElement,
-@@ -93,6 +111,13 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -93,6 +115,14 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
        davidiumMoatIncorrect_: {type: Boolean},
        davidiumMoatBusy_: {type: Boolean},
        davidiumMoatError_: {type: String},
@@ -359,13 +370,23 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +      davidiumAssistRegions_: {type: Object},
 +      davidiumAssistRegion_: {type: String},
 +      davidiumAssistNotice_: {type: Boolean},
++      davidiumAssistNoticeReady_: {type: Boolean},
 +      davidiumAssistBusy_: {type: Boolean},
 +      davidiumAssistError_: {type: String},
 +      davidiumAssistDone_: {type: String},
  
        hardwareAccelerationModeEnabledPref_: {type: Object},
        // <if expr="is_win">
-@@ -143,6 +168,31 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -118,6 +148,8 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   protected accessor davidiumConnectionErrors_: string[] = [];
+   private davidiumConnectionErrorLines_: number[] = [];
+   protected accessor davidiumConnectionSaved_: boolean = false;
++  // The user has changed a row and not saved it yet.
++  private davidiumConnectionDirty_: boolean = false;
+   protected accessor davidiumConnectionBusy_: boolean = false;
+   // The keys saved for onion sites. Loaded when the page opens, after each
+   // removal, and by the timer only to retry a failed load once Tor runs.
+@@ -143,6 +175,36 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
    // request of an earlier dialog is ignored.
    private davidiumMoatSession_: number = 0;
  
@@ -383,6 +404,11 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  // The notice that the request goes outside Tor is on show, after "Try a
 +  // Bridge" and before the OK.
 +  protected accessor davidiumAssistNotice_: boolean = false;
++  // The notice has been on show long enough to be read: its OK button works
++  // only then, so that a double click on "Try a Bridge" cannot land on the OK
++  // that takes its place and allow the request outside Tor unread.
++  protected accessor davidiumAssistNoticeReady_: boolean = false;
++  private davidiumAssistNoticeTimer_: number|null = null;
 +  protected accessor davidiumAssistBusy_: boolean = false;
 +  // The name of a loadTimeData string that says why "Try a Bridge" did not
 +  // start an attempt, or ''.
@@ -397,7 +423,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
    protected accessor hardwareAccelerationModeEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
    // <if expr="is_win">
-@@ -162,6 +212,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -162,6 +224,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      this.davidiumRefreshTimer_ =
          window.setInterval(() => this.refreshDavidiumState_(), 2000);
  
@@ -414,7 +440,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
      this.mirrorPrefs({
        'hardware_acceleration_mode.enabled':
            'hardwareAccelerationModeEnabledPref_',
-@@ -225,10 +285,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -225,10 +297,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      }
      switch (state.torState) {
        case 'running':
@@ -428,7 +454,33 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
        case 'starting':
          return loadTimeData.getString('davidiumTorStarting');
        case 'failed':
-@@ -727,6 +789,489 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -298,6 +372,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+         structuredClone(this.davidiumConnection_);
+     change(connection);
+     this.davidiumConnection_ = connection;
++    this.davidiumConnectionDirty_ = true;
+     this.davidiumConnectionErrors_ = [];
+     this.davidiumConnectionSaved_ = false;
+   }
+@@ -442,6 +517,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+         ...this.davidiumConnection_,
+         ...result.settings,
+       };
++      this.davidiumConnectionDirty_ = false;
+       this.davidiumConnectionSaved_ = true;
+       this.refreshDavidiumState_();
+     }
+@@ -719,14 +795,530 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       return;
+     }
+     const savedBridges = result.settings.bridges;
++    const wasDirty = this.davidiumConnectionDirty_;
+     this.updateDavidiumConnection_(c => {
+       c.bridges = savedBridges;
+     });
++    this.davidiumConnectionDirty_ = wasDirty;
+     this.davidiumConnectionSaved_ = true;
+     this.refreshDavidiumState_();
      this.davidiumMoatDialog_().close();
    }
  
@@ -480,11 +532,26 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +    }
 +  }
 +
++  // Connection Assist wrote the bridge that worked to the stored settings. The
++  // rows show what is stored now, but a row the user changed and has not saved
++  // is not thrown away: only the bridge rows (the part Connection Assist
++  // changed) are taken from the stored settings, so that "Apply" cannot put the
++  // old bridges back over the one that worked.
 +  private reloadDavidiumConnection_() {
 +    SystemPageBrowserProxyImpl.getInstance().getDavidiumConnection().then(
 +        connection => {
-+          this.davidiumConnection_ = connection;
++          if (this.davidiumConnectionDirty_ && this.davidiumConnection_ &&
++              !this.davidiumConnection_.directMode) {
++            this.davidiumConnection_ = {
++              ...this.davidiumConnection_,
++              bridges: connection.bridges,
++            };
++          } else {
++            this.davidiumConnection_ = connection;
++            this.davidiumConnectionDirty_ = false;
++          }
 +          this.davidiumConnectionErrors_ = [];
++          this.davidiumConnectionErrorLines_ = [];
 +          this.davidiumConnectionSaved_ = false;
 +        });
 +  }
@@ -499,17 +566,17 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +        (state.stage === 'Bootstrapped' && this.davidiumAssistDone_ !== '');
 +  }
 +
-+  // Tor Browser shows the banner while Tor is potentially blocked
-+  // (connection.mjs, connectionAssistBanner). It also shows while Connection
-+  // Assist has a page, so that the page can be found again (offline, an
-+  // attempt that runs).
++  // Tor Browser shows the banner only while Tor is potentially blocked
++  // (connection.mjs, torStatus and connectionAssistBanner). The Offline page
++  // has no banner: Tor is not blocked then, the computer is offline. That page
++  // opens from the link of the home page.
 +  protected davidiumAssistBannerShown_(): boolean {
 +    const state = this.davidiumAssist_;
 +    if (!state || state.directMode || !state.stage ||
 +        state.stage === 'Bootstrapped') {
 +      return false;
 +    }
-+    return !!state.potentiallyBlocked || state.stage !== 'Start';
++    return !!state.potentiallyBlocked;
 +  }
 +
 +  // A string with %S where a link goes: the text before and after it.
@@ -569,7 +636,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +    }
 +    this.davidiumAssistUrlHandled_ = true;
 +    if (Router.getInstance().getQueryParameters().has('assist') &&
-+        this.davidiumAssistBannerShown_()) {
++        this.davidiumAssistHasPage_()) {
 +      this.openDavidiumAssist_();
 +    }
 +  }
@@ -837,7 +904,23 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  // OK on the notice: the one click that allows the request to the Tor Project
 +  // outside Tor, for this attempt.
 +  protected async onDavidiumAssistNoticeAcceptClick_() {
++    if (!this.davidiumAssistNoticeReady_) {
++      return;
++    }
 +    await this.startDavidiumAssist_(true);
++  }
++
++  // Shows the notice, with its OK button off for a moment.
++  private showDavidiumAssistNotice_() {
++    this.davidiumAssistNotice_ = true;
++    this.davidiumAssistNoticeReady_ = false;
++    if (this.davidiumAssistNoticeTimer_ !== null) {
++      window.clearTimeout(this.davidiumAssistNoticeTimer_);
++    }
++    this.davidiumAssistNoticeTimer_ = window.setTimeout(() => {
++      this.davidiumAssistNoticeTimer_ = null;
++      this.davidiumAssistNoticeReady_ = this.davidiumAssistNotice_;
++    }, DAVIDIUM_ASSIST_NOTICE_DELAY_MS);
 +  }
 +
 +  private async startDavidiumAssist_(allowMeek: boolean) {
@@ -861,7 +944,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +        this.davidiumAssistNotice_ = false;
 +        break;
 +      case 'needsNotice':
-+        this.davidiumAssistNotice_ = true;
++        this.showDavidiumAssistNotice_();
 +        break;
 +      case 'unavailable':
 +      case 'directMode':
@@ -1109,57 +1192,7 @@ diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4365,10 +4365,12 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
-        IDS_SETTINGS_SYSTEM_FEATURE_NOTIFICATIONS_LABEL},
- #endif  // BUILDFLAG(IS_WIN) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
-       // davidium: security level and Tor controls.
--      {"davidiumSecurityLevelLabel", IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_LABEL},
-+      {"davidiumSecurityLevelLabel",
-+       IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_LABEL},
-       {"davidiumSecurityLevelStandard",
-        IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_STANDARD},
--      {"davidiumSecurityLevelSafer", IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFER},
-+      {"davidiumSecurityLevelSafer",
-+       IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFER},
-       {"davidiumSecurityLevelSafest",
-        IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_SAFEST},
-       {"davidiumSecurityLevelStandardDesc",
-@@ -4393,18 +4395,26 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
-       {"davidiumConnectionDirect", IDS_SETTINGS_DAVIDIUM_CONNECTION_DIRECT},
-       {"davidiumBridgesLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_LABEL},
-       {"davidiumBridgesDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_DESC},
--      {"davidiumBridgeSourceBuiltin", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_BUILTIN},
--      {"davidiumBridgeSourceCustom", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_CUSTOM},
-+      {"davidiumBridgeSourceBuiltin",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_BUILTIN},
-+      {"davidiumBridgeSourceCustom",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_CUSTOM},
-       {"davidiumBridgeTypeLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_TYPE_LABEL},
-       {"davidiumBridgeCustomLabel", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_LABEL},
-       {"davidiumBridgeCustomDesc", IDS_SETTINGS_DAVIDIUM_BRIDGE_CUSTOM_DESC},
--      {"davidiumBridgeSourceRequested", IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_REQUESTED},
-+      {"davidiumBridgeSourceRequested",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGE_SOURCE_REQUESTED},
-       {"davidiumBridgesFindMore", IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE},
--      {"davidiumBridgesFindMoreDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE_DESC},
--      {"davidiumBridgesRequestFromBrowser", IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_FROM_BROWSER},
--      {"davidiumBridgesRequestButton", IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_BUTTON},
--      {"davidiumBridgesTelegramLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LABEL},
--      {"davidiumBridgesTelegramLink", IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LINK},
-+      {"davidiumBridgesFindMoreDesc",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGES_FIND_MORE_DESC},
-+      {"davidiumBridgesRequestFromBrowser",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_FROM_BROWSER},
-+      {"davidiumBridgesRequestButton",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGES_REQUEST_BUTTON},
-+      {"davidiumBridgesTelegramLabel",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LABEL},
-+      {"davidiumBridgesTelegramLink",
-+       IDS_SETTINGS_DAVIDIUM_BRIDGES_TELEGRAM_LINK},
-       {"davidiumBridgesWebLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LABEL},
-       {"davidiumBridgesWebLink", IDS_SETTINGS_DAVIDIUM_BRIDGES_WEB_LINK},
-       {"davidiumBridgesEmailLabel", IDS_SETTINGS_DAVIDIUM_BRIDGES_EMAIL_LABEL},
-@@ -4425,36 +4435,144 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4425,6 +4425,60 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumMoatTryAgain", IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN},
        {"davidiumMoatBusy", IDS_SETTINGS_DAVIDIUM_MOAT_BUSY},
        {"davidiumMoatSaveFailed", IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED},
@@ -1220,52 +1253,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
        {"davidiumProxyLabel", IDS_SETTINGS_DAVIDIUM_PROXY_LABEL},
        {"davidiumProxyDesc", IDS_SETTINGS_DAVIDIUM_PROXY_DESC},
        {"davidiumProxyTypeLabel", IDS_SETTINGS_DAVIDIUM_PROXY_TYPE_LABEL},
-       {"davidiumProxyAddressLabel", IDS_SETTINGS_DAVIDIUM_PROXY_ADDRESS_LABEL},
-       {"davidiumProxyPortLabel", IDS_SETTINGS_DAVIDIUM_PROXY_PORT_LABEL},
--      {"davidiumProxyUsernameLabel", IDS_SETTINGS_DAVIDIUM_PROXY_USERNAME_LABEL},
--      {"davidiumProxyPasswordLabel", IDS_SETTINGS_DAVIDIUM_PROXY_PASSWORD_LABEL},
-+      {"davidiumProxyUsernameLabel",
-+       IDS_SETTINGS_DAVIDIUM_PROXY_USERNAME_LABEL},
-+      {"davidiumProxyPasswordLabel",
-+       IDS_SETTINGS_DAVIDIUM_PROXY_PASSWORD_LABEL},
-       {"davidiumFirewallLabel", IDS_SETTINGS_DAVIDIUM_FIREWALL_LABEL},
-       {"davidiumFirewallDesc", IDS_SETTINGS_DAVIDIUM_FIREWALL_DESC},
--      {"davidiumFirewallPortsLabel", IDS_SETTINGS_DAVIDIUM_FIREWALL_PORTS_LABEL},
-+      {"davidiumFirewallPortsLabel",
-+       IDS_SETTINGS_DAVIDIUM_FIREWALL_PORTS_LABEL},
-       {"davidiumConnectionApply", IDS_SETTINGS_DAVIDIUM_CONNECTION_APPLY},
-       {"davidiumConnectionSaved", IDS_SETTINGS_DAVIDIUM_CONNECTION_SAVED},
--      {"davidiumConnectionErrorBridgeLines", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_LINES},
--      {"davidiumConnectionErrorBridgeType", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_TYPE},
--      {"davidiumConnectionErrorProxyType", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_TYPE},
--      {"davidiumConnectionErrorProxyAddress", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_ADDRESS},
--      {"davidiumConnectionErrorProxyPort", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT},
--      {"davidiumConnectionErrorProxyCredentials", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS},
--      {"davidiumConnectionErrorFirewallPorts", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS},
-+      {"davidiumConnectionErrorBridgeLines",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_LINES},
-+      {"davidiumConnectionErrorBridgeType",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_BRIDGE_TYPE},
-+      {"davidiumConnectionErrorProxyType",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_TYPE},
-+      {"davidiumConnectionErrorProxyAddress",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_ADDRESS},
-+      {"davidiumConnectionErrorProxyPort",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT},
-+      {"davidiumConnectionErrorProxyCredentials",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS},
-+      {"davidiumConnectionErrorFirewallPorts",
-+       IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS},
-       {"davidiumOnionKeysTitle", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_TITLE},
-       {"davidiumOnionKeysDesc", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_DESC},
-       {"davidiumOnionKeysNone", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_NONE},
-       {"davidiumOnionKeysAddress", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ADDRESS},
-       {"davidiumOnionKeysKey", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_KEY},
-       {"davidiumOnionKeysRemove", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE},
--      {"davidiumOnionKeysRemoveAll", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE_ALL},
-+      {"davidiumOnionKeysRemoveAll",
-+       IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE_ALL},
-       {"davidiumOnionKeysError", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ERROR},
+@@ -4455,6 +4509,49 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);
  
@@ -1318,27 +1306,22 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
 --- a/chrome/browser/ui/webui/settings/system_handler.cc
 +++ b/chrome/browser/ui/webui/settings/system_handler.cc
-@@ -15,15 +15,17 @@
+@@ -15,6 +15,7 @@
  #include "base/values.h"
  #include "chrome/browser/browser_process.h"
  // davidium.h is in //chrome/browser:core, which depends on this target.
--#include "chrome/browser/davidium/davidium.h"  // nogncheck
 +#include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
-+#include "chrome/browser/davidium/davidium.h"                      // nogncheck
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/moat_client.h"  // nogncheck
- #include "chrome/browser/davidium/moat_json.h"    // nogncheck
--#include "chrome/browser/davidium/onion_auth.h"  // nogncheck
-+#include "chrome/browser/davidium/onion_auth.h"   // nogncheck
+@@ -22,6 +23,7 @@
+ #include "chrome/browser/davidium/onion_auth.h"  // nogncheck
  #include "chrome/browser/davidium/tor_connection_config.h"
  #include "chrome/browser/gpu/gpu_mode_manager.h"
--#include "content/public/browser/web_ui.h"
 +#include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
+ #include "content/public/browser/web_ui.h"
  #include "components/prefs/pref_service.h"
-+#include "content/public/browser/web_ui.h"
  #include "content/public/browser/web_ui_data_source.h"
- 
- namespace settings {
 @@ -135,6 +137,99 @@ base::DictValue MoatFailure(const char* error) {
  // The longest solution that is sent. The captcha has a few characters.
  constexpr size_t kMaxCaptchaSolutionLength = 64;

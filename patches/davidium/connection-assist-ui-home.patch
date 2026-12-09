@@ -742,17 +742,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_assets.cc b/chr
  #search-form {
    display: flex;
    align-items: stretch;
-@@ -212,7 +227,8 @@ h1 {
- }
- )davidium_css";
- 
--constexpr char kMainJs[] = R"davidium_js(// The script of chrome://davidium-home/. Plain JavaScript, no imports.
-+constexpr char kMainJs[] =
-+    R"davidium_js(// The script of chrome://davidium-home/. Plain JavaScript, no imports.
- //
- // It does two things: it asks the browser how Tor is doing (a message to the
- // browser, no network request) and it points the search form at DuckDuckGo or
-@@ -293,12 +309,18 @@ function poll() {
+@@ -293,12 +308,18 @@ function poll() {
    pollTimer = window.setTimeout(poll, POLL_WHILE_WAITING_MS);
  }
  
