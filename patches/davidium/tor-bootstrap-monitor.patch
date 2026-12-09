@@ -1,0 +1,1092 @@
+# TorService watches Tor's bootstrap (control socket, notice.log fallback) and can try bridges temporarily, then commit or clear them, for Connection Assist.
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/davidium/tor_service.h"
+ 
++#include <atomic>
++#include <deque>
++#include <memory>
+ #include <string_view>
+ #include <utility>
+ #include <vector>
+@@ -11,6 +14,7 @@
+ #include "base/command_line.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/logging.h"
+ #include "base/process/kill.h"
+ #include "base/process/launch.h"
+@@ -18,8 +22,11 @@
+ #include "base/rand_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/task/thread_pool.h"
++#include "base/threading/platform_thread.h"
+ #include "build/build_config.h"
++#include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/onion_auth.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+@@ -53,6 +60,19 @@ constexpr base::TimeDelta kStopTimeout = base::Seconds(10);
+ constexpr base::TimeDelta kConsensusPollInterval = base::Seconds(3);
+ constexpr int kMaxConsensusPolls = 100;
+ 
++// The bootstrap monitor: how long one control command may take, how often the
++// stop flag is looked at, and how long to wait before connecting again (Tor
++// creates its control socket a moment after it starts).
++constexpr base::TimeDelta kMonitorCommandTimeout = base::Seconds(5);
++constexpr base::TimeDelta kMonitorReadSlice = base::Milliseconds(500);
++constexpr base::TimeDelta kMonitorRetryDelay = base::Milliseconds(500);
++// The monitor stops looking for a control socket that does not come, or one
++// that is gone because Tor died, after this long without a connection. The log
++// is read instead (see FeedFromLog()).
++constexpr base::TimeDelta kMonitorGiveUpAfter = base::Seconds(60);
++// How often an attempt with temporary bridges looks at Tor.
++constexpr base::TimeDelta kAttemptPollInterval = base::Seconds(1);
++
+ constexpr size_t kMaxLogBytes = 1024 * 1024;
+ constexpr size_t kMaxPtConfigBytes = 1024 * 1024;
+ constexpr size_t kMaxErrorChars = 200;
+@@ -108,6 +128,19 @@ TorService::Config::Config(const Config&) = default;
+ TorService::Config& TorService::Config::operator=(const Config&) = default;
+ TorService::Config::~Config() = default;
+ 
++TorService::BootstrapInfo::BootstrapInfo() = default;
++TorService::BootstrapInfo::BootstrapInfo(const BootstrapInfo&) = default;
++TorService::BootstrapInfo& TorService::BootstrapInfo::operator=(
++    const BootstrapInfo&) = default;
++TorService::BootstrapInfo::~BootstrapInfo() = default;
++
++TorService::TemporaryBridgesResult::TemporaryBridgesResult() = default;
++TorService::TemporaryBridgesResult::TemporaryBridgesResult(
++    const TemporaryBridgesResult&) = default;
++TorService::TemporaryBridgesResult& TorService::TemporaryBridgesResult::operator=(
++    const TemporaryBridgesResult&) = default;
++TorService::TemporaryBridgesResult::~TemporaryBridgesResult() = default;
++
+ TorService::Status::Status() = default;
+ TorService::Status::Status(const Status&) = default;
+ TorService::Status& TorService::Status::operator=(const Status&) = default;
+@@ -127,6 +160,9 @@ struct TorService::ProbeResult {
+   bool consensus_changed = false;
+   base::Time consensus_time;
+   std::vector<std::string> exit_countries;
++  // The first bootstrap problem in the log (only used without the control
++  // socket).
++  std::optional<BootstrapStatus> problem;
+ };
+ 
+ namespace {
+@@ -135,6 +171,142 @@ namespace {
+ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+                                         base::Process previous);
+ 
++// A BOOTSTRAP status, and whether it is the answer to GETINFO (true) or an
++// event (false).
++using BootstrapCallback = base::RepeatingCallback<void(BootstrapStatus, bool)>;
++
++// Reads the BOOTSTRAP statuses of one Tor process through its control socket.
++// It runs on a thread of its own and only ever reads: SETEVENTS STATUS_CLIENT
++// and GETINFO status/bootstrap-phase. Tor Browser: TorProvider.sys.mjs
++// (#setupEvents asks for STATUS_CLIENT and reads the first status with
++// getBootstrapPhase()), TorControlPort.sys.mjs (#handleNotification).
++class BootstrapListener {
++ public:
++  BootstrapListener(const TorControlEndpoint& endpoint,
++                    std::shared_ptr<std::atomic<bool>> stop,
++                    scoped_refptr<base::SequencedTaskRunner> reply_runner,
++                    BootstrapCallback callback)
++      : endpoint_(endpoint),
++        stop_(std::move(stop)),
++        reply_runner_(std::move(reply_runner)),
++        callback_(std::move(callback)) {}
++
++  void Run() {
++    last_connected_ = base::TimeTicks::Now();
++    while (!Stopped()) {
++      if (RunSession()) {
++        return;  // Tor is bootstrapped: nothing more to report.
++      }
++      if (base::TimeTicks::Now() - last_connected_ > kMonitorGiveUpAfter) {
++        return;  // Tor is gone, or has no control socket to speak of.
++      }
++      // Tor may still be starting: try again.
++      for (int i = 0; i < 5 && !Stopped(); ++i) {
++        base::PlatformThread::Sleep(kMonitorRetryDelay / 5);
++      }
++    }
++  }
++
++ private:
++  bool Stopped() const { return stop_->load(std::memory_order_relaxed); }
++
++  void Post(BootstrapStatus status, bool snapshot) {
++    reply_runner_->PostTask(
++        FROM_HERE, base::BindOnce(callback_, std::move(status), snapshot));
++  }
++
++  // Passes on a STATUS_CLIENT BOOTSTRAP event. True if it was the last one
++  // worth waiting for (100%).
++  bool HandleEvent(const ControlReply& reply) {
++    std::optional<ControlEvent> event = ParseEvent(reply);
++    if (!event || event->type != "STATUS_CLIENT") {
++      return false;
++    }
++    std::optional<BootstrapStatus> status = ParseBootstrapStatus(event->data);
++    if (!status) {
++      return false;  // Another STATUS_CLIENT action.
++    }
++    const bool done = status->progress == 100;
++    Post(std::move(*status), false);
++    return done;
++  }
++
++  // One connection. True when Tor reached 100%; false when the connection
++  // failed or closed.
++  bool RunSession() {
++    std::unique_ptr<TorControlConnection> connection =
++        TorControlConnection::Open(endpoint_);
++    if (!connection) {
++      return false;
++    }
++    last_connected_ = base::TimeTicks::Now();
++    std::deque<ControlReply> pending;
++    std::optional<ControlReply> reply = connection->Execute(
++        "SETEVENTS STATUS_CLIENT", &pending, kMonitorCommandTimeout);
++    if (!reply || reply->status != 250) {
++      return false;
++    }
++    // What Tor has said so far. The events that came while this was asked are
++    // older than the answer, so they go first.
++    reply = connection->Execute("GETINFO status/bootstrap-phase", &pending,
++                                kMonitorCommandTimeout);
++    if (!reply) {
++      return false;
++    }
++    for (const ControlReply& event : pending) {
++      if (HandleEvent(event)) {
++        return true;
++      }
++    }
++    if (reply->status == 250) {
++      if (std::optional<std::string> value =
++              GetInfoValue(*reply, "status/bootstrap-phase")) {
++        if (std::optional<BootstrapStatus> status =
++                ParseBootstrapStatus(*value)) {
++          const bool done = status->progress == 100;
++          Post(std::move(*status), true);
++          if (done) {
++            return true;
++          }
++        }
++      }
++    }
++    while (!Stopped()) {
++      ControlReply event;
++      const TorControlConnection::ReadResult result =
++          connection->ReadReply(&event, kMonitorReadSlice);
++      if (result == TorControlConnection::ReadResult::kClosed) {
++        return false;
++      }
++      // Still connected, also when nothing came.
++      last_connected_ = base::TimeTicks::Now();
++      if (result == TorControlConnection::ReadResult::kTimeout) {
++        continue;
++      }
++      if (HandleEvent(event)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  const TorControlEndpoint endpoint_;
++  const std::shared_ptr<std::atomic<bool>> stop_;
++  const scoped_refptr<base::SequencedTaskRunner> reply_runner_;
++  const BootstrapCallback callback_;
++  base::TimeTicks last_connected_;
++};
++
++void RunBootstrapListener(
++    const TorControlEndpoint& endpoint,
++    std::shared_ptr<std::atomic<bool>> stop,
++    scoped_refptr<base::SequencedTaskRunner> reply_runner,
++    BootstrapCallback callback) {
++  BootstrapListener(endpoint, std::move(stop), std::move(reply_runner),
++                    std::move(callback))
++      .Run();
++}
++
+ }  // namespace
+ 
+ // static
+@@ -152,6 +324,7 @@ void TorService::Start(const Config& config) {
+   }
+   started_ = true;
+   config_ = config;
++  stored_connection_ = config.connection;
+   Launch(base::Process());
+ }
+ 
+@@ -173,8 +346,19 @@ void TorService::SetExitMode(const std::string& mode) {
+ 
+ void TorService::SetConnectionSettings(
+     const TorConnectionSettings& settings) {
++  stored_connection_ = settings;
+   config_.connection = settings;
++  // Temporary bridges (and an attempt with them) end here, and the one restart
++  // below uses the new settings.
++  base::OnceCallback<void(TemporaryBridgesResult)> callback =
++      EndTemporaryBridges();
+   Restart();
++  if (callback) {
++    TemporaryBridgesResult result;
++    result.outcome = TemporaryBridgesResult::Outcome::kCancelled;
++    result.bootstrap = bootstrap_info();
++    std::move(callback).Run(std::move(result));
++  }
+ }
+ 
+ void TorService::NewCircuits(base::OnceCallback<void(bool)> callback) {
+@@ -223,6 +407,10 @@ void TorService::RestartForNewCircuits(base::OnceCallback<void(bool)> callback)
+ void TorService::Stop() {
+   consensus_timer_.Stop();
+   restart_queued_ = false;
++  // The browser is closing: an attempt ends without a word.
++  EndTemporaryBridges();
++  config_.connection = stored_connection_;
++  StopBootstrapMonitor();
+   // Nothing waits for Tor to come back any more.
+   restart_callbacks_.clear();
+   if (process_.IsValid()) {
+@@ -270,6 +458,12 @@ void TorService::Launch(base::Process previous) {
+   // The old process is about to go: what the circuit display learned from it
+   // is no longer true (it starts again once the new process is up).
+   TorCircuitTracker::Get().Stop();
++  // Nor is what was learned about its bootstrap. `potentially_blocked_` stays:
++  // it only ends when a Tor reaches 100% (Tor Browser, _potentiallyBlocked).
++  ++launch_generation_;
++  StopBootstrapMonitor();
++  tracker_.Reset();
++  ScheduleBootstrapNotification();
+   busy_ = true;
+   state_ = State::kStarting;
+   error_.clear();
+@@ -312,6 +506,10 @@ void TorService::OnLaunched(LaunchResult result) {
+     return;
+   }
+ 
++  if (state_ == State::kRunning) {
++    StartBootstrapMonitor();
++  }
++
+   // Tor has settled: everything that asked for new circuits while it was
+   // starting has them.
+   std::vector<base::OnceCallback<void(bool)>> callbacks =
+@@ -328,9 +526,23 @@ void TorService::OnLaunched(LaunchResult result) {
+     consensus_timer_.Start(FROM_HERE, kConsensusPollInterval, this,
+                            &TorService::PollForConsensus);
+   }
++
++  // Last, because the callback of an attempt may start the next one.
++  if (attempt_) {
++    if (state_ == State::kRunning) {
++      StartAttemptTimers();
++    } else {
++      FinishAttempt(TemporaryBridgesResult::Outcome::kTorFailed, error_);
++    }
++  }
+ }
+ 
+ void TorService::PollForConsensus() {
++  // Temporary bridges hold the restart back (see OnConsensusPoll); the polls
++  // that pass meanwhile do not count, so it still happens afterwards.
++  if (temporary_active_) {
++    return;
++  }
+   if (++consensus_polls_ > kMaxConsensusPolls || !needs_consensus_) {
+     consensus_timer_.Stop();
+     return;
+@@ -340,7 +552,9 @@ void TorService::PollForConsensus() {
+ }
+ 
+ void TorService::OnConsensusPoll(Status status) {
+-  if (!needs_consensus_ || busy_) {
++  // With temporary bridges applied the restart would drop them from under an
++  // attempt, or from under the caller that has yet to commit them.
++  if (!needs_consensus_ || busy_ || temporary_active_) {
+     return;
+   }
+   if (status.state == State::kRunning && status.bootstrap_percent >= 100) {
+@@ -366,6 +580,8 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+   if (state_ == State::kRunning && !busy_ && !IsProcessAlive()) {
+     state_ = State::kFailed;
+     error_ = "Tor stopped unexpectedly";
++    // Nothing is left to listen to.
++    StopBootstrapMonitor();
+   }
+ 
+   Status status;
+@@ -374,6 +590,8 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+   status.effective_exit = effective_exit_;
+   status.error = error_;
+   status.exit_countries = cached_exit_countries_;
++  status.bootstrap = bootstrap_info();
++  status.temporary_bridges = temporary_active_;
+ 
+   if (config_.work_dir.empty()) {
+     std::move(callback).Run(std::move(status));
+@@ -381,6 +599,11 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+   }
+ 
+   const Config config = config_;
++  const int launch_generation = launch_generation_;
++  // While Tor is being (re)started the log still is the old process's: it is
++  // deleted only after that one has exited, so an answer to a query made now
++  // must not reach the tracker.
++  const bool log_is_current = state_ == State::kRunning && !busy_;
+   const base::Time known_consensus_time = cached_consensus_time_;
+   base::ThreadPool::PostTaskAndReplyWithResult(
+       FROM_HERE,
+@@ -395,6 +618,7 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+                 !log.empty()) {
+               probe.bootstrap_percent = ParseBootstrapPercent(log);
+               probe.error = ParseLastError(log);
++              probe.problem = FindBootstrapProblemInLog(log);
+             }
+             const base::FilePath consensus_path =
+                 config.work_dir.AppendASCII("data").AppendASCII(
+@@ -416,10 +640,13 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+           },
+           config, known_consensus_time),
+       base::BindOnce(&TorService::OnProbed, weak_factory_.GetWeakPtr(),
+-                     std::move(status), std::move(callback)));
++                     std::move(status), launch_generation, log_is_current,
++                     std::move(callback)));
+ }
+ 
+ void TorService::OnProbed(Status base_status,
++                          int launch_generation,
++                          bool log_is_current,
+                           base::OnceCallback<void(Status)> callback,
+                           ProbeResult probe) {
+   if (probe.consensus_changed) {
+@@ -431,9 +658,344 @@ void TorService::OnProbed(Status base_status,
+   if (base_status.state == State::kFailed && base_status.error.empty()) {
+     base_status.error = probe.error;
+   }
++  FeedFromLog(launch_generation, log_is_current, probe);
++  base_status.bootstrap = bootstrap_info();
++  base_status.temporary_bridges = temporary_active_;
+   std::move(callback).Run(std::move(base_status));
+ }
+ 
++// ---- Bootstrap state --------------------------------------------------------
++
++TorService::BootstrapInfo TorService::bootstrap_info() const {
++  const BootstrapTracker::Snapshot& snapshot = tracker_.snapshot();
++  BootstrapInfo info;
++  info.progress = snapshot.progress;
++  info.tag = snapshot.tag;
++  info.summary = snapshot.summary;
++  info.done = snapshot.done;
++  info.failed = snapshot.failed;
++  info.failure = snapshot.failure;
++  info.potentially_blocked = potentially_blocked_;
++  info.from_control_socket = monitor_delivered_;
++  return info;
++}
++
++base::CallbackListSubscription TorService::AddBootstrapCallback(
++    base::RepeatingClosure callback) {
++  return bootstrap_callbacks_.Add(std::move(callback));
++}
++
++void TorService::StartBootstrapMonitor() {
++  StopBootstrapMonitor();
++  // Direct (no-Tor) mode has no Tor to ask. TorService is never started there;
++  // the check keeps it true if that changes.
++  if (control_endpoint_.empty() ||
++      IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return;
++  }
++  const int generation = ++monitor_generation_;
++  monitor_stop_ = std::make_shared<std::atomic<bool>>(false);
++  // The reads block, so they get a thread of their own. CONTINUE_ON_SHUTDOWN:
++  // the loop runs until told to stop, and a running SKIP_ON_SHUTDOWN task
++  // would hold up the shutdown of the thread pool.
++  monitor_runner_ = base::ThreadPool::CreateSingleThreadTaskRunner(
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::SingleThreadTaskRunnerThreadMode::DEDICATED);
++  BootstrapCallback callback = base::BindRepeating(
++      &TorService::OnBootstrapStatus, weak_factory_.GetWeakPtr(), generation);
++  monitor_runner_->PostTask(
++      FROM_HERE,
++      base::BindOnce(&RunBootstrapListener, control_endpoint_, monitor_stop_,
++                     base::SequencedTaskRunner::GetCurrentDefault(),
++                     std::move(callback)));
++}
++
++void TorService::StopBootstrapMonitor() {
++  if (monitor_stop_) {
++    monitor_stop_->store(true, std::memory_order_relaxed);
++    monitor_stop_.reset();
++  }
++  monitor_runner_.reset();
++  // Statuses that are already on their way belong to the old process.
++  ++monitor_generation_;
++  monitor_delivered_ = false;
++}
++
++void TorService::OnBootstrapStatus(int generation,
++                                   BootstrapStatus status,
++                                   bool snapshot) {
++  if (generation != monitor_generation_) {
++    return;
++  }
++  // The first status from the socket changes what bootstrap_info() says about
++  // where the numbers come from, even if it adds nothing to them.
++  const bool first = !monitor_delivered_;
++  monitor_delivered_ = true;
++  const bool changed =
++      snapshot ? tracker_.OnSnapshot(status) : tracker_.OnEvent(status);
++  if (changed || first) {
++    OnBootstrapChanged();
++  }
++}
++
++void TorService::FeedFromLog(int launch_generation,
++                             bool log_is_current,
++                             const ProbeResult& probe) {
++  if (!log_is_current || launch_generation != launch_generation_ ||
++      state_ != State::kRunning || busy_) {
++    return;
++  }
++  // The progress comes from the control socket once that has delivered
++  // anything, and from the log until then or without it.
++  bool changed = false;
++  if (!monitor_delivered_) {
++    changed = tracker_.OnLogProgress(probe.bootstrap_percent);
++  }
++  // The first problem is read from the log in every case that has none yet. A
++  // Tor that starts bootstrapping at once (unlike Tor Browser's, which waits for
++  // the click) can report it before the monitor has connected, and what the
++  // monitor then reads with GETINFO is a snapshot, which is never a failure
++  // (TorProvider.sys.mjs, #processBootstrapStatus). A problem the control
++  // socket reported as well is the same one: the tracker de-duplicates.
++  const BootstrapTracker::Snapshot& snapshot = tracker_.snapshot();
++  if (probe.problem && !snapshot.failed && !snapshot.done) {
++    changed = tracker_.OnLogProblem(*probe.problem) || changed;
++  }
++  if (changed) {
++    OnBootstrapChanged();
++  }
++}
++
++void TorService::OnBootstrapChanged() {
++  const BootstrapTracker::Snapshot& snapshot = tracker_.snapshot();
++  // Tor Browser: TorConnect.sys.mjs sets _potentiallyBlocked when a bootstrap
++  // fails and clears it when one succeeds.
++  if (snapshot.done) {
++    potentially_blocked_ = false;
++  } else if (snapshot.failed) {
++    potentially_blocked_ = true;
++  }
++  ScheduleBootstrapNotification();
++  EvaluateAttempt(/*timed_out=*/false);
++}
++
++void TorService::ScheduleBootstrapNotification() {
++  if (notify_pending_) {
++    return;
++  }
++  if (!base::SequencedTaskRunner::HasCurrentDefault()) {
++    RunBootstrapNotification();
++    return;
++  }
++  notify_pending_ = true;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&TorService::RunBootstrapNotification,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void TorService::RunBootstrapNotification() {
++  notify_pending_ = false;
++  BootstrapInfo info = bootstrap_info();
++  if (info == last_notified_) {
++    return;
++  }
++  last_notified_ = std::move(info);
++  bootstrap_callbacks_.Notify();
++}
++
++// ---- Temporary bridges ------------------------------------------------------
++
++void TorService::TryTemporaryBridges(
++    const BridgeSettings& bridges,
++    base::OnceCallback<void(TemporaryBridgesResult)> callback) {
++  using Outcome = TemporaryBridgesResult::Outcome;
++  auto reject = [&callback](Outcome outcome, const std::string& error) {
++    TemporaryBridgesResult result;
++    result.outcome = outcome;
++    result.error = error;
++    if (base::SequencedTaskRunner::HasCurrentDefault()) {
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(std::move(callback), std::move(result)));
++    } else {
++      std::move(callback).Run(std::move(result));
++    }
++  };
++
++  if (!started_ || IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    reject(Outcome::kUnavailable, "Tor is not run by the browser");
++    return;
++  }
++  if (attempt_) {
++    reject(Outcome::kBusy, "Another attempt is running");
++    return;
++  }
++  // The proxy and the firewall of the stored settings stay in force, so they
++  // must be good ones: a group that did not pass the checks is never started.
++  if (stored_connection_.invalid) {
++    reject(Outcome::kInvalidSettings,
++           "The stored Tor connection settings are not valid");
++    return;
++  }
++  TorConnectionSettings candidate = stored_connection_;
++  candidate.bridges = bridges;
++  candidate.bridges.enabled = true;
++  if (!NormalizeConnectionSettings(&candidate).ok()) {
++    reject(Outcome::kInvalidSettings, "The bridges are not valid");
++    return;
++  }
++
++  temporary_active_ = true;
++  temporary_committable_ = false;
++  temporary_bridges_ = candidate.bridges;
++  config_.connection = std::move(candidate);
++  attempt_.emplace();
++  attempt_->callback = std::move(callback);
++  // Not written anywhere: only `config_`, and the torrc of this one run.
++  Restart();
++}
++
++std::optional<BridgeSettings> TorService::CommitTemporaryBridges() {
++  // The Tor that runs now must have reached 100% (it may be a newer one than
++  // the one that ended the attempt: a restart in between starts at 0% again).
++  if (!temporary_active_ || attempt_ || !temporary_committable_ ||
++      state_ != State::kRunning || busy_ || !tracker_.snapshot().done) {
++    return std::nullopt;
++  }
++  BridgeSettings committed = std::move(temporary_bridges_);
++  stored_connection_.bridges = committed;
++  // Tor already runs with exactly these.
++  config_.connection = stored_connection_;
++  temporary_active_ = false;
++  temporary_committable_ = false;
++  temporary_bridges_ = BridgeSettings();
++  return committed;
++}
++
++void TorService::ClearTemporaryBridges() {
++  if (!temporary_active_) {
++    return;
++  }
++  base::OnceCallback<void(TemporaryBridgesResult)> callback =
++      EndTemporaryBridges();
++  config_.connection = stored_connection_;
++  // Back to what the user has, by restart: the pluggable transport processes
++  // that Tor started for the temporary bridges, and the circuits built through
++  // them, go with the old process (a SETCONF would leave the transports to
++  // idle). Tor's state file in its data directory is not touched, as in every
++  // restart: it can still name the bridges that were tried until Tor rewrites
++  // it, but Tor does not use a bridge that is not configured.
++  Restart();
++  if (callback) {
++    TemporaryBridgesResult result;
++    result.outcome = TemporaryBridgesResult::Outcome::kCancelled;
++    result.bootstrap = bootstrap_info();
++    std::move(callback).Run(std::move(result));
++  }
++}
++
++base::OnceCallback<void(TorService::TemporaryBridgesResult)>
++TorService::EndTemporaryBridges() {
++  temporary_active_ = false;
++  temporary_committable_ = false;
++  temporary_bridges_ = BridgeSettings();
++  attempt_timeout_timer_.Stop();
++  attempt_poll_timer_.Stop();
++  base::OnceCallback<void(TemporaryBridgesResult)> callback;
++  if (attempt_) {
++    callback = std::move(attempt_->callback);
++    attempt_.reset();
++  }
++  return callback;
++}
++
++void TorService::StartAttemptTimers() {
++  if (!attempt_ || attempt_->timers_started) {
++    return;
++  }
++  attempt_->timers_started = true;
++  // The time limit is for the whole attempt, also if another restart (a new
++  // exit country, say) happens in the middle of it.
++  attempt_timeout_timer_.Start(FROM_HERE, kTemporaryBridgesTimeout, this,
++                               &TorService::OnAttemptTimeout);
++  attempt_poll_timer_.Start(FROM_HERE, kAttemptPollInterval, this,
++                            &TorService::OnAttemptPoll);
++}
++
++void TorService::OnAttemptTimeout() {
++  EvaluateAttempt(/*timed_out=*/true);
++}
++
++void TorService::OnAttemptPoll() {
++  if (!attempt_) {
++    attempt_poll_timer_.Stop();
++    return;
++  }
++  if (busy_ || state_ != State::kRunning) {
++    return;
++  }
++  if (!IsProcessAlive()) {
++    state_ = State::kFailed;
++    error_ = "Tor stopped unexpectedly";
++    StopBootstrapMonitor();
++    FinishAttempt(TemporaryBridgesResult::Outcome::kTorFailed, error_);
++    return;
++  }
++  // The log is read until the attempt has an end: it is the only source of a
++  // failure that came before the monitor connected, and of everything without a
++  // control socket. The result reaches the tracker in OnProbed().
++  QueryStatus(base::DoNothing());
++}
++
++void TorService::EvaluateAttempt(bool timed_out) {
++  using Outcome = TemporaryBridgesResult::Outcome;
++  if (!attempt_) {
++    return;
++  }
++  // What the tracker holds belongs to the Tor that was started with the
++  // temporary bridges only once that Tor runs.
++  if (!timed_out && (busy_ || state_ != State::kRunning)) {
++    return;
++  }
++  switch (JudgeBootstrapAttempt(tracker_.snapshot(), /*process_gone=*/false,
++                                timed_out)) {
++    case BootstrapAttemptStatus::kRunning:
++      return;
++    case BootstrapAttemptStatus::kBootstrapped:
++      FinishAttempt(Outcome::kBootstrapped, std::string());
++      return;
++    case BootstrapAttemptStatus::kFailed:
++      FinishAttempt(Outcome::kBootstrapFailed, std::string());
++      return;
++    case BootstrapAttemptStatus::kTimedOut:
++      FinishAttempt(Outcome::kTimedOut, std::string());
++      return;
++    case BootstrapAttemptStatus::kProcessGone:
++      FinishAttempt(Outcome::kTorFailed, "Tor stopped unexpectedly");
++      return;
++  }
++}
++
++void TorService::FinishAttempt(TemporaryBridgesResult::Outcome outcome,
++                               const std::string& error) {
++  if (!attempt_) {
++    return;
++  }
++  base::OnceCallback<void(TemporaryBridgesResult)> callback =
++      std::move(attempt_->callback);
++  attempt_.reset();
++  attempt_timeout_timer_.Stop();
++  attempt_poll_timer_.Stop();
++  temporary_committable_ =
++      outcome == TemporaryBridgesResult::Outcome::kBootstrapped;
++  TemporaryBridgesResult result;
++  result.outcome = outcome;
++  result.bootstrap = bootstrap_info();
++  result.error = error;
++  // Last: the callback may call back in (for the next entry of a list).
++  std::move(callback).Run(std::move(result));
++}
++
+ namespace {
+ 
+ // Builds the torrc text for the connection settings of `config`. With bridges
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+--- a/chrome/browser/davidium/tor_service.h
++++ b/chrome/browser/davidium/tor_service.h
+@@ -5,18 +5,25 @@
+ #ifndef CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
+ #define CHROME_BROWSER_DAVIDIUM_TOR_SERVICE_H_
+ 
++#include <atomic>
++#include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/callback.h"
++#include "base/memory/ref_counted.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/no_destructor.h"
+ #include "base/process/process.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_control.h"
++#include "chrome/browser/davidium/tor_control_parse.h"
+ 
+ namespace davidium {
+ 
+@@ -25,6 +32,49 @@ namespace davidium {
+ // request fails instead of going out directly.
+ //
+ // Use from the UI thread only. File and process work runs on the thread pool.
++//
++// Bootstrap progress and failures (for Connection Assist)
++// -------------------------------------------------------
++// Tor Browser's Connection Assist (toolkit/modules/TorConnect.sys.mjs) needs to
++// know how far Tor got, whether it is stuck, and to try other bridges without
++// saving them. This class offers both, and adds no UI and no network access:
++// the only thing it talks to is Tor's local control socket.
++//
++//   * bootstrap_info() and AddBootstrapCallback(): the progress, phase and
++//     first failure of the current Tor process, and the "potentially blocked"
++//     flag. The numbers come from Tor's STATUS_CLIENT events (BOOTSTRAP), read
++//     on a thread of their own through the control socket the way Tor Browser
++//     does (TorProvider.sys.mjs, #processBootstrapStatus). When the control
++//     socket is not in use (its path is too long), or has not delivered
++//     anything yet, they come from the "Bootstrapped N%" lines of Tor's notice
++//     log instead. The log is also where a failure is read that Tor reported
++//     before the monitor had connected (a GETINFO answer is never a failure),
++//     so it is read for the first failure in every case. It is only read when
++//     QueryStatus() runs (and once a second during an attempt with temporary
++//     bridges).
++//   * TryTemporaryBridges(), CommitTemporaryBridges() and
++//     ClearTemporaryBridges(): Tor Browser's applyTemporaryBridges(),
++//     saveTemporaryBridges() and clearTemporaryBridges()
++//     (TorSettings.sys.mjs). Tor is restarted with the bridges, and nothing is
++//     written to Local State here: the caller stores what Commit returns.
++//
++// Differences from Tor Browser that matter to a Connection Assist built on
++// this: Tor Browser starts Tor with its network disabled and enables it when
++// the user clicks Connect, so its first bootstrap is an attempt of its own.
++// davidium's Tor bootstraps from the moment it starts, so the first failure
++// (bootstrap_info().failed) is that first attempt's failure, and there is no
++// way to pause Tor: it keeps retrying until it is restarted. Stopping an
++// attempt therefore always means restoring the stored settings by restart
++// (ClearTemporaryBridges()), as the review of the plan said it must.
++//
++// Threading: every method is for the UI thread. Callbacks (the one of an
++// attempt, and those of AddBootstrapCallback()) run on the UI thread. The
++// control socket is read on a dedicated thread that does nothing else than
++// post statuses back. Nothing here opens a network connection: Tor's own
++// connections to bridges and relays are what Tor does anyway.
++//
++// Nothing in this section runs in direct mode (--davidium-no-tor), where Tor is
++// never started: TryTemporaryBridges() then answers kUnavailable at once.
+ class TorService {
+  public:
+   enum class State {
+@@ -53,6 +103,46 @@ class TorService {
+     TorConnectionSettings connection;
+   };
+ 
++  // How the bootstrap of the current Tor process is going. A new process (a
++  // start or a restart for any reason) starts again at 0%, except for
++  // `potentially_blocked`. All fields are plain values.
++  struct BootstrapInfo {
++    BootstrapInfo();
++    BootstrapInfo(const BootstrapInfo&);
++    BootstrapInfo& operator=(const BootstrapInfo&);
++    ~BootstrapInfo();
++    bool operator==(const BootstrapInfo&) const = default;
++
++    // 0 to 100: the last PROGRESS Tor reported ("Bootstrapped N%").
++    int progress = 0;
++    // Tor's name for the phase ("conn_pt", "loading_status", "done") and its
++    // English summary ("Loading networkstatus consensus"). Empty before Tor
++    // has reported anything, and with the log fallback.
++    std::string tag;
++    std::string summary;
++    // Tor reported 100%.
++    bool done = false;
++    // Tor's first failure since the process started: a STATUS_CLIENT WARN
++    // BOOTSTRAP whose RECOMMENDATION is not "ignore". Tor sends it once it
++    // had ten problems in one phase, or at once when it could not connect to
++    // any bridge (control_bootstrap.c). It is a sign that Tor is blocked or
++    // misconfigured, not that Tor gave up: Tor keeps trying. `failure` is only
++    // meaningful when `failed` is true, and both are cleared if Tor reaches
++    // 100% after all.
++    bool failed = false;
++    BootstrapFailure failure;
++    // True from the first failure of any Tor process until a Tor reaches 100%.
++    // Tor Browser's torStatus "potentially-blocked" (TorConnect.sys.mjs,
++    // _potentiallyBlocked): the user may want bridges. Tor Browser also
++    // checks the operating system's network link and shows "offline" instead
++    // when it is down; davidium has no such check, so the caller should do
++    // that (net::NetworkChangeNotifier) before it blames a block.
++    bool potentially_blocked = false;
++    // True when the numbers come from the control socket, false when they were
++    // read from Tor's log.
++    bool from_control_socket = false;
++  };
++
+   struct Status {
+     Status();
+     Status(const Status&);
+@@ -68,8 +158,69 @@ class TorService {
+     // Countries that currently have exit relays, upper-case, sorted.
+     std::vector<std::string> exit_countries;
+     std::string error;
++    // The bootstrap as of when the reply was made (bootstrap_info()). Not
++    // part of what the existing callers read.
++    BootstrapInfo bootstrap;
++    // True while temporary bridges are applied (see TryTemporaryBridges()).
++    bool temporary_bridges = false;
+   };
+ 
++  // How an attempt with temporary bridges ended.
++  struct TemporaryBridgesResult {
++    TemporaryBridgesResult();
++    TemporaryBridgesResult(const TemporaryBridgesResult&);
++    TemporaryBridgesResult& operator=(const TemporaryBridgesResult&);
++    ~TemporaryBridgesResult();
++
++    enum class Outcome {
++      // Tor reached 100% with the bridges. They are applied, not saved: call
++      // CommitTemporaryBridges() to keep them or ClearTemporaryBridges().
++      kBootstrapped,
++      // Tor reported its first failure (`bootstrap.failure`). Tor keeps
++      // trying in the background with the temporary bridges until the caller
++      // tries other ones or clears them. Tor Browser goes on with the next
++      // entry of its list here, without restoring anything in between.
++      kBootstrapFailed,
++      // Neither within kTemporaryBridgesTimeout. Treat as kBootstrapFailed.
++      kTimedOut,
++      // Tor could not be started with the bridges (`error` says why, in
++      // English, for a log; for example the pluggable transport is missing, or
++      // the built-in type has no bridge lines), or the process died. The old
++      // Tor was already stopped and no Tor runs (nothing goes out directly)
++      // until the caller clears the bridges (a restart) or tries others. The
++      // temporary bridges stay applied until then.
++      kTorFailed,
++      // ClearTemporaryBridges(), SetConnectionSettings() or Stop() ended it.
++      // The stored settings are applied again (not after Stop()).
++      kCancelled,
++      // Not started, and nothing changed: the bridges, or the stored
++      // settings they are combined with, do not pass
++      // NormalizeConnectionSettings() (no custom bridge line, say). A built-in
++      // type that has no lines in pt_config.json is NOT caught here: that file
++      // is read when Tor is launched, after the running Tor was stopped (see
++      // kTorFailed). The caller should only offer types that pt_config.json
++      // has (the Moat list is to skip those it lacks).
++      kInvalidSettings,
++      // Not started: Tor is not run by the browser (direct mode, or Start()
++      // was not called).
++      kUnavailable,
++      // Not started: an attempt is already running.
++      kBusy,
++    };
++
++    Outcome outcome = Outcome::kUnavailable;
++    // The bootstrap at the end of the attempt, with the failure for
++    // kBootstrapFailed.
++    BootstrapInfo bootstrap;
++    std::string error;
++  };
++
++  // The longest an attempt may take, counted from when Tor has started with
++  // the bridges. Tor Browser has no limit (TorBootstrapRequest.sys.mjs,
++  // `timeout = 0`); a bridge that Tor can reach but that never completes would
++  // otherwise leave the attempt open for ever.
++  static constexpr base::TimeDelta kTemporaryBridgesTimeout = base::Seconds(90);
++
+   // Results handed back from thread-pool tasks. Defined in the .cc file.
+   struct ProbeResult;
+   struct LaunchResult;
+@@ -107,8 +258,92 @@ class TorService {
+   // Browser applies these through the control port (TorSettings.sys.mjs); a
+   // restart gives the same result, and Tor reads them from its torrc at start.
+   // `settings` must have passed NormalizeConnectionSettings().
++  //
++  // These are the stored settings: what the caller has in Local State. They
++  // end temporary bridges (and an attempt with them, whose callback gets
++  // kCancelled), as Tor Browser resets Connection Assist when the bridge
++  // settings change (TorConnect.sys.mjs, SettingsChanged), and the single
++  // restart this does uses `settings`.
+   void SetConnectionSettings(const TorConnectionSettings& settings);
+ 
++  // ---- Temporary bridges -----------------------------------------------
++
++  // Restarts Tor with `bridges` in place of the stored bridge settings (the
++  // proxy and the firewall stay as stored), and tells `callback` how it went:
++  // when Tor reaches 100%, or reports its first failure, or
++  // kTemporaryBridgesTimeout has passed, or Tor cannot start. Tor Browser: applyTemporaryBridges
++  // and AutoBootstrapAttempt (TorSettings.sys.mjs, TorConnect.sys.mjs).
++  //
++  // `bridges` is a single entry of what a Connection Assist list holds: a
++  // built-in type, or bridge lines. `enabled` is taken as true. They are
++  // checked and normalised like stored settings; the result is what
++  // CommitTemporaryBridges() hands back.
++  //
++  // Nothing is written to Local State, here or by Tor's torrc, which is
++  // deleted when Tor stops. Tor's own state file in its data directory may name
++  // the bridges it tried, as it does for any bridge the user has configured; it
++  // is not deleted here. Only one attempt runs at a time: another call
++  // while one runs gets kBusy. A call after an attempt has ended (successfully
++  // or not) replaces the temporary bridges, which is how the next entry of a
++  // list is tried; it needs no ClearTemporaryBridges() in between.
++  //
++  // `callback` runs exactly once, on the UI thread, never before this returns
++  // for an attempt that did start, and may call back into this class. It does
++  // not run if Stop() is called (the browser is closing) before the attempt
++  // ends. For the outcomes that did not start (kInvalidSettings, kUnavailable,
++  // kBusy) it runs from a posted task.
++  //
++  // Timing: a restart takes a second or more, and stopping the old Tor can
++  // take up to ten (the same as every change of settings). Anything else that
++  // restarts Tor meanwhile (SetExitMode(), NewCircuits() without a control
++  // socket) does not end the attempt: the new Tor starts with the temporary
++  // bridges, and the attempt follows it. The restart that Tor does itself
++  // once after the first consensus (to apply an exit country) is held back
++  // until the temporary bridges are committed or cleared.
++  void TryTemporaryBridges(
++      const BridgeSettings& bridges,
++      base::OnceCallback<void(TemporaryBridgesResult)> callback);
++
++  // Keeps the temporary bridges that have just got Tor to 100%: they become
++  // the stored bridge settings of this object and Tor keeps running, with no
++  // restart. Returns them in the form to store (the caller writes them to
++  // Local State, with the user's agreement: Tor Browser's
++  // saveTemporaryBridges() saves them as the user's bridges). nullopt if
++  // there is nothing to keep: no temporary bridges, an attempt that is still
++  // running, one that did not end in kBootstrapped, or a Tor that is not
++  // running now and at 100% (it died, or was restarted since and is
++  // bootstrapping again: call again once bootstrap_info().done is true).
++  std::optional<BridgeSettings> CommitTemporaryBridges();
++
++  // Ends the temporary bridges and puts back the stored settings by
++  // restarting Tor (a SETCONF would leave the pluggable transports of the
++  // temporary bridges running; a restart also ends the circuits built through
++  // them). Tor's state file in its data directory is kept across the restart
++  // like in any other, so it can still name the bridges that were tried; Tor
++  // does not use a bridge that is not configured. Also cancels a running attempt, whose callback gets
++  // kCancelled. Nothing happens if there are no temporary bridges. Tor Browser:
++  // clearTemporaryBridges(), and what a cancelled attempt does.
++  void ClearTemporaryBridges();
++
++  // True from TryTemporaryBridges() until a Commit, Clear,
++  // SetConnectionSettings() or Stop(), and also while the attempt has ended and
++  // the caller has not decided yet.
++  bool has_temporary_bridges() const { return temporary_active_; }
++  // True while an attempt is running (its callback has not run).
++  bool temporary_bridges_attempt_running() const { return attempt_.has_value(); }
++
++  // ---- Bootstrap state ---------------------------------------------------
++
++  // The bootstrap state now. Reads memory only. UI thread.
++  BootstrapInfo bootstrap_info() const;
++
++  // Calls `callback` (UI thread) whenever bootstrap_info() has changed, which
++  // includes a new process starting over at 0%. Changes that come together are
++  // reported once. It is called from a posted task of this class, never from
++  // inside a call that the subscriber made into it.
++  base::CallbackListSubscription AddBootstrapCallback(
++      base::RepeatingClosure callback);
++
+   // Asks the process to exit. Safe to call more than once.
+   void Stop();
+ 
+@@ -137,6 +372,8 @@ class TorService {
+   void OnNewnymDone(base::OnceCallback<void(bool)> callback, bool success);
+   void RestartForNewCircuits(base::OnceCallback<void(bool)> callback);
+   void OnProbed(Status base_status,
++                int launch_generation,
++                bool log_is_current,
+                 base::OnceCallback<void(Status)> callback,
+                 ProbeResult probe);
+   void PollForConsensus();
+@@ -144,6 +381,31 @@ class TorService {
+ 
+   bool IsProcessAlive();
+ 
++  // Bootstrap monitor.
++  void StartBootstrapMonitor();
++  void StopBootstrapMonitor();
++  void OnBootstrapStatus(int generation, BootstrapStatus status, bool snapshot);
++  // Tells what changed to the attempt and to the subscribers.
++  void OnBootstrapChanged();
++  void ScheduleBootstrapNotification();
++  void RunBootstrapNotification();
++  // `log_is_current` is false for a probe that was started while Tor was being
++  // (re)started: its log may be the old process's.
++  void FeedFromLog(int launch_generation,
++                   bool log_is_current,
++                   const ProbeResult& probe);
++
++  // Temporary bridges.
++  // Ends the attempt that is running (if any) and calls its callback.
++  void FinishAttempt(TemporaryBridgesResult::Outcome outcome,
++                     const std::string& error);
++  void EvaluateAttempt(bool timed_out);
++  void OnAttemptTimeout();
++  void OnAttemptPoll();
++  void StartAttemptTimers();
++  // Drops the temporary bridges and returns the callback of a running attempt.
++  base::OnceCallback<void(TemporaryBridgesResult)> EndTemporaryBridges();
++
+   Config config_;
+   State state_ = State::kStopped;
+   std::string error_;
+@@ -160,6 +422,38 @@ class TorService {
+   int consensus_polls_ = 0;
+   base::RepeatingTimer consensus_timer_;
+ 
++  // What the caller stored (Local State): `config_.connection` is this, or
++  // this with the temporary bridges while `temporary_active_`.
++  TorConnectionSettings stored_connection_;
++  // The temporary bridges, in the normalised form of CommitTemporaryBridges().
++  BridgeSettings temporary_bridges_;
++  bool temporary_active_ = false;
++  // The last attempt ended in kBootstrapped and nothing has changed since.
++  bool temporary_committable_ = false;
++  struct Attempt {
++    base::OnceCallback<void(TemporaryBridgesResult)> callback;
++    // The time limit starts once the Tor with the temporary bridges runs.
++    bool timers_started = false;
++  };
++  std::optional<Attempt> attempt_;
++  base::OneShotTimer attempt_timeout_timer_;
++  base::RepeatingTimer attempt_poll_timer_;
++
++  // The bootstrap of the current process.
++  BootstrapTracker tracker_;
++  bool potentially_blocked_ = false;
++  // True once the thread that reads Tor's events has delivered one. Until it
++  // has, and when there is no control socket, the log is read instead.
++  bool monitor_delivered_ = false;
++  bool notify_pending_ = false;
++  // Counts launches and monitors; results of an older one are dropped.
++  int launch_generation_ = 0;
++  int monitor_generation_ = 0;
++  std::shared_ptr<std::atomic<bool>> monitor_stop_;
++  scoped_refptr<base::SingleThreadTaskRunner> monitor_runner_;
++  BootstrapInfo last_notified_;
++  base::RepeatingClosureList bootstrap_callbacks_;
++
+   // Cache of the exit country list, keyed by the consensus modification time.
+   base::Time cached_consensus_time_;
+   std::vector<std::string> cached_exit_countries_;

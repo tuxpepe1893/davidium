@@ -1,0 +1,73 @@
+# Cross-origin Referer and document.referrer (also after a redirect) are trimmed to the origin for every referrer policy, as Tor Browser's network.http.referer.XOriginTrimmingPolicy=2 does; same-origin referrers stay whole.
+diff --git a/content/browser/renderer_host/navigation_request.cc b/content/browser/renderer_host/navigation_request.cc
+--- a/content/browser/renderer_host/navigation_request.cc
++++ b/content/browser/renderer_host/navigation_request.cc
+@@ -4134,7 +4134,17 @@ void NavigationRequest::OnRequestRedirected(
+     ad_status_ = AdStatus::kAdTagged;
+   }
+ 
+-  common_params_->referrer->url = GURL(redirect_info.new_referrer);
++  // davidium: net's redirect code computes new_referrer from the policy alone
++  // (unsafe-url and no-referrer-when-downgrade keep the whole URL), and only
++  // the Referer header is trimmed later in the network delegate. Trim here so
++  // document.referrer on the destination page is the origin for a cross-origin
++  // redirect target, as Tor Browser does
++  // (network.http.referer.XOriginTrimmingPolicy = 2).
++  common_params_->referrer->url =
++      referrer_sanitizer::sanitize_referrer(
++          GURL(redirect_info.new_referrer), common_params_->url,
++          common_params_->referrer->policy, /*enable_referrers=*/true)
++          .first;
+   common_params_->referrer = Referrer::SanitizeForRequest(
+       common_params_->url, *common_params_->referrer);
+ 
+@@ -10057,7 +10067,13 @@ void NavigationRequest::UpdateStateFollowingRedirect(
+ 
+   // Update the navigation parameters.
+   if (!(common_params_->transition & ui::PAGE_TRANSITION_CLIENT_REDIRECT)) {
+-    sanitized_referrer_->url = new_referrer_url;
++    // davidium: trim a cross-origin redirect's referrer to the origin, as in
++    // OnRequestRedirected above.
++    sanitized_referrer_->url =
++        referrer_sanitizer::sanitize_referrer(
++            new_referrer_url, common_params_->url, sanitized_referrer_->policy,
++            /*enable_referrers=*/true)
++            .first;
+     sanitized_referrer_ =
+         Referrer::SanitizeForRequest(common_params_->url, *sanitized_referrer_);
+   }
+diff --git a/services/network/public/cpp/referrer_sanitizer.cc b/services/network/public/cpp/referrer_sanitizer.cc
+--- a/services/network/public/cpp/referrer_sanitizer.cc
++++ b/services/network/public/cpp/referrer_sanitizer.cc
+@@ -19,6 +19,31 @@ static GURL sanitize_referrer_internal(const GURL& origin,
+   } else if (base::FeatureList::IsEnabled(network::features::kMinimalReferrers)) {
+     return url::Origin::Create(origin).GetURL();
+   }
++  // davidium: a cross-origin request never carries more than the origin of the
++  // referrer, whatever the referrer policy allows (unsafe-url and
++  // no-referrer-when-downgrade included). Tor Browser sets
++  // network.http.referer.XOriginTrimmingPolicy = 2 ("Bug 17228: Force trim
++  // referer to scheme+host+port in cross-origin requests",
++  // browser/app/profile/001-base-profile.js), and ReferrerInfo::
++  // ComputeTrimmingPolicy (dom/security/ReferrerInfo.cpp) applies
++  // max(policy trimming, XOriginTrimmingPolicy) to the same-origin,
++  // no-referrer-when-downgrade and unsafe-url policies. The other policies that
++  // send a cross-origin referrer (origin, strict-origin and the *-when-cross-
++  // origin ones) already send the origin only, and no-referrer and same-origin
++  // send nothing there, so this is the only case that changes.
++  // Same-origin requests keep the whole URL. This runs where the referrer is
++  // set (navigation_request.cc for navigations and, for a redirect, where the
++  // redirect's new referrer is taken over; render_frame_impl.cc for
++  // subresources; the workers' fetch contexts) and again in the network
++  // delegate for every request and redirect, so the Referer header and
++  // document.referrer agree.
++  if (!origin.is_empty() && !url::IsSameOriginWith(origin, destination)) {
++    const GURL origin_only = url::Origin::Create(origin).GetURL();
++    // An opaque origin has no URL; leave such a referrer as it is.
++    if (origin_only.is_valid()) {
++      return origin_only;
++    }
++  }
+   return origin;
+ }
+ 

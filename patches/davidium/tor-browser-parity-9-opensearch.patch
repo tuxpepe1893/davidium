@@ -1,0 +1,20 @@
+# Pass --disable-search-engine-collection so the page's OpenSearch description is never downloaded; Tor Browser fetches it only when the user adds the engine.
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -355,6 +355,15 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+   // Tor carries TCP only. QUIC stays off in direct mode too.
+   command_line->AppendSwitch("disable-quic");
+ 
++  // No automatic search engine discovery. ungoogled-chromium's
++  // add-flag-for-search-engine-collection.patch skips SearchEngineTabHelper
++  // with this switch, so the page's <link rel=search> OpenSearch description is
++  // never downloaded after a page load (and no keyword is generated from the
++  // visit). Tor Browser (Firefox) fetches the description only when the user
++  // adds the engine (browser.search.* in 001-base-profile.js and
++  // 000-tor-browser.js turn nothing else on). Tor mode and direct mode.
++  command_line->AppendSwitch("disable-search-engine-collection");
++
+   // Keep shader caches off the disk. They live in the user data directory,
+   // outside the profile that is deleted at exit. Tor Browser keeps no such
+   // cache either.

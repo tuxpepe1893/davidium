@@ -1,0 +1,26 @@
+# GOOGLE_API_KEY, GOOGLE_DEFAULT_CLIENT_ID/SECRET and the other Google key variables in the environment are ignored (Tor Browser has no Google service keys); set at the one production ApiKeyCache so google_api_keys_unittest still sees the upstream value.
+diff --git a/google_apis/google_api_keys.cc b/google_apis/google_api_keys.cc
+--- a/google_apis/google_api_keys.cc
++++ b/google_apis/google_api_keys.cc
+@@ -33,8 +33,19 @@ namespace {
+ std::atomic<ApiKeyCache*> g_api_key_cache_instance = nullptr;
+ 
+ ApiKeyCache& CreateLeakyApiKeyCacheInstance() {
+-  static base::NoDestructor<ApiKeyCache> instance(
+-      GetDefaultApiKeysFromDefinedValues());
++  // davidium: the environment never sets an API key, client ID or client
++  // secret (GOOGLE_API_KEY, GOOGLE_API_KEY_*, GOOGLE_DEFAULT_CLIENT_ID,
++  // GOOGLE_DEFAULT_CLIENT_SECRET, GOOGLE_CLIENT_ID_*, ...). Tor Browser has no
++  // Google service keys at all, and a stray variable must not give a Google
++  // service a key to use. api_key_cache.cc reads the environment only if this
++  // is true, so this covers every process (child processes build their own
++  // cache) and needs no start-up ordering. It is set here, at the only
++  // production instantiation, not in default_api_keys-inc.cc, so unit tests
++  // that include that file keep the upstream value. The keys baked in at
++  // build time are empty (flags.gn).
++  DefaultApiKeys default_keys = GetDefaultApiKeysFromDefinedValues();
++  default_keys.allow_override_via_environment = false;
++  static base::NoDestructor<ApiKeyCache> instance(default_keys);
+   // `g_api_key_cache_instance` is always assigned to the same value but it
+   // might happen simultaneously from multiple threads, so use atomics.
+   ApiKeyCache* expected = nullptr;

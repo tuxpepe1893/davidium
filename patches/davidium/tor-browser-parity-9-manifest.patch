@@ -1,0 +1,38 @@
+# The web app manifest and its icons are not fetched on page load (AppBannerManager and MLInstallabilityPromoter pipelines stay off); Install page as app still fetches on click, as Firefox fetches a manifest only on request.
+diff --git a/components/webapps/browser/banners/app_banner_manager.cc b/components/webapps/browser/banners/app_banner_manager.cc
+--- a/components/webapps/browser/banners/app_banner_manager.cc
++++ b/components/webapps/browser/banners/app_banner_manager.cc
+@@ -192,6 +192,13 @@ std::optional<WebAppBannerData> AppBannerManager::GetCurrentWebAppBannerData()
+ void AppBannerManager::RequestAppBanner() {
+   DCHECK_EQ(State::INACTIVE, state_);
+ 
++  // davidium: also covers the callers that do not check
++  // TriggeringDisabledForTesting() themselves (a page restored from the
++  // back/forward cache, a re-check after a manifest URL change).
++  if (TriggeringDisabledForTesting()) {
++    return;
++  }
++
+   if (!delegate_->CanRequestAppBanner()) {
+     return;
+   }
+@@ -283,8 +290,17 @@ AppBannerManager::AppBannerManager(Delegate* delegate,
+       delegate_(delegate),
+       manager_(InstallableManager::FromWebContents(web_contents)),
+       status_reporter_(std::make_unique<NullStatusReporter>()),
+-      triggering_disabled_for_testing_(
+-          test::g_disable_banner_triggering_for_testing) {
++      // davidium: the installability pipeline never starts by itself. A page
++      // load or a <link rel=manifest> change would otherwise fetch the page's
++      // web app manifest and its icons (RequestAppBanner(), and the
++      // MLInstallabilityPromoter, which stops when this is true). Tor Browser
++      // (Firefox) fetches a manifest only when asked: ManifestObtainer.sys.mjs
++      // runs on request (dom/manifest), and browser.taskbarTabs.enabled is
++      // false on Linux (browser/app/profile/firefox.js). An explicit "Install
++      // page as app" still fetches the manifest when the user chooses it
++      // (web_app_dialog_utils.cc does not need this pipeline). The tests'
++      // test::g_disable_banner_triggering_for_testing no longer matters.
++      triggering_disabled_for_testing_(true) {
+   DCHECK(manager_);
+ }
+ 
