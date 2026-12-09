@@ -63,6 +63,12 @@ services:
     hostname: davidium
     shm_size: 2gb
     init: false
+    # Docker's default seccomp profile plus what Chromium's sandbox needs (user namespaces:
+    # unshare(CLONE_NEWUSER), clone with CLONE_NEWUSER/NEWPID/NEWNET). Nothing else is
+    # loosened and no capability is added. Without compose, the same thing is
+    #   docker run --security-opt seccomp=docker/runtime/seccomp.json ... davidium:latest
+    security_opt:
+      - seccomp=./docker/runtime/seccomp.json
     ports:
       # Both are published on the host's loopback only.
       - "127.0.0.1:6080:6080"   # noVNC: http://localhost:6080/vnc.html
@@ -70,14 +76,17 @@ services:
     volumes:
       - davidium-data:/data
     environment:
+      # Optional two-letter country of this computer, for the default Tor exit. Nothing
+      # looks it up; if it is empty, Tor chooses the exit country.
       DAVIDIUM_HOST_COUNTRY: ${DAVIDIUM_HOST_COUNTRY:-}
-      DAVIDIUM_GEOLOOKUP: ${DAVIDIUM_GEOLOOKUP:-1}
       # Tor is the default. Set DAVIDIUM_TOR=0 ONLY to opt in to direct mode:
       # no Tor, no proxy (see README). Any other value keeps Tor.
       DAVIDIUM_TOR: ${DAVIDIUM_TOR:-1}
       DAVIDIUM_RESOLUTION: ${DAVIDIUM_RESOLUTION:-1920x1080}
       DAVIDIUM_VNC_PASSWORD: ${DAVIDIUM_VNC_PASSWORD:-}
-      DAVIDIUM_SANDBOX: ${DAVIDIUM_SANDBOX:-0}
+      # The Chromium sandbox is ON. Set DAVIDIUM_SANDBOX=0 ONLY to opt out of it on purpose
+      # (--no-sandbox: a renderer exploit is then not contained). Any other value keeps it on.
+      DAVIDIUM_SANDBOX: ${DAVIDIUM_SANDBOX:-1}
       DAVIDIUM_MCP: ${DAVIDIUM_MCP:-1}
       DAVIDIUM_URL: ${DAVIDIUM_URL:-}
     restart: unless-stopped

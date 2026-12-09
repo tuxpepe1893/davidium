@@ -4,8 +4,9 @@
 # found in the LICENSE file.
 #
 # Checks a running davidium container end to end, through its own MCP server:
-# Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls and
-# that the browser itself makes no direct connections.
+# Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls, the
+# browser sandbox and the private DevTools pipe, and that the browser itself makes
+# no direct connections.
 #
 # Usage: docker/runtime/smoke-test.sh [--direct] [container-name]   (default: davidium)
 #
@@ -40,6 +41,9 @@ call() { # name json-arguments -> text of the first content item
     -d "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" |
     python3 -c "import sys,json;r=json.load(sys.stdin)['result'];print(('ERROR: ' if r.get('isError') else '')+r['content'][0].get('text','<image>'))"
 }
+call_js() { # tab-id javascript-expression -> browser_evaluate result (JSON-encoded properly)
+  call browser_evaluate "$(python3 -c 'import json,sys;print(json.dumps({"tab_id":sys.argv[1],"expression":sys.argv[2]}))' "$1" "$2")"
+}
 chrome_args() { docker exec "$C" sh -c 'tr "\0" "\n" < /proc/$(pgrep -xo chrome)/cmdline'; }
 tor_args() { docker exec "$C" sh -c 'tr "\0" " " < /proc/$(pgrep -x tor | head -1)/cmdline'; }
 wait_tor() { for _ in $(seq 1 40); do sleep 3; docker exec "$C" grep -q "Bootstrapped 100" /data/profile/davidium/tor/notice.log 2>/dev/null && return; done; }
@@ -55,6 +59,25 @@ call browser_new_tab '{"url":"file:///etc/hostname"}' | grep -q '^ERROR: refusin
 # 1c. The mode the MCP server reports is the mode of the container.
 call davidium_status '{}' | python3 -c "import sys,json;sys.exit(json.load(sys.stdin).get('network')!='$MODE')" \
   && ok "davidium_status reports network $MODE" || bad "davidium_status does not report network $MODE"
+
+# 1d. The browser has no DevTools port: the MCP launcher owns the DevTools pipe, so no other
+# process in the container (or sharing its network) can control the browser without the token.
+args=$(chrome_args)
+echo "$args" | grep -qx -e '--remote-debugging-pipe' && ok "browser uses --remote-debugging-pipe" || bad "browser has no --remote-debugging-pipe"
+echo "$args" | grep -q -e '^--remote-debugging-port\|^--remote-debugging-address' && bad "browser has a DevTools port" || ok "browser has no DevTools port"
+docker exec "$C" test ! -e /data/profile/DevToolsActivePort && ok "no DevToolsActivePort file" || bad "DevToolsActivePort exists"
+
+# 1e. The Chromium sandbox is on, unless the container was started with an explicit
+# DAVIDIUM_SANDBOX=0 (a deliberate opt-out; then this is only a note).
+if echo "$args" | grep -qx -e '--no-sandbox'; then
+  if [ "$(docker exec "$C" printenv DAVIDIUM_SANDBOX 2>/dev/null)" = 0 ]; then
+    echo "NOTE  the browser sandbox is off: DAVIDIUM_SANDBOX=0 was set on purpose"
+  else
+    bad "the browser runs with --no-sandbox but DAVIDIUM_SANDBOX=0 was not set"
+  fi
+else
+  ok "browser sandbox is on (no --no-sandbox)"
+fi
 
 # 2. A page loaded through the browser comes out of Tor (or, in direct mode, does
 # not). A fresh Tor container needs a couple of minutes to download Tor's first
@@ -75,40 +98,36 @@ call browser_list_tabs '{}' | grep -qi -E 'google\.com|"title": "Google"' && ok 
 call browser_navigate "{\"tab_id\":\"$tab\",\"url\":\"http://example.com/\",\"timeout\":90}" | grep -q 'https://example.com' \
   && ok "HTTPS-Only mode upgrades http:// to https://" || bad "http:// was not upgraded"
 
-# 4. The default Tor exit matches the host country (or is unconstrained if there is none).
+# 4. If DAVIDIUM_HOST_COUNTRY is set, the default Tor exit matches it. Nothing looks the country up.
 if [ "$MODE" = tor ]; then
-  country=$(docker exec "$C" cat /data/host-country 2>/dev/null || true)
+  country=$(docker exec "$C" printenv DAVIDIUM_HOST_COUNTRY 2>/dev/null || true)
   if [ -n "$country" ]; then
-    tor_args | grep -qi "ExitNodes {$country}" && ok "Tor exit is {$country}, the host country" \
+    tor_args | grep -qi "ExitNodes {$country}" && ok "Tor exit is {$country}, the configured host country" \
       || echo "NOTE  no exit constraint for host country $country (no exit relays there?)"
   fi
 fi
 
 # 5. Both bundled extensions are installed and uBlock Origin Lite defaults to complete filtering.
-docker exec -i "$C" python3 - >/tmp/davidium-smoke-ext.txt 2>&1 <<'PY'
-import sys, time
-sys.path.insert(0, '/opt/davidium/mcp')
-import davidium_mcp as m
-cdp = m.Cdp(m.discover_from_file('/data/profile/DevToolsActivePort'))
-tab = cdp.call('Target.createTarget', {'url': 'https://example.com/'})['targetId']
-time.sleep(8)
-names = {}
-for t in cdp.call('Target.getTargets')['targetInfos']:
-    if t['type'] == 'service_worker' and t['url'].startswith('chrome-extension://'):
-        sid = cdp.call('Target.attachToTarget', {'targetId': t['targetId'], 'flatten': True})['sessionId']
-        r = cdp.call('Runtime.evaluate', {'expression': 'chrome.runtime.getManifest().name', 'returnByValue': True}, session=sid)
-        names[r['result']['value']] = t['url'].split('/')[2]
-print('NoScript' in names and 'uBlock Origin Lite' in names)
-page = cdp.call('Target.createTarget', {'url': f"chrome-extension://{names['uBlock Origin Lite']}/dashboard.html"})['targetId']
-time.sleep(3)
-sid = cdp.call('Target.attachToTarget', {'targetId': page, 'flatten': True})['sessionId']
-r = cdp.call('Runtime.evaluate', {'expression': "chrome.runtime.sendMessage({what:'getDefaultFilteringMode'})", 'returnByValue': True, 'awaitPromise': True}, session=sid)
-print(r['result']['value'])
-for x in (page, tab):
-    cdp.call('Target.closeTarget', {'targetId': x})
-PY
-if [ "$(sed -n 1p /tmp/davidium-smoke-ext.txt)" = True ]; then ok "NoScript and uBlock Origin Lite are running"; else bad "bundled extensions missing: $(cat /tmp/davidium-smoke-ext.txt)"; fi
-[ "$(sed -n 2p /tmp/davidium-smoke-ext.txt)" = 3 ] && ok "uBlock Origin Lite default filtering mode is complete" || bad "uBOL default mode is $(sed -n 2p /tmp/davidium-smoke-ext.txt)"
+# Through the MCP tools only: the browser's DevTools pipe is private to the MCP launcher.
+ext_tab=$(call browser_new_tab '{"url":"chrome://extensions","timeout":60}' | python3 -c "import sys,json;print(json.loads(sys.stdin.read())['tab_id'])")
+sleep 3
+exts=$(call_js "$ext_tab" 'chrome.developerPrivate.getExtensionsInfo().then(l => l.map(e => ({id: e.id, name: e.name, state: e.state})))')
+ubol_id=$(echo "$exts" | python3 -c "import sys,json;print(next((e['id'] for e in json.load(sys.stdin) if e['name']=='uBlock Origin Lite' and e['state']=='ENABLED'), ''))" 2>/dev/null)
+noscript_id=$(echo "$exts" | python3 -c "import sys,json;print(next((e['id'] for e in json.load(sys.stdin) if e['name']=='NoScript' and e['state']=='ENABLED'), ''))" 2>/dev/null)
+if [ -n "$ubol_id" ] && [ -n "$noscript_id" ]; then ok "NoScript and uBlock Origin Lite are installed and enabled"; else bad "bundled extensions missing or disabled: $exts"; fi
+mode=
+if [ -n "$ubol_id" ]; then
+  # Opens uBlock Origin Lite's options page (its dashboard) as a tab, then asks it for its default mode.
+  call_js "$ext_tab" "chrome.developerPrivate.showOptions('$ubol_id')" >/dev/null
+  sleep 4
+  dash=$(call browser_list_tabs '{}' | python3 -c "import sys,json;print(next((t['tab_id'] for t in json.loads(sys.stdin.read()) if t['url'].startswith('chrome-extension://$ubol_id/')), ''))")
+  if [ -n "$dash" ]; then
+    mode=$(call_js "$dash" "chrome.runtime.sendMessage({what:'getDefaultFilteringMode'})")
+    call browser_close_tab "{\"tab_id\":\"$dash\"}" >/dev/null
+  fi
+fi
+call browser_close_tab "{\"tab_id\":\"$ext_tab\"}" >/dev/null
+[ "$mode" = 3 ] && ok "uBOL default filtering mode is complete" || bad "uBOL default mode is '${mode:-unknown}'"
 
 if [ "$MODE" = tor ]; then
   # 6. Settings controls: change relays restarts Tor; the exit country follows the setting.

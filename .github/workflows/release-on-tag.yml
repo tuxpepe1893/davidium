@@ -5,18 +5,17 @@ on:
     tags:
       - '*'
 
+# The token needs write access to create a release.
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Create Release
     runs-on: ubuntu-latest
     steps:
+      # Not actions/create-release: that action is archived.
       - name: Create Release
-        id: create_release
-        uses: actions/create-release@latest
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: ${{ github.ref }}
-          draft: false
-          prerelease: false
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""

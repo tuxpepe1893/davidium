@@ -107,3 +107,6 @@ jobs:
 
       - name: Validate source file lists
         run: ./devutils/check_files_exist.py chromium_src pruning.list domain_substitution.list
+
+      - name: Check build tool pins against the Chromium source
+        run: ./devutils/check_build_pins.py --tree chromium_src

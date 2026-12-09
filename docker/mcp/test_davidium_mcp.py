@@ -512,6 +512,8 @@ def handle(message):
         reply['result'] = {'targetId': tid}
     elif method == 'Target.getTargetInfo':
         reply['result'] = {'targetInfo': info(params['targetId'])}
+    elif method == 'Target.attachToTarget' and params['targetId'] not in pages:
+        reply['error'] = {'code': -32602, 'message': 'No target with given id found'}
     elif method == 'Target.attachToTarget':
         sid = 'S' + params['targetId']
         sessions[sid] = params['targetId']

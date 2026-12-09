@@ -188,7 +188,8 @@ ccache_env() {
   export CCACHE_NOHASHDIR=1
   local revision=$SRC/third_party/llvm-build/Release+Asserts/cr_build_revision
   if [ -f "$revision" ]; then
-    export CCACHE_COMPILERCHECK="string:clang-$(cat "$revision")"
+    CCACHE_COMPILERCHECK="string:clang-$(cat "$revision")"
+    export CCACHE_COMPILERCHECK
   else
     export CCACHE_COMPILERCHECK=content
   fi
@@ -374,7 +375,7 @@ step_toolchain() {
   # esbuild for the DevTools front end, from the npm package at the pinned
   # version. npm checks the download against the registry's integrity hash.
   local esbuild_version
-  esbuild_version=$(python3 -c "import json;print(json.load(open('third_party/devtools-frontend/src/package.json'))['devDependencies']['esbuild'])" 2>/dev/null || echo 0.28.2)
+  esbuild_version=$(python3 -c "import json;print(json.load(open('third_party/devtools-frontend/src/package.json'))['devDependencies']['esbuild'])" 2>/dev/null || echo "$ESBUILD_VERSION_FALLBACK")
   local tmp
   tmp=$(mktemp -d)
   (cd "$tmp" && npm pack "@esbuild/linux-x64@${esbuild_version}" --silent && tar -xzf ./*.tgz)
@@ -403,6 +404,10 @@ TSC_SHA256=848c8198d586273d0cd6f21c66d52510c27bdecd03954d9acc5a0c95894a0a71
 LIBCLANG_OBJECT='Linux_x64/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz'
 LIBCLANG_SHA256=505dfa0b8c6c7abb332437c83e1ba169595e53aa8eef8f0aa1ea7adce4576835
 
+# esbuild comes from the version in devtools-frontend's package.json. This is only used if
+# that cannot be read, and devutils/check_build_pins.py checks it against the package.json.
+ESBUILD_VERSION_FALLBACK='0.28.2'
+
 step_prebuilts() {
   cd "$SRC"
   local zip=$WORK/cache/typescript-linux-amd64-$TSC_VERSION.zip
@@ -417,7 +422,8 @@ step_prebuilts() {
     "$zip" third_party/typescript/linux-amd64/src
   chmod +x third_party/typescript/linux-amd64/src/lib/tsc
 
-  local libclang=$WORK/cache/$(basename "$LIBCLANG_OBJECT")
+  local libclang
+  libclang=$WORK/cache/$(basename "$LIBCLANG_OBJECT")
   if ! echo "$LIBCLANG_SHA256  $libclang" | sha256sum -c - >/dev/null 2>&1; then
     curl -fsSL -o "$libclang" \
       "https://storage.googleapis.com/chromium-browser-clang/$LIBCLANG_OBJECT"

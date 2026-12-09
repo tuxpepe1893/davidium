@@ -99,6 +99,9 @@ RUN mkdir -p /opt/davidium/tor \
 COPY docker/runtime/entrypoint.sh /usr/local/bin/davidium-entrypoint
 RUN chmod +x /usr/local/bin/davidium-entrypoint
 
+# The browser sandbox needs user namespaces, which Docker's default seccomp profile blocks.
+# Run this image with docker/runtime/seccomp.json (docker-compose.yml does): see the header of
+# docker/runtime/entrypoint.sh. Without it the entrypoint stops, unless DAVIDIUM_SANDBOX=0.
 USER davidium
 VOLUME ["/data"]
 # noVNC (browser view) and the MCP server.

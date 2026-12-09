@@ -98,13 +98,23 @@ class _NotInRepoError(RuntimeError):
 class _DepsNodeVisitor(ast.NodeVisitor):
     _valid_syntax_types = (ast.mod, ast.expr_context, ast.boolop, ast.Assign, ast.Add, ast.Name,
                            ast.Dict, ast.Constant, ast.List, ast.BinOp)
-    _allowed_callables = ('Var', )
+    # The only functions a DEPS file may call: gclient's Var() reads a variable, and Str()
+    # marks a variable that a gclient override cannot replace (it returns its argument).
+    _allowed_callables = ('Var', 'Str')
 
     def visit_Call(self, node): #pylint: disable=invalid-name
         """Override Call syntax handling"""
-        if node.func.id not in self._allowed_callables:
-            raise _UnexpectedSyntaxError(f'Unexpected call of "{node.func.id}" '
+        if not isinstance(node.func, ast.Name) or node.func.id not in self._allowed_callables:
+            name = node.func.id if isinstance(node.func, ast.Name) else type(node.func).__name__
+            raise _UnexpectedSyntaxError(f'Unexpected call of "{name}" '
                                          f'at line {node.lineno}, column {node.col_offset}')
+        if node.keywords:
+            raise _UnexpectedSyntaxError(f'Unexpected keyword arguments in call of '
+                                         f'"{node.func.id}" at line {node.lineno}, '
+                                         f'column {node.col_offset}')
+        # The arguments are expressions of their own and must pass the same checks.
+        for argument in node.args:
+            self.visit(argument)
 
     def generic_visit(self, node):
         for ast_type in self._valid_syntax_types:
@@ -112,7 +122,8 @@ class _DepsNodeVisitor(ast.NodeVisitor):
                 super().generic_visit(node)
                 return
         raise _UnexpectedSyntaxError(f'Unexpected {type(node).__name__} '
-                                     f'at line {node.lineno}, column {node.col_offset}')
+                                     f'at line {getattr(node, "lineno", "?")}, '
+                                     f'column {getattr(node, "col_offset", "?")}')
 
 
 def _validate_deps(deps_text):
@@ -135,10 +146,24 @@ def _deps_var(deps_globals):
     return _var_impl
 
 
+def _deps_str(value):
+    """Implementation of Str() in DEPS: it returns its argument"""
+    return value
+
+
 def _parse_deps(deps_text):
-    """Returns a dict of parsed DEPS data"""
+    """
+    Returns a dict of parsed DEPS data
+
+    The text is a file fetched from a remote repository, so it is only executed after it passed
+    _validate_deps: no builtins, only Var() and Str() as callable names, and a few plain syntax
+    types.
+    """
+    if not _validate_deps(deps_text):
+        raise _UnexpectedSyntaxError('The DEPS file uses syntax that is not allowed')
     deps_globals = {'__builtins__': None}
     deps_globals['Var'] = _deps_var(deps_globals)
+    deps_globals['Str'] = _deps_str
     exec(deps_text, deps_globals) #pylint: disable=exec-used
     return deps_globals
 
