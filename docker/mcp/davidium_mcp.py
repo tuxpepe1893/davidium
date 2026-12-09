@@ -3,14 +3,24 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 """
-MCP (Model Context Protocol) server for davidium.
+MCP (Model Context Protocol) server and launcher for davidium.
 
 Lets external agents drive the browser: open and close tabs, navigate, read
 pages, click, type, take screenshots, and control Tor and the security level.
 
-It talks to the browser over the Chrome DevTools Protocol on a loopback port,
-and to agents over MCP, either on stdio or as streamable HTTP. It uses only the
-Python standard library.
+This program starts the browser itself:
+
+    davidium_mcp.py --browser /path/to/browser [server options] [-- browser args]
+
+It starts the browser with --remote-debugging-pipe and keeps the two ends of
+that pipe to itself (Chromium reads DevTools commands from file descriptor 3 and
+writes replies to file descriptor 4, as JSON messages each ended by a NUL byte).
+No DevTools port exists, so no other process on the machine can reach the
+browser's DevTools, with or without a token. Agents talk MCP to this program,
+either on stdio or as streamable HTTP. It uses only the Python standard library.
+When the browser exits, this program exits. When this program exits, the browser
+is stopped (and if this program is killed, the browser sees the pipe close and
+shuts itself down).
 
 Security:
   * HTTP listens on 127.0.0.1 by default and requires a bearer token.
@@ -20,26 +30,26 @@ Security:
     to agents you trust. --read-only removes every tool that changes anything.
   * Nothing here makes network requests of its own. Page loads go through the
     browser, and therefore through Tor.
-  * Tor is the default. --direct is only for a browser that was itself started
-    in its explicit direct (no-Tor) mode (--davidium-no-tor or DAVIDIUM_TOR=0).
-    It changes what this server reports and which tools work, not what the
-    browser does: the browser decides how it connects.
+  * Browser arguments that would open a DevTools port are refused.
+  * Tor is the default. Direct (no-Tor) mode is only reported, never turned on
+    here: this program says "direct" when the browser it starts is in its
+    explicit direct mode (--davidium-no-tor among the browser arguments, or
+    DAVIDIUM_TOR=0 in the environment). The browser decides how it connects.
 """
 
 import argparse
-import base64
-import hashlib
+import fcntl
 import hmac
 import http.server
 import json
 import os
 import secrets
-import socket
+import shutil
+import signal
 import sys
 import threading
 import time
 import urllib.parse
-import urllib.request
 
 SERVER_NAME = 'davidium'
 SERVER_VERSION = '1.0.0'
@@ -86,216 +96,7 @@ class JsonRpcError(Exception):
         self.message = message
 
 
-# ---------------------------------------------------------------------------
-# Minimal WebSocket client (RFC 6455), enough for the DevTools protocol.
-# ---------------------------------------------------------------------------
-
-
-class WebSocket:
-    """A blocking WebSocket client for text messages."""
-
-    def __init__(self, url, timeout=10):
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != 'ws' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1'):
-            raise McpError(f'refusing to connect to non-loopback DevTools URL {url}')
-        host, port = parsed.hostname, parsed.port
-        path = parsed.path + (('?' + parsed.query) if parsed.query else '')
-        self._sock = socket.create_connection((host, port), timeout=timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        request = (f'GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n'
-                   'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-                   f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n')
-        self._sock.sendall(request.encode())
-        data = b''
-        while b'\r\n\r\n' not in data:
-            chunk = self._sock.recv(4096)
-            if not chunk:
-                raise McpError('DevTools closed the connection during the handshake')
-            data += chunk
-        head, self._buf = data.split(b'\r\n\r\n', 1)
-        lines = head.decode('latin-1').split('\r\n')
-        if ' 101 ' not in lines[0]:
-            raise McpError(f'DevTools WebSocket handshake failed: {lines[0]}')
-        accept = base64.b64encode(
-            hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
-        headers = {
-            line.split(':', 1)[0].strip().lower(): line.split(':', 1)[1].strip()
-            for line in lines[1:] if ':' in line
-        }
-        if headers.get('sec-websocket-accept') != accept:
-            raise McpError('DevTools WebSocket handshake returned a bad accept key')
-        self._sock.settimeout(None)
-        self._send_lock = threading.Lock()
-
-    def _read_exact(self, count):
-        while len(self._buf) < count:
-            chunk = self._sock.recv(65536)
-            if not chunk:
-                raise ConnectionError('DevTools connection closed')
-            self._buf += chunk
-        out, self._buf = self._buf[:count], self._buf[count:]
-        return out
-
-    def _send_frame(self, opcode, payload):
-        header = bytes([0x80 | opcode])
-        length = len(payload)
-        if length < 126:
-            header += bytes([0x80 | length])
-        elif length < 65536:
-            header += bytes([0x80 | 126]) + length.to_bytes(2, 'big')
-        else:
-            header += bytes([0x80 | 127]) + length.to_bytes(8, 'big')
-        mask = os.urandom(4)
-        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        with self._send_lock:
-            self._sock.sendall(header + mask + masked)
-
-    def send_text(self, text):
-        self._send_frame(0x1, text.encode())
-
-    def recv_text(self):
-        message = b''
-        while True:
-            first, second = self._read_exact(2)
-            opcode = first & 0x0F
-            length = second & 0x7F
-            if length == 126:
-                length = int.from_bytes(self._read_exact(2), 'big')
-            elif length == 127:
-                length = int.from_bytes(self._read_exact(8), 'big')
-            payload = self._read_exact(length) if length else b''
-            if second & 0x80:  # Servers must not mask; tolerate it anyway.
-                mask, payload = payload[:4], payload[4:]
-                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-            if opcode == 0x8:
-                raise ConnectionError('DevTools closed the WebSocket')
-            if opcode == 0x9:
-                self._send_frame(0xA, payload)
-                continue
-            if opcode == 0xA:
-                continue
-            message += payload
-            if first & 0x80:
-                return message.decode('utf-8', 'replace')
-
-    def close(self):
-        try:
-            self._sock.close()
-        except OSError:
-            pass
-
-
-# ---------------------------------------------------------------------------
-# DevTools protocol client.
-# ---------------------------------------------------------------------------
-
-
-class Cdp:
-    """Sends DevTools commands and matches the replies."""
-
-    def __init__(self, discover):
-        self._discover = discover  # () -> ws url
-        self._ws = None
-        self._next_id = 0
-        self._pending = {}
-        self._lock = threading.Lock()
-        self._sessions = {}  # targetId -> sessionId
-
-    def _connect(self):
-        self._ws = WebSocket(self._discover())
-        self._sessions.clear()
-        threading.Thread(target=self._reader, args=(self._ws,), daemon=True).start()
-
-    def _reader(self, ws):
-        try:
-            while True:
-                message = json.loads(ws.recv_text())
-                slot = self._pending.pop(message.get('id'), None)
-                if slot is not None:
-                    slot['reply'] = message
-                    slot['event'].set()
-        except (ConnectionError, OSError, ValueError):
-            pass
-        finally:
-            with self._lock:
-                if self._ws is ws:
-                    self._ws = None
-                pending, self._pending = self._pending, {}
-            for slot in pending.values():
-                slot['reply'] = {'error': {'message': 'browser connection lost'}}
-                slot['event'].set()
-
-    def call(self, method, params=None, session=None, timeout=30):
-        with self._lock:
-            if self._ws is None:
-                self._connect()
-            self._next_id += 1
-            call_id = self._next_id
-            slot = {'event': threading.Event(), 'reply': None}
-            self._pending[call_id] = slot
-            ws = self._ws
-        request = {'id': call_id, 'method': method, 'params': params or {}}
-        if session:
-            request['sessionId'] = session
-        try:
-            ws.send_text(json.dumps(request))
-        except OSError as error:
-            raise McpError(f'could not talk to the browser: {error}')
-        if not slot['event'].wait(timeout):
-            self._pending.pop(call_id, None)
-            raise McpError(f'{method} timed out after {timeout}s')
-        reply = slot['reply']
-        if 'error' in reply:
-            raise McpError(f"{method}: {reply['error'].get('message', reply['error'])}")
-        return reply.get('result', {})
-
-    def session_for(self, target_id):
-        session = self._sessions.get(target_id)
-        if session:
-            return session
-        result = self.call('Target.attachToTarget', {'targetId': target_id, 'flatten': True})
-        session = result['sessionId']
-        self._sessions[target_id] = session
-        return session
-
-    def on_target(self, target_id, method, params=None, timeout=30):
-        session = self.session_for(target_id)
-        try:
-            return self.call(method, params, session=session, timeout=timeout)
-        except McpError as error:
-            if 'session' in str(error).lower() or 'not found' in str(error).lower():
-                self._sessions.pop(target_id, None)
-            raise
-
-
-def discover_from_port(port):
-    """Returns a function that finds the browser's DevTools WebSocket URL."""
-
-    def discover():
-        try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=5) as r:
-                return json.load(r)['webSocketDebuggerUrl']
-        except (OSError, ValueError, KeyError) as error:
-            raise McpError(f'the browser is not reachable on DevTools port {port}: {error}')
-
-    return discover
-
-
-def discover_from_file(path):
-    """Like discover_from_port, using Chromium's DevToolsActivePort file."""
-
-    def discover():
-        try:
-            with open(path, encoding='utf-8') as handle:
-                port = int(handle.readline().strip())
-        except (OSError, ValueError) as error:
-            raise McpError(f'the browser has not published a DevTools port yet ({path}): {error}')
-        return discover_from_port(port)()
-
-    return discover
-
-
-# ---------------------------------------------------------------------------
+@@BLOCK@@# ---------------------------------------------------------------------------
 # Page scripts.
 # ---------------------------------------------------------------------------
 
