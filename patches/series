@@ -153,3 +153,8 @@ davidium/onion-network-mixed-content.patch
 davidium/onion-network-origin-referrer.patch
 davidium/onion-network-https-upgrades.patch
 davidium/tor-connection.patch
+davidium/tor-browser-parity-5-console-memory.patch
+davidium/tor-browser-parity-5-history.patch
+davidium/tor-browser-parity-5-drag-filter.patch
+davidium/tor-browser-parity-5-clean-link.patch
+davidium/tor-browser-parity-5-ui-davidium-deps.patch

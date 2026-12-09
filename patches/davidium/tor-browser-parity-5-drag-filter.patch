@@ -1,0 +1,400 @@
+# Drags that carry a URL with a host name offer other applications only an opaque marker (X11 selection owner and Wayland data source); drop targets in the browser still get the full data; Tor Browser DragDropFilter.sys.mjs, issue #33.
+diff --git a/ui/base/dragdrop/davidium_drag_filter.h b/ui/base/dragdrop/davidium_drag_filter.h
+new file mode 100644
+--- /dev/null
++++ b/ui/base/dragdrop/davidium_drag_filter.h
+@@ -0,0 +1,55 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_BASE_DRAGDROP_DAVIDIUM_DRAG_FILTER_H_
++#define UI_BASE_DRAGDROP_DAVIDIUM_DRAG_FILTER_H_
++
++#include "ui/base/clipboard/clipboard_url_info.h"
++#include "ui/base/dragdrop/os_exchange_data_provider.h"
++#include "url/gurl.h"
++
++// Keeps page and link URLs from leaving the browser in a drag.
++//
++// Tor Browser filters every drag in toolkit/modules/DragDropFilter.sys.mjs: if
++// the text/x-moz-url of a drag holds a URL with a host name, the URL is moved
++// under an opaque key that only the browser can resolve, and every other type
++// an external application could read is cleared, except text/x-moz-place
++// (bookmarks) and application/x-moz-file (downloads). A URL without a host
++// (for example tel:) is "DNS safe" and is left alone. Another application that
++// receives a page URL may open it without Tor, which would bypass the proxy.
++//
++// Chromium keeps the full drag data in the process that starts the drag and
++// hands it to drop targets of this process directly (X11: XDragContext reads
++// the SelectionOwner's own map; Wayland: WaylandDataDragController clones its
++// offered provider), so only what is offered to other applications needs to
++// change. Platform code that offers a drag to other applications calls
++// DragDataHasHostUrl() and, when it is true, offers only
++// kMimeTypeDavidiumOpaque (an opaque, unguessable marker) instead.
++
++namespace ui {
++
++// The only type offered to other applications for a drag that carries a URL
++// with a host. Plays the role of Tor Browser's
++// application/x-torbrowser-opaque.
++inline constexpr char kMimeTypeDavidiumOpaque[] =
++    "application/x-davidium-opaque";
++
++// Returns true if `provider` holds a URL that has a host name (http, https,
++// ftp, ws and so on). file: URLs, which downloads use, and URLs without a host
++// (mailto:, tel:, data:, blob:) do not count, like in Tor Browser (it checks
++// URL.parse(link)?.hostname).
++inline bool DragDataHasHostUrl(const OSExchangeDataProvider& provider) {
++  for (const ClipboardUrlInfo& info :
++       provider.GetURLs(FilenameToURLPolicy::DO_NOT_CONVERT_FILENAMES)) {
++    if (info.url.is_valid() && !info.url.SchemeIsFile() &&
++        info.url.has_host()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace ui
++
++#endif  // UI_BASE_DRAGDROP_DAVIDIUM_DRAG_FILTER_H_
+diff --git a/ui/base/dragdrop/os_exchange_data_unittest.cc b/ui/base/dragdrop/os_exchange_data_unittest.cc
+--- a/ui/base/dragdrop/os_exchange_data_unittest.cc
++++ b/ui/base/dragdrop/os_exchange_data_unittest.cc
+@@ -14,6 +14,7 @@
+ #include "testing/platform_test.h"
+ #include "ui/base/clipboard/clipboard_format_type.h"
+ #include "ui/base/clipboard/file_info.h"
++#include "ui/base/dragdrop/davidium_drag_filter.h"
+ #include "ui/base/dragdrop/os_exchange_data.h"
+ #include "ui/base/dragdrop/os_exchange_data_provider.h"
+ #include "ui/events/platform/platform_event_source.h"
+@@ -379,4 +380,33 @@ TEST_F(OSExchangeDataTest, ChromeDragId) {
+   EXPECT_EQ(drag_id, copy.GetChromeDragId());
+ }
+ 
++// davidium: drags that carry a URL with a host name are withheld from other
++// applications (Tor Browser: DragDropFilter.sys.mjs).
++TEST_F(OSExchangeDataTest, DavidiumDragDataHasHostUrl) {
++  OSExchangeData http_url;
++  http_url.SetURL(GURL("https://example.com/page"), u"title");
++  EXPECT_TRUE(DragDataHasHostUrl(http_url.provider()));
++
++  OSExchangeData ftp_url;
++  ftp_url.SetURL(GURL("ftp://example.com/file"), u"title");
++  EXPECT_TRUE(DragDataHasHostUrl(ftp_url.provider()));
++
++  // No host name: "DNS safe", left alone like Tor Browser does.
++  OSExchangeData tel_url;
++  tel_url.SetURL(GURL("tel:+15555550100"), u"");
++  EXPECT_FALSE(DragDataHasHostUrl(tel_url.provider()));
++
++  OSExchangeData data_url;
++  data_url.SetURL(GURL("data:text/plain,hello"), u"");
++  EXPECT_FALSE(DragDataHasHostUrl(data_url.provider()));
++
++  // Plain text and files are not URLs.
++  OSExchangeData text;
++  text.SetString(u"https://example.com/typed-as-text");
++  EXPECT_FALSE(DragDataHasHostUrl(text.provider()));
++
++  OSExchangeData empty;
++  EXPECT_FALSE(DragDataHasHostUrl(empty.provider()));
++}
++
+ }  // namespace ui
+diff --git a/ui/base/x/selection_owner.cc b/ui/base/x/selection_owner.cc
+--- a/ui/base/x/selection_owner.cc
++++ b/ui/base/x/selection_owner.cc
+@@ -110,7 +110,7 @@ void SelectionOwner::RetrieveTargets(std::vector<x11::Atom>* targets) {
+   base::flat_set<x11::Atom> seen(targets->begin(), targets->end());
+   auto add_if_present = [&](const std::vector<x11::Atom>& preferred) {
+     for (x11::Atom p : preferred) {
+-      if (format_map_.contains(p) && seen.insert(p).second) {
++      if (served_format_map().contains(p) && seen.insert(p).second) {
+         targets->push_back(p);
+       }
+     }
+@@ -120,7 +120,7 @@ void SelectionOwner::RetrieveTargets(std::vector<x11::Atom>* targets) {
+ 
+ #if BUILDFLAG(IS_LINUX)
+   // Lazily advertise portal atoms if we have a URI list.
+-  if (format_map_.contains(x11::GetAtom(kMimeTypeUriList))) {
++  if (served_format_map().contains(x11::GetAtom(kMimeTypeUriList))) {
+     for (const char* mime :
+          {kMimeTypePortalFileTransfer, kMimeTypePortalFiles}) {
+       x11::Atom portal_atom = x11::GetAtom(mime);
+@@ -134,7 +134,7 @@ void SelectionOwner::RetrieveTargets(std::vector<x11::Atom>* targets) {
+   add_if_present(GetURLAtomsFrom());
+   add_if_present(GetTextAtomsFrom());
+ 
+-  for (const auto& format_target : format_map_) {
++  for (const auto& format_target : served_format_map()) {
+     if (seen.insert(format_target.first).second) {
+       targets->push_back(format_target.first);
+     }
+@@ -148,12 +148,25 @@ void SelectionOwner::TakeOwnershipOfSelection(const SelectionFormatMap& data) {
+   if (GetSelectionOwner(selection_name_) == x_window_) {
+     // The X server agrees that we are the selection owner. Commit our data.
+     format_map_ = data;
++    external_format_map_.reset();
++  }
++}
++
++void SelectionOwner::TakeOwnershipOfSelection(
++    const SelectionFormatMap& data,
++    const SelectionFormatMap& external_data) {
++  TakeOwnershipOfSelection(data);
++  // TakeOwnershipOfSelection() only commits |data| when the X server agrees
++  // that we own the selection; only then do the data to serve change.
++  if (GetSelectionOwner(selection_name_) == x_window_) {
++    external_format_map_ = external_data;
+   }
+ }
+ 
+ void SelectionOwner::ClearSelectionOwner() {
+   SetSelectionOwner(x11::Window::None, selection_name_);
+   format_map_ = SelectionFormatMap();
++  external_format_map_.reset();
+ }
+ 
+ void SelectionOwner::OnSelectionRequest(
+@@ -168,8 +181,8 @@ void SelectionOwner::OnSelectionRequest(
+   // because we handle them by early-returning here before the MULTIPLE logic.
+   if (requested_target == x11::GetAtom(kMimeTypePortalFileTransfer) ||
+       requested_target == x11::GetAtom(kMimeTypePortalFiles)) {
+-    auto it = format_map_.find(x11::GetAtom(kMimeTypeUriList));
+-    if (it != format_map_.end()) {
++    auto it = served_format_map().find(x11::GetAtom(kMimeTypeUriList));
++    if (it != served_format_map().end()) {
+       std::vector<std::string> paths = ui::clipboard_util::GetPathsFromUriList(
+           base::as_string_view(*it->second));
+ 
+@@ -303,8 +316,8 @@ bool SelectionOwner::ProcessTarget(x11::Atom target,
+   }
+ 
+   // Try to find the data type in map.
+-  auto it = format_map_.find(target);
+-  if (it != format_map_.end()) {
++  auto it = served_format_map().find(target);
++  if (it != served_format_map().end()) {
+     if (it->second->size() > GetMaxIncrementalTransferSize()) {
+       // We must send the data back in several chunks due to a limitation in
+       // the size of X requests. Notify the selection requestor that the data
+diff --git a/ui/base/x/selection_owner.h b/ui/base/x/selection_owner.h
+--- a/ui/base/x/selection_owner.h
++++ b/ui/base/x/selection_owner.h
+@@ -7,6 +7,7 @@
+ 
+ #include <stddef.h>
+ 
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -59,6 +60,14 @@ class COMPONENT_EXPORT(UI_BASE_X) SelectionOwner {
+   // |data| to other windows.
+   void TakeOwnershipOfSelection(const SelectionFormatMap& data);
+ 
++  // Like TakeOwnershipOfSelection(), but other X clients are offered
++  // |external_data| instead of |data|. |data| stays available through
++  // selection_format_map() for the fast path of drops inside this process.
++  // davidium: used for drags that carry a URL, so that no other application
++  // can read it (Tor Browser: toolkit/modules/DragDropFilter.sys.mjs).
++  void TakeOwnershipOfSelection(const SelectionFormatMap& data,
++                                const SelectionFormatMap& external_data);
++
+   // Clears our internal format map and clears the selection owner, whether we
+   // own the selection or not.
+   void ClearSelectionOwner();
+@@ -152,9 +161,17 @@ class COMPONENT_EXPORT(UI_BASE_X) SelectionOwner {
+   // The time that this instance took ownership of its selection.
+   x11::Time acquired_selection_timestamp_;
+ 
+-  // The data we are currently serving.
++  // The data of the current owner of the selection.
+   SelectionFormatMap format_map_;
+ 
++  // When set, what is served to other X clients instead of |format_map_|.
++  std::optional<SelectionFormatMap> external_format_map_;
++
++  // The data served to other X clients.
++  const SelectionFormatMap& served_format_map() const {
++    return external_format_map_ ? *external_format_map_ : format_map_;
++  }
++
+   std::vector<IncrementalTransfer> incremental_transfers_;
+ 
+   // Used to abort stale incremental data transfers.
+diff --git a/ui/base/x/x11_drag_drop_client.cc b/ui/base/x/x11_drag_drop_client.cc
+--- a/ui/base/x/x11_drag_drop_client.cc
++++ b/ui/base/x/x11_drag_drop_client.cc
+@@ -508,7 +508,10 @@ void XDragDropClient::InitDrag(int allowed_operations,
+   source_provider_->TakeOwnershipOfSelection();
+ 
+   std::vector<x11::Atom> actions = GetOfferedDragOperations();
+-  if (!source_provider_->file_contents_name().empty()) {
++  // davidium: no X Direct Save for a drag whose data is withheld from other
++  // applications (the image bytes would reach them through it).
++  if (!source_provider_->is_external_data_filtered() &&
++      !source_provider_->file_contents_name().empty()) {
+     actions.push_back(x11::GetAtom(kXdndActionDirectSave));
+     x11::Connection::Get()->SetStringProperty(
+         xwindow_, x11::GetAtom(kXdndDirectSave0),
+diff --git a/ui/base/x/x11_os_exchange_data_provider.cc b/ui/base/x/x11_os_exchange_data_provider.cc
+--- a/ui/base/x/x11_os_exchange_data_provider.cc
++++ b/ui/base/x/x11_os_exchange_data_provider.cc
+@@ -19,11 +19,13 @@
+ #include "base/strings/string_util.h"
+ #include "base/strings/string_view_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/unguessable_token.h"
+ #include "net/base/filename_util.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/clipboard/clipboard_format_type.h"
+ #include "ui/base/clipboard/file_info.h"
+ #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
++#include "ui/base/dragdrop/davidium_drag_filter.h"
+ #include "ui/base/dragdrop/os_exchange_data_provider.h"
+ #include "ui/base/x/selection_utils.h"
+ #include "ui/base/x/x11_drag_drop_client.h"
+@@ -80,7 +82,18 @@ XOSExchangeDataProvider::~XOSExchangeDataProvider() {
+ }
+ 
+ void XOSExchangeDataProvider::TakeOwnershipOfSelection() const {
+-  selection_owner_.TakeOwnershipOfSelection(format_map_);
++  external_data_filtered_ = DragDataHasHostUrl(*this);
++  if (!external_data_filtered_) {
++    selection_owner_.TakeOwnershipOfSelection(format_map_);
++    return;
++  }
++
++  // Offer other applications only a marker that says nothing about the data.
++  SelectionFormatMap external_data;
++  external_data.Insert(x11::GetAtom(kMimeTypeDavidiumOpaque),
++                       base::MakeRefCounted<base::RefCountedString>(
++                           base::UnguessableToken::Create().ToString()));
++  selection_owner_.TakeOwnershipOfSelection(format_map_, external_data);
+ }
+ 
+ void XOSExchangeDataProvider::RetrieveTargets(
+diff --git a/ui/base/x/x11_os_exchange_data_provider.h b/ui/base/x/x11_os_exchange_data_provider.h
+--- a/ui/base/x/x11_os_exchange_data_provider.h
++++ b/ui/base/x/x11_os_exchange_data_provider.h
+@@ -53,8 +53,17 @@ class COMPONENT_EXPORT(UI_BASE_X) XOSExchangeDataProvider
+ 
+   // After all the Set* methods have built up the data we're offering, call
+   // this to take ownership of the XdndSelection clipboard.
++  //
++  // davidium: if the data holds a URL with a host name, other applications are
++  // offered only an opaque marker, while drop targets in this process still
++  // get everything through GetFormatMap(). See ui/base/dragdrop/
++  // davidium_drag_filter.h (Tor Browser: DragDropFilter.sys.mjs).
+   void TakeOwnershipOfSelection() const;
+ 
++  // True if TakeOwnershipOfSelection() withheld the data from other
++  // applications. The X Direct Save protocol must not be offered then either.
++  bool is_external_data_filtered() const { return external_data_filtered_; }
++
+   // Retrieves a list of types we're offering. Noop if we haven't taken the
+   // selection.
+   void RetrieveTargets(std::vector<x11::Atom>* targets) const;
+@@ -161,6 +170,9 @@ class COMPONENT_EXPORT(UI_BASE_X) XOSExchangeDataProvider
+   mutable SelectionOwner selection_owner_;
+ 
+   bool is_from_privileged_ = false;
++
++  // See is_external_data_filtered().
++  mutable bool external_data_filtered_ = false;
+ };
+ 
+ }  // namespace ui
+diff --git a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc b/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc
+--- a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc
++++ b/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc
+@@ -19,8 +19,10 @@
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/threading/scoped_blocking_call.h"
++#include "base/unguessable_token.h"
+ #include "build/build_config.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
++#include "ui/base/dragdrop/davidium_drag_filter.h"
+ #include "ui/base/dragdrop/drag_drop_types.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
+ #include "ui/base/dragdrop/os_exchange_data.h"
+@@ -193,6 +195,8 @@ bool WaylandDataDragController::StartSession(
+ 
+   // Create new data source and offers |data|.
+   offered_exchange_data_provider_ = data.provider().Clone();
++  external_data_filtered_ =
++      DragDataHasHostUrl(*offered_exchange_data_provider_);
+ 
+   StartSessionInternal(operations, source, serial->value);
+   return true;
+@@ -206,13 +210,19 @@ void WaylandDataDragController::StartSessionInternal(
+     return;
+   }
+ 
+-  auto mime_types = GetOfferedExchangeDataProvider()->BuildMimeTypesList();
++  std::vector<std::string> mime_types;
++  if (external_data_filtered_) {
++    // davidium: do not tell other applications what the drag holds.
++    mime_types.push_back(kMimeTypeDavidiumOpaque);
++  } else {
++    mime_types = GetOfferedExchangeDataProvider()->BuildMimeTypesList();
+ #if BUILDFLAG(IS_LINUX)
+-  if (GetOfferedExchangeDataProvider()->HasFile()) {
+-    mime_types.push_back(kMimeTypePortalFileTransfer);
+-    mime_types.push_back(kMimeTypePortalFiles);
+-  }
++    if (GetOfferedExchangeDataProvider()->HasFile()) {
++      mime_types.push_back(kMimeTypePortalFileTransfer);
++      mime_types.push_back(kMimeTypePortalFiles);
++    }
+ #endif
++  }
+ 
+   if (mime_types.empty()) {
+     // Add placeholder mime type to ensure the drag-and-drop session can end
+@@ -625,6 +635,15 @@ void WaylandDataDragController::OnDataSourceSend(
+   CHECK_EQ(data_source_.get(), source);
+   VLOG(1) << __FUNCTION__ << " mime=" << mime_type;
+ 
++  if (external_data_filtered_) {
++    // davidium: other applications get an unguessable marker for the one type
++    // offered, and nothing else. Tor Browser: DragDropFilter.sys.mjs.
++    std::move(callback).Run(mime_type == kMimeTypeDavidiumOpaque
++                                ? base::UnguessableToken::Create().ToString()
++                                : std::string());
++    return;
++  }
++
+ #if BUILDFLAG(IS_LINUX)
+   if (mime_type == kMimeTypePortalFileTransfer ||
+       mime_type == kMimeTypePortalFiles) {
+@@ -857,6 +876,7 @@ void WaylandDataDragController::Reset() {
+   current_icon_offset_.SetPoint(0, 0);
+   icon_frame_callback_.reset();
+   offered_exchange_data_provider_.reset();
++  external_data_filtered_ = false;
+   data_device_->ResetDragDelegate();
+   has_received_enter_ = false;
+   state_ = State::kIdle;
+diff --git a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.h b/ui/ozone/platform/wayland/host/wayland_data_drag_controller.h
+--- a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.h
++++ b/ui/ozone/platform/wayland/host/wayland_data_drag_controller.h
+@@ -289,6 +289,12 @@ class WaylandDataDragController : public WaylandDataDevice::DragDelegate,
+   // holds the provider for the data to be sent through Wayland protocol.
+   std::unique_ptr<OSExchangeDataProvider> offered_exchange_data_provider_;
+ 
++  // davidium: true if |offered_exchange_data_provider_| holds a URL with a host
++  // name. Other applications are then offered only kMimeTypeDavidiumOpaque and
++  // get no data. Drop targets in this process still read the provider
++  // directly (OnDragEnter). Tor Browser: DragDropFilter.sys.mjs.
++  bool external_data_filtered_ = false;
++
+   // The data offer through wl_data_device for the current drag and drop
+   // session, or null if there is no session running.
+   //

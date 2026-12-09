@@ -1,0 +1,18 @@
+# Do not record browsing history (history.saving_disabled defaults to true), like Tor Browser's permanent private browsing mode (browser.privatebrowsing.autostart); downloads keep working.
+diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
+--- a/chrome/browser/profiles/profile_impl.cc
++++ b/chrome/browser/profiles/profile_impl.cc
+@@ -412,7 +412,12 @@ std::unique_ptr<Profile> Profile::CreateProfile(const base::FilePath& path,
+ // static
+ void ProfileImpl::RegisterProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+-  registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, false);
++  // davidium: record no browsing history, like Tor Browser's permanent private
++  // browsing mode (001-base-profile.js: browser.privatebrowsing.autostart is
++  // true). Visits, :visited links and omnibox history suggestions then stay
++  // empty during the session. Downloads still use EXPLICIT_ACCESS to the
++  // history service, so the downloads list keeps working.
++  registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, true);
+   registry->RegisterBooleanPref(prefs::kAllowDeletingBrowserHistory, true);
+   registry->RegisterBooleanPref(policy::policy_prefs::kForceGoogleSafeSearch,
+                                 false);

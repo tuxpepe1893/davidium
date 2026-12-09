@@ -1,0 +1,27 @@
+# Hide console.memory (JS heap sizes) unless performance.memory is exposed, like Tor Browser, whose console has no memory property (Console.webidl); issue #34.
+diff --git a/third_party/blink/renderer/core/inspector/main_thread_debugger.cc b/third_party/blink/renderer/core/inspector/main_thread_debugger.cc
+--- a/third_party/blink/renderer/core/inspector/main_thread_debugger.cc
++++ b/third_party/blink/renderer/core/inspector/main_thread_debugger.cc
+@@ -69,6 +69,7 @@
+ #include "third_party/blink/renderer/platform/bindings/v8_set_return_value.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ 
+ namespace blink {
+@@ -148,7 +149,13 @@ void MainThreadDebugger::ContextCreated(ScriptState* script_state,
+       ToV8InspectorStringView(human_readable_name));
+   context_info.origin = ToV8InspectorStringView(origin_string);
+   context_info.auxData = ToV8InspectorStringView(aux_data);
+-  context_info.hasMemoryOnConsole = LocalDOMWindow::From(script_state);
++  // davidium: console.memory returns the same MemoryInfo as performance.memory
++  // (JS heap sizes, jsHeapSizeLimit follows host RAM). Firefox and Tor Browser
++  // 16.0 have no console.memory (dom/webidl/Console.webidl), so it is only
++  // installed when performance.memory is exposed too.
++  context_info.hasMemoryOnConsole =
++      LocalDOMWindow::From(script_state) &&
++      RuntimeEnabledFeatures::DavidiumExposePerformanceMemoryEnabled();
+   GetV8Inspector()->contextCreated(context_info);
+ }
+ 

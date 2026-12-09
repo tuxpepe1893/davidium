@@ -1,0 +1,1133 @@
+# Copy Clean Link (Tor Browser strip-on-share): link context menu and address bar menu entries that copy a URL without known tracking query parameters, using the MPL-2.0 StripOnShare list only; issue #36.
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -287,6 +287,8 @@
+ #define IDC_SHOW_TABS_FROM_OTHER_DEVICES_SIDE_PANEL 40304
+ #define IDC_CHROME_ENTERPRISE_RELEASE_NOTES 40305
+ #define IDC_SHOW_TTC_MENU 40306
++// davidium: "Copy Clean Link" (Tor Browser's strip-on-share), omnibox menu.
++#define IDC_OMNIBOX_COPY_CLEAN_LINK 40307
+ 
+ // Spell-check
+ #define IDC_SPELLCHECK_SUGGESTION_0     41000
+@@ -318,6 +320,8 @@
+ #define IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD 50102
+ #define IDC_CONTENT_CONTEXT_SAVELINKAS 50103
+ #define IDC_CONTENT_CONTEXT_COPYLINKLOCATION 50104
++// davidium: "Copy Clean Link" (Tor Browser's strip-on-share), link context menu.
++#define IDC_CONTENT_CONTEXT_COPYCLEANLINK 50106
+ #define IDC_CONTENT_CONTEXT_COPYLINKTEXT 50107
+ #define IDC_CONTENT_CONTEXT_OPENLINKINPROFILE 50108
+ #define IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP 50109
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -690,6 +690,14 @@ are declared in tools/grit/grit_args.gni.
+           New &amp;Tor circuit for this site
+         </message>
+ 
++        <message name="IDS_CONTENT_CONTEXT_COPYCLEANLINK" desc="The name of the Copy Clean Link command in the content area context menu: copies the address of the link without the query parameters that sites add to track where it was shared (davidium, like Tor Browser's Copy Clean Link)">
++          Copy clea&amp;n link
++        </message>
++
++        <message name="IDS_OMNIBOX_COPY_CLEAN_LINK" desc="The name of the Copy Clean Link command in the address bar context menu: copies the address without the query parameters that sites add to track where it was shared (davidium, like Tor Browser's Copy Clean Link)">
++          Copy clea&amp;n link
++        </message>
++
+         <message name="IDS_NEW_IDENTITY_CONFIRM_TITLE" desc="Title of the dialog that asks the user to confirm New Identity (davidium)">
+           Reset your identity?
+         </message>
+diff --git a/chrome/browser/davidium/clean_link/BUILD.gn b/chrome/browser/davidium/clean_link/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/BUILD.gn
+@@ -0,0 +1,37 @@
++# Copyright 2026 The davidium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//testing/test.gni")
++
++# "Copy Clean Link" (Tor Browser's strip-on-share). Depends on //base and //url
++# only, so that it can be tested without the browser.
++source_set("clean_link") {
++  sources = [
++    "strip_on_share.cc",
++    "strip_on_share.h",
++
++    # MPL-2.0 data, kept in its own files.
++    "strip_on_share_list_mpl.cc",
++    "strip_on_share_list_mpl.h",
++  ]
++  public_deps = [
++    "//base",
++    "//url",
++  ]
++}
++
++# Small, fast tests that need no browser:
++#   ninja -C out/Default davidium_clean_link_unittests &&
++#       out/Default/davidium_clean_link_unittests
++test("davidium_clean_link_unittests") {
++  sources = [ "strip_on_share_unittest.cc" ]
++  deps = [
++    ":clean_link",
++    "//testing/gtest",
++
++    # Not //base/test:run_all_unittests: it needs the test fonts, which the
++    # Chromium release tarball davidium builds from does not contain.
++    "//testing/gtest:gtest_main",
++  ]
++}
+diff --git a/chrome/browser/davidium/clean_link/strip_on_share.cc b/chrome/browser/davidium/clean_link/strip_on_share.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/strip_on_share.cc
+@@ -0,0 +1,197 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/clean_link/strip_on_share.h"
++
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/no_destructor.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "url/url_constants.h"
++
++namespace davidium::clean_link {
++
++namespace {
++
++// URLParams::SerializeString of Firefox: the application/x-www-form-urlencoded
++// byte serializer. It keeps ASCII letters, digits and "*-._", turns a space
++// into "+" and escapes every other byte as %XX.
++std::string FormUrlEncode(std::string_view input) {
++  static constexpr char kHex[] = "0123456789ABCDEF";
++  std::string out;
++  out.reserve(input.size());
++  for (unsigned char c : input) {
++    if (base::IsAsciiAlphaNumeric(c) || c == '*' || c == '-' || c == '.' ||
++        c == '_') {
++      out.push_back(static_cast<char>(c));
++    } else if (c == ' ') {
++      out.push_back('+');
++    } else {
++      out.push_back('%');
++      out.push_back(kHex[c >> 4]);
++      out.push_back(kHex[c & 0xf]);
++    }
++  }
++  return out;
++}
++
++// URLParams::DecodeString of Firefox: "+" is a space, then %-decoding.
++std::string FormUrlDecode(std::string_view input) {
++  return base::UnescapeBinaryURLComponent(
++      input,
++      base::UnescapeRule::NORMAL | base::UnescapeRule::REPLACE_PLUS_WITH_SPACE);
++}
++
++}  // namespace
++
++StripOnShareMatcher::StripOnShareMatcher(
++    base::span<const StripOnShareRule> rules) {
++  // Like URLQueryStrippingListService.sys.mjs (combineAndParseLists) and
++  // URLQueryStringStripper::OnStripOnShareUpdate: names and origins are lower
++  // cased. The global rule is kept apart from the per-origin rules.
++  for (const StripOnShareRule& rule : rules) {
++    for (std::string_view param : rule.query_params) {
++      std::string lower = base::ToLowerASCII(param);
++      if (rule.is_global) {
++        global_params_.insert(std::move(lower));
++        continue;
++      }
++      for (std::string_view origin : rule.origins) {
++        site_params_[base::ToLowerASCII(origin)].insert(lower);
++      }
++    }
++  }
++}
++
++StripOnShareMatcher::~StripOnShareMatcher() = default;
++
++bool StripOnShareMatcher::ShouldStripParam(std::string_view host,
++                                           std::string_view name) const {
++  const std::string lower_name = base::ToLowerASCII(name);
++  if (global_params_.contains(lower_name)) {
++    return true;
++  }
++  auto it = site_params_.find(std::string(host));
++  return it != site_params_.end() && it->second.contains(lower_name);
++}
++
++int StripOnShareMatcher::TryStripValue(std::string_view host,
++                                       std::string* value,
++                                       bool dry) const {
++  // Only a value that is a URL itself is looked at, for example the target of
++  // a redirect link.
++  const GURL nested_url(FormUrlDecode(*value));
++  if (!nested_url.is_valid()) {
++    return 0;
++  }
++  int strip_count = 0;
++  const GURL stripped = StripInternal(nested_url, /*nested=*/true, dry,
++                                      &strip_count);
++  if (strip_count == 0) {
++    return 0;
++  }
++  if (dry) {
++    return 1;
++  }
++  *value = FormUrlEncode(stripped.spec());
++  return strip_count;
++}
++
++GURL StripOnShareMatcher::StripInternal(const GURL& url,
++                                        bool nested,
++                                        bool dry,
++                                        int* strip_count) const {
++  *strip_count = 0;
++  if (!url.is_valid() || !url.has_host()) {
++    return url;
++  }
++  const std::string_view query = url.query();
++  if (query.empty()) {
++    return url;
++  }
++  const std::string_view host = url.host();
++
++  // URLParams::Parse with aShouldDecode = false: names are matched as they are
++  // written (so Facebook's "__cft__%5B0%5D" is a separate entry of the list).
++  std::vector<std::string> kept;
++  for (std::string_view segment : base::SplitStringPiece(
++           query, "&", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    const size_t equals = segment.find('=');
++    const std::string_view name = segment.substr(0, equals);
++    std::string value(equals == std::string_view::npos
++                          ? std::string_view()
++                          : segment.substr(equals + 1));
++
++    if (ShouldStripParam(host, name)) {
++      ++*strip_count;
++      if (dry) {
++        return url;
++      }
++      continue;
++    }
++    if (!nested) {
++      *strip_count += TryStripValue(host, &value, dry);
++      if (dry && *strip_count != 0) {
++        return url;
++      }
++    }
++    // URLParams::Serialize writes every parameter as name=value.
++    kept.push_back(std::string(name) + "=" + value);
++  }
++
++  if (*strip_count == 0 || dry) {
++    return url;
++  }
++
++  GURL::Replacements replacements;
++  std::string new_query = base::JoinString(kept, "&");
++  if (new_query.empty()) {
++    replacements.ClearQuery();
++  } else {
++    replacements.SetQueryStr(new_query);
++  }
++  return url.ReplaceComponents(replacements);
++}
++
++GURL StripOnShareMatcher::StripForCopyOrShare(const GURL& url,
++                                              int* strip_count) const {
++  int count = 0;
++  GURL stripped = StripInternal(url, /*nested=*/false, /*dry=*/false, &count);
++  if (strip_count) {
++    *strip_count = count;
++  }
++  return stripped;
++}
++
++bool StripOnShareMatcher::CanStripForShare(const GURL& url) const {
++  int count = 0;
++  StripInternal(url, /*nested=*/false, /*dry=*/true, &count);
++  return count != 0;
++}
++
++const StripOnShareMatcher& GetStripOnShareMatcher() {
++  static const base::NoDestructor<StripOnShareMatcher> matcher(
++      GetMplStripOnShareRules());
++  return *matcher;
++}
++
++bool IsCleanLinkCandidate(const GURL& url) {
++  return url.is_valid() && url.has_host() &&
++         (url.SchemeIsHTTPOrHTTPS() || url.SchemeIs(url::kFtpScheme));
++}
++
++GURL StripForCopyOrShare(const GURL& url) {
++  return GetStripOnShareMatcher().StripForCopyOrShare(url);
++}
++
++bool CanStripForShare(const GURL& url) {
++  return GetStripOnShareMatcher().CanStripForShare(url);
++}
++
++}  // namespace davidium::clean_link
+diff --git a/chrome/browser/davidium/clean_link/strip_on_share.h b/chrome/browser/davidium/clean_link/strip_on_share.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/strip_on_share.h
+@@ -0,0 +1,80 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_H_
++#define CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_H_
++
++#include <string>
++#include <string_view>
++#include <unordered_map>
++#include <unordered_set>
++
++#include "base/containers/span.h"
++#include "chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h"
++#include "url/gurl.h"
++
++// "Copy Clean Link": removes known tracking query parameters from a URL that is
++// copied to share it. Tor Browser (Firefox) calls this strip-on-share, enabled
++// by privacy.query_stripping.strip_on_share.enabled in Tor Browser 16.0's
++// 001-base-profile.js. The behaviour follows
++// toolkit/components/antitracking/URLQueryStringStripper.cpp
++// (StripForCopyOrShare, CanStripForShare) of tor-browser-153.9.0esr-16.0-1. It
++// does not touch navigations: Tor Browser has no list for those either.
++//
++// This code depends on //base and //url only, so it can be tested on its own.
++
++namespace davidium::clean_link {
++
++class StripOnShareMatcher {
++ public:
++  explicit StripOnShareMatcher(base::span<const StripOnShareRule> rules);
++  ~StripOnShareMatcher();
++
++  StripOnShareMatcher(const StripOnShareMatcher&) = delete;
++  StripOnShareMatcher& operator=(const StripOnShareMatcher&) = delete;
++
++  // Returns `url` without the query parameters the list names for its host.
++  // When `url` has no query parameter to remove, the result equals `url`.
++  // `strip_count` receives the number of parameters removed (including those in
++  // URLs nested in the value of a parameter).
++  GURL StripForCopyOrShare(const GURL& url, int* strip_count = nullptr) const;
++
++  // True if StripForCopyOrShare() would remove something.
++  bool CanStripForShare(const GURL& url) const;
++
++ private:
++  bool ShouldStripParam(std::string_view host, std::string_view name) const;
++
++  // Returns the number of parameters removed. Replaces the value of a
++  // parameter with the stripped URL when `dry` is false.
++  int TryStripValue(std::string_view host, std::string* value, bool dry) const;
++
++  // Core of both public functions. Returns the stripped URL if one was made.
++  // Nested URLs are not stripped again, like Firefox (aStripNestedURIs).
++  GURL StripInternal(const GURL& url,
++                     bool nested,
++                     bool dry,
++                     int* strip_count) const;
++
++  // Lower-cased parameter names that apply to every host.
++  std::unordered_set<std::string> global_params_;
++  // Host name to lower-cased parameter names.
++  std::unordered_map<std::string, std::unordered_set<std::string>> site_params_;
++};
++
++// The matcher for the built-in MPL-2.0 list.
++const StripOnShareMatcher& GetStripOnShareMatcher();
++
++// True if the "Copy Clean Link" menu entry is offered for `url`: an http, https
++// or ftp URL with a host. Firefox hides the entry for mailto: and tel: links
++// and for internal pages.
++bool IsCleanLinkCandidate(const GURL& url);
++
++// Shortcuts that use GetStripOnShareMatcher().
++GURL StripForCopyOrShare(const GURL& url);
++bool CanStripForShare(const GURL& url);
++
++}  // namespace davidium::clean_link
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_H_
+diff --git a/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.cc b/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.cc
+@@ -0,0 +1,289 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++//
++// Strip-on-share list of query parameters, the MPL-2.0 part only.
++//
++// Source: Tor Browser, https://gitlab.torproject.org/tpo/applications/tor-browser
++//   branch tor-browser-153.9.0esr-16.0-1 (commit a2bc39eae8c51682d01c390fee3991c097e76e17),
++//   file toolkit/components/antitracking/StripOnShareLists/MPL2/StripOnShare.json
++//   (Firefox 153 ESR). License: MPL-2.0.
++// The data is copied unchanged: same rule names, same query parameters and same
++// origins, in the same order. Only the notation changed (JSON to C++).
++//
++// Not included: toolkit/components/antitracking/StripOnShareLists/LGPL/
++// StripOnShareLGPL.json. Tor Browser merges it into this list at run time. It is
++// LGPL-licensed and is not used in davidium. See strip_on_share_list_mpl.h.
++
++#include "chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h"
++
++#include <string_view>
++
++namespace davidium::clean_link {
++
++namespace {
++
++constexpr std::string_view kParams_global[] = {
++    "_gl",
++    "li_fat_id",
++    "utm_ad",
++    "utm_affiliate",
++    "utm_brand",
++    "utm_campaign",
++    "utm_campaignid",
++    "utm_channel",
++    "utm_cid",
++    "utm_content",
++    "utm_creative",
++    "utm_emcid",
++    "utm_emmid",
++    "utm_id",
++    "utm_id_",
++    "utm_keyword",
++    "utm_medium",
++    "utm_name",
++    "utm_place",
++    "utm_product",
++    "utm_pubreferrer",
++    "utm_reader",
++    "utm_referrer",
++    "utm_serial",
++    "utm_session",
++    "utm_siteid",
++    "utm_social",
++    "utm_social-type",
++    "utm_source",
++    "utm_supplier",
++    "utm_swu",
++    "utm_term",
++    "utm_umguk",
++    "utm_userid",
++    "utm_viz_id",
++    "vero_conv",
++    "ymid",
++    "var",
++    "s_cid",
++    "hsa_grp",
++    "hsa_cam",
++    "hsa_src",
++    "hsa_ad",
++    "hsa_acc",
++    "hsa_kw",
++    "hsa_tgt",
++    "hsa_ver",
++    "hsa_la",
++    "hsa_ol",
++    "hsa_net",
++    "hsa_mt",
++    "wt_mc",
++};
++
++constexpr std::string_view kParams_twitter[] = {
++    "ref_src",
++    "ref_url",
++};
++constexpr std::string_view kOrigins_twitter[] = {
++    "www.twitter.com",
++    "twitter.com",
++    "x.com",
++};
++
++constexpr std::string_view kParams_instagram[] = {
++    "igshid",
++    "ig_rid",
++};
++constexpr std::string_view kOrigins_instagram[] = {
++    "www.instagram.com",
++};
++
++constexpr std::string_view kParams_amazon[] = {
++    "__mk_de_DE",
++    "aaxitk",
++    "content-id",
++    "creativeId",
++    "crid",
++    "dib",
++    "dib_tag",
++    "hsa_cr_id",
++    "ipRedirectFrom",
++    "ipRedirectOriginalURL",
++    "keywords",
++    "lp_asins",
++    "lp_query",
++    "lp_slot",
++    "overrideBaseCountry",
++    "pageLoadId",
++    "pd_rd_plhdr",
++    "pd_rd_r",
++    "pd_rd_w",
++    "pd_rd_wg",
++    "pf_rd_r",
++    "pf_rd_p",
++    "plink",
++    "psc",
++    "ref",
++    "ref_",
++    "ref_pageloadid",
++    "sbo",
++    "source_code",
++    "sprefix",
++    "s_prefix",
++    "sp_csd",
++    "sr",
++    "store_ref",
++};
++constexpr std::string_view kOrigins_amazon[] = {
++    "www.amazon.com",
++    "www.amazon.de",
++    "www.amazon.nl",
++    "www.amazon.fr",
++    "www.amazon.co.jp",
++    "www.amazon.in",
++    "www.amazon.es",
++    "www.amazon.ac",
++    "www.amazon.cn",
++    "www.amazon.eg",
++    "www.amazon.co.uk",
++    "www.amazon.it",
++    "www.amazon.pl",
++    "www.amazon.sg",
++    "www.amazon.ca",
++    "www.amazon.com.au",
++    "www.amazon.com.br",
++    "www.amazon.com.mx",
++    "www.amazon.com.be",
++    "www.amazon.com.tr",
++    "www.amazon.sa",
++    "www.amazon.ae",
++    "www.audible.com",
++    "www.audible.co.uk",
++    "www.audible.de",
++    "www.audible.fr",
++    "www.audible.it",
++};
++
++constexpr std::string_view kParams_handelsblatt[] = {
++    "share",
++};
++constexpr std::string_view kOrigins_handelsblatt[] = {
++    "www.handelsblatt.com",
++};
++
++constexpr std::string_view kParams_shopee[] = {
++    "sp_atk",
++    "xptdk",
++};
++constexpr std::string_view kOrigins_shopee[] = {
++    "shopee.co.id",
++    "shopee.tw",
++    "shopee.vn",
++    "shopee.co.vn",
++    "shopee.ph",
++    "shopee.com.my",
++    "shopee.sg",
++    "shopee.com.br",
++    "shopee.com.mx",
++    "shopee.com.co",
++    "shopee.cl",
++};
++
++constexpr std::string_view kParams_tokopedia[] = {
++    "extParam",
++};
++constexpr std::string_view kOrigins_tokopedia[] = {
++    "www.tokopedia.com",
++};
++
++constexpr std::string_view kParams_spotify[] = {
++    "si",
++};
++constexpr std::string_view kOrigins_spotify[] = {
++    "open.spotify.com",
++};
++
++constexpr std::string_view kParams_meetup[] = {
++    "eventOrigin",
++    "recId",
++    "recSource",
++    "searchId",
++};
++constexpr std::string_view kOrigins_meetup[] = {
++    "www.meetup.com",
++};
++
++constexpr std::string_view kParams_facebook[] = {
++    "__cft__[0]",
++    "__cft__%5B0%5D",
++    "__tn__",
++};
++constexpr std::string_view kOrigins_facebook[] = {
++    "www.facebook.com",
++};
++
++constexpr std::string_view kParams_wikimedia[] = {
++    "wprov",
++};
++constexpr std::string_view kOrigins_wikimedia[] = {
++    "en.wikipedia.org",
++    "ja.wikipedia.org",
++    "de.wikipedia.org",
++    "ru.wikipedia.org",
++    "es.wikipedia.org",
++    "fr.wikipedia.org",
++    "zh.wikipedia.org",
++    "it.wikipedia.org",
++    "fa.wikipedia.org",
++    "pt.wikipedia.org",
++    "www.mediawiki.org",
++    "w.wiki",
++    "www.wikidata.org",
++    "test.wikidata.org",
++    "www.wikifunctions.org",
++    "meta.wikimedia.org",
++    "commons.wikimedia.org",
++};
++
++constexpr std::string_view kParams_bilibili[] = {
++    "spm_id_from",
++    "broadcast_type",
++    "is_room_feed",
++    "live_from",
++};
++constexpr std::string_view kOrigins_bilibili[] = {
++    "www.bilibili.com",
++    "space.bilibili.com",
++    "live.bilibili.com",
++};
++
++constexpr std::string_view kParams_humblebundle[] = {
++    "hmb_source",
++    "hmb_medium",
++    "hmb_campaign",
++};
++constexpr std::string_view kOrigins_humblebundle[] = {
++    "www.humblebundle.com",
++};
++
++constexpr StripOnShareRule kRules[] = {
++    {"global", true, kParams_global, {}},
++    {"twitter", false, kParams_twitter, kOrigins_twitter},
++    {"instagram", false, kParams_instagram, kOrigins_instagram},
++    {"amazon", false, kParams_amazon, kOrigins_amazon},
++    {"handelsblatt", false, kParams_handelsblatt, kOrigins_handelsblatt},
++    {"shopee", false, kParams_shopee, kOrigins_shopee},
++    {"tokopedia", false, kParams_tokopedia, kOrigins_tokopedia},
++    {"spotify", false, kParams_spotify, kOrigins_spotify},
++    {"meetup", false, kParams_meetup, kOrigins_meetup},
++    {"facebook", false, kParams_facebook, kOrigins_facebook},
++    {"wikimedia", false, kParams_wikimedia, kOrigins_wikimedia},
++    {"bilibili", false, kParams_bilibili, kOrigins_bilibili},
++    {"humblebundle", false, kParams_humblebundle, kOrigins_humblebundle},
++};
++
++}  // namespace
++
++base::span<const StripOnShareRule> GetMplStripOnShareRules() {
++  return kRules;
++}
++
++}  // namespace davidium::clean_link
+diff --git a/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h b/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h
+@@ -0,0 +1,38 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_LIST_MPL_H_
++#define CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_LIST_MPL_H_
++
++#include <string_view>
++
++#include "base/containers/span.h"
++
++namespace davidium::clean_link {
++
++// One rule of Tor Browser's strip-on-share list (StripOnShare.json). A global
++// rule applies to every host. Any other rule applies to the hosts in
++// `origins`, which are host names (no scheme or port).
++struct StripOnShareRule {
++  std::string_view name;
++  bool is_global;
++  // Query parameter names. Matched case-insensitively.
++  base::span<const std::string_view> query_params;
++  // Host names, lower case. Empty for the global rule.
++  base::span<const std::string_view> origins;
++};
++
++// The rules of toolkit/components/antitracking/StripOnShareLists/MPL2/
++// StripOnShare.json from Tor Browser 16.0 (tor-browser-153.9.0esr-16.0-1), which
++// is licensed MPL-2.0. This is the only strip-on-share list davidium uses: Tor
++// Browser also merges the LGPL-licensed LGPL/StripOnShareLGPL.json, which adds
++// 17 global parameters (at_campaign, at_link, utm_campaign_id, utm_email and
++// the like) and rules for 33 more sites (Google, Bing, YouTube, Reddit, eBay,
++// GitHub, LinkedIn, news sites and others). It is left out until its license is
++// settled, so "Copy Clean Link" removes less than in Tor Browser.
++base::span<const StripOnShareRule> GetMplStripOnShareRules();
++
++}  // namespace davidium::clean_link
++
++#endif  // CHROME_BROWSER_DAVIDIUM_CLEAN_LINK_STRIP_ON_SHARE_LIST_MPL_H_
+diff --git a/chrome/browser/davidium/clean_link/strip_on_share_unittest.cc b/chrome/browser/davidium/clean_link/strip_on_share_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clean_link/strip_on_share_unittest.cc
+@@ -0,0 +1,175 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/clean_link/strip_on_share.h"
++
++#include <string>
++#include <string_view>
++
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace davidium::clean_link {
++namespace {
++
++std::string Strip(const std::string& url, int* count = nullptr) {
++  return GetStripOnShareMatcher().StripForCopyOrShare(GURL(url), count).spec();
++}
++
++TEST(StripOnShareTest, RemovesGlobalParameters) {
++  int count = 0;
++  EXPECT_EQ("https://example.com/page?id=7",
++            Strip("https://example.com/page?utm_source=news&id=7&utm_medium=x",
++                  &count));
++  EXPECT_EQ(2, count);
++}
++
++TEST(StripOnShareTest, ParameterNamesAreCaseInsensitive) {
++  EXPECT_EQ("https://example.com/?a=1",
++            Strip("https://example.com/?UTM_Source=x&a=1"));
++}
++
++TEST(StripOnShareTest, KeepsUnknownParametersAndFragment) {
++  const std::string url = "https://example.com/p?a=1&b=2#frag";
++  EXPECT_EQ(url, Strip(url));
++  EXPECT_EQ("https://example.com/p?a=1#frag",
++            Strip("https://example.com/p?a=1&utm_id=9#frag"));
++}
++
++TEST(StripOnShareTest, DropsTheQueryWhenNothingIsLeft) {
++  EXPECT_EQ("https://example.com/p",
++            Strip("https://example.com/p?utm_source=a&utm_medium=b"));
++  EXPECT_EQ("https://example.com/p#f",
++            Strip("https://example.com/p?utm_source=a#f"));
++}
++
++TEST(StripOnShareTest, SiteSpecificParametersOnlyApplyToTheirHosts) {
++  // "si" is listed for open.spotify.com only.
++  EXPECT_EQ("https://open.spotify.com/track/1",
++            Strip("https://open.spotify.com/track/1?si=abc"));
++  EXPECT_EQ("https://example.com/track/1?si=abc",
++            Strip("https://example.com/track/1?si=abc"));
++  // The list names www.instagram.com, not instagram.com.
++  EXPECT_EQ("https://www.instagram.com/p/1/",
++            Strip("https://www.instagram.com/p/1/?igshid=z"));
++  EXPECT_EQ("https://instagram.com/p/1/?igshid=z",
++            Strip("https://instagram.com/p/1/?igshid=z"));
++  // A global parameter applies to every host.
++  EXPECT_EQ("https://open.spotify.com/track/1",
++            Strip("https://open.spotify.com/track/1?si=a&utm_source=b"));
++}
++
++TEST(StripOnShareTest, FacebookEncodedParameterNames) {
++  // Names are not decoded, so both spellings are listed.
++  EXPECT_EQ("https://www.facebook.com/x/?id=1",
++            Strip("https://www.facebook.com/x/?__cft__%5B0%5D=a&id=1&__tn__=b"));
++  EXPECT_EQ("https://www.facebook.com/x/?id=1",
++            Strip("https://www.facebook.com/x/?__cft__[0]=a&id=1"));
++}
++
++TEST(StripOnShareTest, HostIsMatchedExactly) {
++  EXPECT_EQ("https://en.wikipedia.org/wiki/A",
++            Strip("https://en.wikipedia.org/wiki/A?wprov=sfla1"));
++  EXPECT_EQ("https://fi.wikipedia.org/wiki/A?wprov=sfla1",
++            Strip("https://fi.wikipedia.org/wiki/A?wprov=sfla1"));
++}
++
++TEST(StripOnShareTest, StripsAUrlInsideAParameterValue) {
++  int count = 0;
++  // r=<https://example.org/?utm_source=x&k=1>, form-encoded.
++  EXPECT_EQ(
++      "https://example.com/out?r=https%3A%2F%2Fexample.org%2F%3Fk%3D1&q=2",
++      Strip("https://example.com/out?r=https%3A%2F%2Fexample.org%2F%3Futm_"
++            "source%3Dx%26k%3D1&q=2",
++            &count));
++  EXPECT_EQ(1, count);
++}
++
++TEST(StripOnShareTest, DoesNotRecurseIntoNestedUrls) {
++  // The inner URL holds a parameter that holds a URL with a tracking
++  // parameter. Only the first level is looked at, like Firefox.
++  const std::string url =
++      "https://example.com/out?r=https%3A%2F%2Fexample.org%2F%3Fnext%3Dhttps%"
++      "253A%252F%252Fexample.net%252F%253Futm_source%253Dx";
++  EXPECT_EQ(url, Strip(url));
++  EXPECT_FALSE(GetStripOnShareMatcher().CanStripForShare(GURL(url)));
++}
++
++TEST(StripOnShareTest, ValueThatIsNotAUrlIsLeftAlone) {
++  const std::string url = "https://example.com/?q=hello+world&a=b%20c";
++  EXPECT_EQ(url, Strip(url));
++}
++
++TEST(StripOnShareTest, ParametersWithoutValueAreWrittenWithEquals) {
++  // URLParams::Serialize writes every parameter as name=value.
++  EXPECT_EQ("https://example.com/?flag=&a=1",
++            Strip("https://example.com/?flag&utm_source=x&a=1"));
++  // Nothing was removed: the URL is not rewritten.
++  EXPECT_EQ("https://example.com/?flag&a=1",
++            Strip("https://example.com/?flag&a=1"));
++}
++
++TEST(StripOnShareTest, UrlsWithoutQueryOrHostAreUnchanged) {
++  EXPECT_EQ("https://example.com/", Strip("https://example.com/"));
++  EXPECT_EQ("mailto:a@example.com?utm_source=x",
++            Strip("mailto:a@example.com?utm_source=x"));
++  EXPECT_EQ("data:text/plain,hi?utm_source=x",
++            Strip("data:text/plain,hi?utm_source=x"));
++  EXPECT_EQ("", Strip("not a url"));
++}
++
++TEST(StripOnShareTest, CanStripForShare) {
++  const StripOnShareMatcher& matcher = GetStripOnShareMatcher();
++  EXPECT_TRUE(matcher.CanStripForShare(GURL("https://example.com/?utm_id=1")));
++  EXPECT_TRUE(matcher.CanStripForShare(
++      GURL("https://example.com/?a=1&b=https%3A%2F%2Fx.org%2F%3Futm_id%3D1")));
++  EXPECT_FALSE(matcher.CanStripForShare(GURL("https://example.com/?a=1")));
++  EXPECT_FALSE(matcher.CanStripForShare(GURL("https://example.com/")));
++  EXPECT_FALSE(matcher.CanStripForShare(GURL("mailto:a@example.com")));
++  EXPECT_FALSE(matcher.CanStripForShare(GURL()));
++}
++
++TEST(StripOnShareTest, OnlyTheMplListIsUsed) {
++  // Parameters that only the LGPL list has are not stripped: see
++  // strip_on_share_list_mpl.h.
++  EXPECT_EQ("https://example.com/?at_campaign=a&utm_campaign_id=b",
++            Strip("https://example.com/?at_campaign=a&utm_campaign_id=b"));
++  EXPECT_EQ("https://github.com/x?email_token=a",
++            Strip("https://github.com/x?email_token=a"));
++  EXPECT_EQ("https://www.youtube.com/watch?v=1&si=a",
++            Strip("https://www.youtube.com/watch?v=1&si=a"));
++}
++
++TEST(StripOnShareTest, CustomRules) {
++  static constexpr std::string_view kParams[] = {"Track", "ID"};
++  static constexpr std::string_view kOrigins[] = {"Shop.Example"};
++  static constexpr std::string_view kGlobalParams[] = {"gclid"};
++  static constexpr StripOnShareRule kRules[] = {
++      {"global", true, kGlobalParams, {}},
++      {"shop", false, kParams, kOrigins},
++  };
++  const StripOnShareMatcher matcher(kRules);
++  EXPECT_EQ("https://shop.example/a?x=1",
++            matcher.StripForCopyOrShare(
++                    GURL("https://shop.example/a?track=1&x=1&ID=3&gclid=4"))
++                .spec());
++  EXPECT_EQ("https://other.example/a?track=1&x=1",
++            matcher.StripForCopyOrShare(
++                    GURL("https://other.example/a?track=1&x=1&gclid=4"))
++                .spec());
++}
++
++TEST(StripOnShareTest, CleanLinkCandidates) {
++  EXPECT_TRUE(IsCleanLinkCandidate(GURL("https://example.com/?a=1")));
++  EXPECT_TRUE(IsCleanLinkCandidate(GURL("http://example.com/")));
++  EXPECT_TRUE(IsCleanLinkCandidate(GURL("ftp://example.com/f")));
++  EXPECT_FALSE(IsCleanLinkCandidate(GURL("mailto:a@example.com")));
++  EXPECT_FALSE(IsCleanLinkCandidate(GURL("tel:+15555550100")));
++  EXPECT_FALSE(IsCleanLinkCandidate(GURL("chrome://settings/")));
++  EXPECT_FALSE(IsCleanLinkCandidate(GURL("javascript:void(0)")));
++  EXPECT_FALSE(IsCleanLinkCandidate(GURL()));
++}
++
++}  // namespace
++}  // namespace davidium::clean_link
+diff --git a/chrome/browser/renderer_context_menu/BUILD.gn b/chrome/browser/renderer_context_menu/BUILD.gn
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -125,6 +125,7 @@ source_set("impl") {
+       "//chrome/browser/context_hub",
+       "//chrome/browser/contextual_tasks",
+       "//chrome/browser/custom_handlers",
++      "//chrome/browser/davidium/clean_link",
+       "//chrome/browser/devtools",
+       "//chrome/browser/dictation",
+       "//chrome/browser/glic",
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -57,6 +57,7 @@
+ #include "chrome/browser/contextual_tasks/search_journey_tracker.h"
+ #include "chrome/browser/contextual_tasks/search_journey_tracker_factory.h"
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
++#include "chrome/browser/davidium/clean_link/strip_on_share.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/dictation/features.h"
+ #include "chrome/browser/download/download_prefs.h"
+@@ -1690,6 +1691,12 @@ std::u16string RenderViewContextMenu::GetImageSearchProviderName(
+ }
+ 
+ void RenderViewContextMenu::RecordUsedItem(int id) {
++  // davidium: metrics are not reported, and the UMA enum has no value for the
++  // command that davidium adds.
++  if (id == IDC_CONTENT_CONTEXT_COPYCLEANLINK) {
++    return;
++  }
++
+   // Log general ID.
+ 
+   int enum_id =
+@@ -2225,6 +2232,14 @@ void RenderViewContextMenu::AppendCopyLinkLocationItem() {
+                                   params_.link_url.SchemeIs(url::kMailToScheme)
+                                       ? IDS_CONTENT_CONTEXT_COPYEMAILADDRESS
+                                       : IDS_CONTENT_CONTEXT_COPYLINKLOCATION);
++  // davidium: Tor Browser's "Copy Clean Link" (strip-on-share), shown next to
++  // "Copy link address" for web links like Firefox's context-stripOnShareLink
++  // (it is disabled when there is nothing to strip, see IsCommandIdEnabled()).
++  if (davidium::clean_link::IsCleanLinkCandidate(
++          params_.unfiltered_link_url)) {
++    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_COPYCLEANLINK,
++                                    IDS_CONTENT_CONTEXT_COPYCLEANLINK);
++  }
+   if (features::IsMenuSimplificationEnabled() && !params_.has_image_contents) {
+     menu_model_.AddItemWithStringIdAndIcon(
+         IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST,
+@@ -3616,6 +3631,12 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
+     case IDC_CONTENT_CONTEXT_COPYLINKLOCATION:
+       return params_.unfiltered_link_url.is_valid();
+ 
++    // davidium: only useful when a known tracking parameter can be removed
++    // (Tor Browser: nsContextMenu.sys.mjs #canStripParams()).
++    case IDC_CONTENT_CONTEXT_COPYCLEANLINK:
++      return davidium::clean_link::CanStripForShare(
++          params_.unfiltered_link_url);
++
+     case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST:
+       return params_.link_url.is_valid();
+ 
+@@ -4017,6 +4038,14 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+       WriteURLToClipboard(params_.unfiltered_link_url, id);
+       break;
+ 
++    // davidium: Tor Browser's "Copy Clean Link" (nsContextMenu.sys.mjs
++    // copyStrippedLink()).
++    case IDC_CONTENT_CONTEXT_COPYCLEANLINK:
++      WriteURLToClipboard(davidium::clean_link::StripForCopyOrShare(
++                              params_.unfiltered_link_url),
++                          id);
++      break;
++
+     case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST: {
+       ReadingListModel* model =
+           ReadingListModelFactory::GetForBrowserContext(browser_context_);
+diff --git a/chrome/browser/ui/views/omnibox/BUILD.gn b/chrome/browser/ui/views/omnibox/BUILD.gn
+--- a/chrome/browser/ui/views/omnibox/BUILD.gn
++++ b/chrome/browser/ui/views/omnibox/BUILD.gn
+@@ -127,6 +127,7 @@ source_set("impl") {
+     "//chrome/app/vector_icons",
+     "//chrome/browser:file_select_helper",
+     "//chrome/browser/autocomplete:aim_eligibility_service",
++    "//chrome/browser/davidium/clean_link",
+     "//chrome/browser/external_protocol",
+     "//chrome/browser/glic",
+     "//chrome/browser/history_clusters",
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.cc b/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.cc
+--- a/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.cc
+@@ -4,15 +4,18 @@
+ 
+ #include "chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h"
+ 
++#include <optional>
+ #include <utility>
+ 
+ #include "base/check.h"
+ #include "base/feature_list.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/command_updater.h"
++#include "chrome/browser/davidium/clean_link/strip_on_share.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search_engines/ai_mode_button_service_factory.h"
+ #include "chrome/browser/send_tab_to_self/send_tab_to_self_util.h"
+@@ -37,6 +40,8 @@
+ #include "content/public/browser/render_widget_host_view.h"
+ #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+ #include "ui/base/clipboard/clipboard.h"
++#include "ui/base/clipboard/clipboard_buffer.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gfx/text_elider.h"
+@@ -191,6 +196,10 @@ std::u16string OmniboxContextMenuMixinBase::HandleGetLabelForCommandId(
+   return l10n_util::GetStringFUTF16(IDS_PASTE_AND_GO, url);
+ }
+ 
++GURL OmniboxContextMenuMixinBase::GetSelectedUrlForContextMenu() const {
++  return GURL();
++}
++
+ bool OmniboxContextMenuMixinBase::HandleIsCommandIdEnabled(
+     int command_id) const {
+   if (text_services_context_menu_ &&
+@@ -243,6 +252,12 @@ bool OmniboxContextMenuMixinBase::HandleIsCommandIdEnabled(
+     return controller_->edit_model()->CanPasteAndGo(clipboard_text_for_menu_);
+   }
+ 
++  // davidium: only enabled when a known tracking parameter can be removed.
++  if (command_id == IDC_OMNIBOX_COPY_CLEAN_LINK) {
++    return davidium::clean_link::CanStripForShare(
++        GetSelectedUrlForContextMenu());
++  }
++
+   // These menu items are only shown when they are valid.
+   if (command_id == IDC_SHOW_FULL_URLS ||
+       command_id == IDC_SHOW_GOOGLE_LENS_SHORTCUT ||
+@@ -280,6 +295,18 @@ bool OmniboxContextMenuMixinBase::HandleExecuteCommand(int command_id,
+               weak_ptr_factory_.GetWeakPtr()));
+       return true;
+ 
++    // davidium: Tor Browser's "Copy Clean Link" (UrlbarInput.mjs
++    // _initStripOnShare()). Copies the URL without the tracking parameters.
++    case IDC_OMNIBOX_COPY_CLEAN_LINK: {
++      const GURL url = GetSelectedUrlForContextMenu();
++      if (url.is_valid()) {
++        ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
++        writer.WriteText(base::UTF8ToUTF16(
++            davidium::clean_link::StripForCopyOrShare(url).spec()));
++      }
++      return true;
++    }
++
+     case IDC_EDIT_SEARCH_ENGINES:
+     case IDC_SHOW_FULL_URLS:
+     case IDC_SHOW_GOOGLE_LENS_SHORTCUT:
+@@ -414,6 +441,19 @@ void OmniboxContextMenuMixinBase::AddOmniboxSpecificItems(
+     ui::SimpleMenuModel* menu_contents) {
+   MaybeAddSendTabToSelfItem(menu_contents);
+ 
++  // davidium: "Copy Clean Link" right after "Copy", like Firefox's URL bar.
++  if (davidium::clean_link::IsCleanLinkCandidate(
++          GetSelectedUrlForContextMenu())) {
++    const std::optional<size_t> copy_position =
++        menu_contents->GetIndexOfCommandId(
++            std::to_underlying(ui::TouchEditable::MenuCommands::kCopy));
++    if (copy_position.has_value()) {
++      menu_contents->InsertItemWithStringIdAt(copy_position.value() + 1,
++                                              IDC_OMNIBOX_COPY_CLEAN_LINK,
++                                              IDS_OMNIBOX_COPY_CLEAN_LINK);
++    }
++  }
++
+   const std::optional<size_t> paste_position =
+       menu_contents->GetIndexOfCommandId(
+           std::to_underlying(ui::TouchEditable::MenuCommands::kPaste));
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h b/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h
+--- a/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h
++++ b/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/views/controls/textfield/textfield.h"
++#include "url/gurl.h"
+ 
+ class LocationBar;
+ class OmniboxController;
+@@ -108,6 +109,12 @@ class OmniboxContextMenuMixinBase {
+   // enabled in context menu.
+   virtual bool IsContextMenuTextEditingCommandEnabled(int command_id) const = 0;
+ 
++  // davidium: the URL that the selected text of the omnibox stands for, which
++  // "Copy Clean Link" strips tracking parameters from (Tor Browser:
++  // UrlbarInput.mjs _initStripOnShare()). Empty if the selection is not a URL.
++  // Omniboxes that do not override it get no "Copy Clean Link" item.
++  virtual GURL GetSelectedUrlForContextMenu() const;
++
+  private:
+   void OnGotClipboardText(base::OnceClosure closure, std::u16string text);
+ 
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+@@ -877,6 +877,25 @@ bool OmniboxViewViews::IsContextMenuTextEditingCommandEnabled(
+   return Textfield::IsCommandIdEnabled(command_id);
+ }
+ 
++GURL OmniboxViewViews::GetSelectedUrlForContextMenu() const {
++  // davidium: the same decision that copying the selection makes (see
++  // OnBeforeCutOrCopy()): the URL if the selection stands for one, which is
++  // the URL of the page if the whole text is selected.
++  std::u16string text(GetSelectedText());
++  if (text.empty()) {
++    return GURL();
++  }
++  GURL url;
++  bool write_url = false;
++  // AdjustTextForCopy() is not const although it does not change the model for
++  // this use; this object is never const itself.
++  const_cast<OmniboxViewViews*>(this)
++      ->controller()
++      ->edit_model()
++      ->AdjustTextForCopy(GetSelectedRange().GetMin(), &text, &url, &write_url);
++  return write_url ? url : GURL();
++}
++
+ void OmniboxViewViews::UpdateSchemeStyle(const gfx::Range& range) {
+   CHECK(range.IsValid(), base::NotFatalUntil::M162);
+   CHECK(!controller()->edit_model()->user_input_in_progress(),
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.h b/chrome/browser/ui/views/omnibox/omnibox_view_views.h
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.h
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.h
+@@ -208,6 +208,7 @@ class OmniboxViewViews
+   bool IsContextMenuForReadOnlyOmnibox() const override;
+   const gfx::FontList& FontListForContextMenu() const override;
+   bool IsContextMenuTextEditingCommandEnabled(int command_id) const override;
++  GURL GetSelectedUrlForContextMenu() const override;
+ 
+  protected:
+   // OmniboxView:

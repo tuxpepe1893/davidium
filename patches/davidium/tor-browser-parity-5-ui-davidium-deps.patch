@@ -1,0 +1,24 @@
+# Add the BUILD.gn deps that new_identity.cc includes through (chrome/browser:core, profiles/keep_alive, extensions/browser, extensions/common) so gn check //chrome/browser/ui/davidium:* passes.
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+--- a/chrome/browser/ui/davidium/BUILD.gn
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -16,15 +16,19 @@ source_set("davidium") {
+     "//base",
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_process",
++    "//chrome/browser:core",
+     "//chrome/browser/browsing_data:constants",
+     "//chrome/browser/lifetime",
+     "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/ui:browser_commands",
+     "//chrome/browser/ui:simple_message_box_headers",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/keep_alive_registry",
+     "//content/public/browser",
++    "//extensions/browser",
++    "//extensions/common",
+     "//services/network/public/mojom",
+     "//ui/base",
+     "//url",
