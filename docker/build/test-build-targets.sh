@@ -66,6 +66,8 @@ mkdir -p "$tmp/dist"
   export DAVIDIUM_SOURCE_ONLY=1 TARGET_CPU=arm64 WORK="$tmp/work" REPO="$HERE/../.." DAVIDIUM_SOURCE_COMMIT=0123456789abcdef0123456789abcdef01234567
   # shellcheck disable=SC1090
   source "$BUILD"
+  # write_build_info (from the sourced build script) reads DIST.
+  # shellcheck disable=SC2034
   DIST="$tmp/dist"
   write_build_info
 )

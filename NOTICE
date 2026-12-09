@@ -53,19 +53,20 @@ None of the licenses below gives a right to use a project's name or logo.
    listed in sections 4 to 7. Original copyright headers stay in the files.
  - The browser binary built from patches/series (the executable, and the
    Docker image, Flatpak or archive that contains it): GPL-3.0 as a whole.
-   Four patches in the series come from Bromite and are licensed
-   GPL-3.0 only (section 4.6). A program built from GPL-3.0 code is a work
-   based on that code. davidium therefore conveys the browser binary under
-   the terms of the GNU General Public License version 3 (LICENSES/GPL-3.0.txt),
-   as GPL-3.0 section 5(c) provides. This gives every recipient the GPL's
+   Four patches in the series come from Bromite and are licensed GPL-3.0
+   only (section 4.6). A program built from GPL-3.0 code is a work based on
+   that code. davidium therefore conveys the browser binary under the terms
+   of the GNU General Public License version 3 (LICENSES/GPL-3.0.txt), as
+   GPL-3.0 section 5(c) provides. This gives every recipient the GPL's
    rights: to receive the complete corresponding source (section 3 below),
    to modify the program, and to pass it on under the same license. It does
-   not change the license of the parts: the Chromium source, third-party
-   code inside it (listed at chrome://credits in a built browser) and davidium's
-   own files keep their licenses, and a BSD-3-Clause file taken out of this
-   repository stays BSD-3-Clause. If you remove the four Bromite patches
-   from patches/series and rebuild, the browser no longer contains
-   Bromite's code, and this paragraph does not apply to that build.
+   not change the license of the parts: the Chromium source, the
+   third-party code inside it (listed at chrome://credits in a built
+   browser) and davidium's own files keep their licenses, and a
+   BSD-3-Clause file taken out of this repository stays BSD-3-Clause. If you
+   remove the four Bromite patches from patches/series and rebuild, the
+   browser no longer contains Bromite's code, and this paragraph does not
+   apply to that build.
  - Bundled programs that run as separate processes or separate extensions
    keep their own licenses (section 6): Tor (BSD-3-Clause, or GPL when built
    with --enable-gpl, as in the Flatpak and in Ubuntu's package), NoScript
@@ -103,15 +104,17 @@ one binary is:
     address for each (NoScript, uBlock Origin Lite, Tor, libevent, zypak,
     fonts).
 
-The davidium Authors keep (a) and (b) available at the same place as the
-binaries: the tag in this repository stays public for as long as a binary
-built from it is offered. This is how GPL-3.0 section 6(d) is met. In
-addition, as a written offer under GPL-3.0 section 6(b): for three years
-from the date of each release, and for as long as that release is supported,
-anyone who has a davidium binary can ask for the complete corresponding
-source of it, on a physical medium or by download, for no more than the cost
-of doing so. Ask by opening an issue at
-https://github.com/tuxpepe1893/davidium/issues, naming the release.
+The davidium Authors keep (a) available at the same place as the binaries:
+the tag in this repository stays public for as long as a binary built from
+it is offered. This is how GPL-3.0 section 6(d) is met. (b) is hosted by
+Google; if it ever stops being available there, the davidium Authors will
+provide a copy of the archive on request. In addition, as a written offer
+under GPL-3.0 section 6(b): for at least three years from the date of each
+release, and for as long as that release is supported, anyone who has a
+davidium binary can ask for the complete corresponding source of it, on a
+physical medium or by download, for no more than the cost of doing so. Ask
+by opening an issue at https://github.com/tuxpepe1893/davidium/issues,
+naming the release.
 
 The license texts that must accompany the binary are in LICENSES/ (the GPL
 text is LICENSES/GPL-3.0.txt). A browser built from this repository also
@@ -127,30 +130,30 @@ lists the licenses of Chromium's third-party code at chrome://credits.
    Text: LICENSES/BSD-3-Clause-Chromium.txt, the LICENSE file of the source
    archive.
    This repository holds patches to Chromium's source, not the source. The
-   source archive carries more than 150 third-party components under their
-   own licenses (BSD, MIT, Apache-2.0, MPL-2.0, LGPL, ISC, and others). Their
+   source archive carries many third-party components under their own
+   licenses (BSD, MIT, Apache-2.0, MPL-2.0, LGPL, ISC and others). Their
    notices are in the archive's third_party directories and are collected
-   by the browser at chrome://credits. Chromium's V8 (BSD-3-Clause,
-   Copyright 2014 the V8 project authors) is part of it. The built browser
-   also contains, in chrome://credits, the code that makes the sandbox,
-   SwiftShader and ICU data, each under the license listed there.
-   Pages of the browser still say "Chromium" and "The Chromium Authors" where
-   the source does; that copyright line is kept.
+   by the browser at chrome://credits. V8 is one of them (BSD-3-Clause,
+   Copyright 2014 the V8 project authors). Pages of the browser still say
+   "Chromium" and "The Chromium Authors" where the source does; that
+   copyright line is kept.
 
 4.2 ungoogled-chromium
    https://github.com/ungoogled-software/ungoogled-chromium
    License: BSD-3-Clause. Copyright (c) 2015-2026, The ungoogled-chromium
    Authors. Text: LICENSES/BSD-3-Clause-ungoogled-chromium.txt (the upstream
-   LICENSE file, which is also the first two paragraphs of LICENSE here).
-   davidium started from ungoogled-chromium 158.0.8127.107-1 (revision.txt
-   holds the revision number). What was taken: patches/core/ungoogled-chromium,
-   patches/extra/ungoogled-chromium and patches/series; patches/upstream-fixes
-   (section 4.7); the lists and settings (pruning.list, domain_regex.list,
-   domain_substitution.list, downloads.ini, flags.gn, chromium_version.txt,
-   revision.txt); the tooling in utils/ and devutils/ and its tests; and text,
-   documentation and CI files that came from the project (parts of README.md,
-   SUPPORT.md, docs/, .github/ issue templates and workflows). Files that are
-   changed from upstream keep the upstream header and add davidium's.
+   LICENSE file; LICENSE here is the same text with davidium's copyright
+   line added). davidium started from ungoogled-chromium 158.0.8127.107-1
+   (revision.txt holds the revision number). What was taken:
+   patches/core/ungoogled-chromium, patches/extra/ungoogled-chromium and
+   patches/series; patches/upstream-fixes (section 4.7); the lists and
+   settings (pruning.list, domain_regex.list, domain_substitution.list,
+   downloads.ini, flags.gn, chromium_version.txt, revision.txt); the tooling
+   in utils/ and devutils/ and its tests; and the text, documentation and CI
+   files that came from the project (parts of README.md, SUPPORT.md, docs/,
+   and the issue templates and workflows in .github/), where they are still
+   present. Files that are changed from upstream keep the upstream header
+   and add davidium's.
    Some ungoogled-chromium patches say that they are based on patches of
    Inox or Iridium (for example core/ungoogled-chromium/
    block-trk-and-subdomains.patch is based on an Iridium patch, and
@@ -209,12 +212,13 @@ lists the licenses of Chromium's third-party code at chrome://credits.
    patches/upstream-fixes/wasm-interpreter-sharedfunctioninfo.patch and
    patches/upstream-fixes/wasm-interpreter-trustedcast-raw.patch are
    Chromium and V8 changes by Gyuyoung Kim <gyuyoung@igalia.com> (Igalia),
-   from https://chromium-review.googlesource.com/c/v8/v8/+/8667480 and its
-   sibling (the Change-Id and Reviewed-on lines are kept in the headers).
+   from https://chromium-review.googlesource.com/c/v8/v8/+/8667480 and
+   https://chromium-review.googlesource.com/c/v8/v8/+/8641289 (the Change-Id
+   and Reviewed-on lines are kept in the headers).
    License: BSD-3-Clause, the V8 and Chromium license (Copyright The V8
    project authors, The Chromium Authors). The third patch there,
-   missing-dependencies.patch, has no header; it was written by the
-   ungoogled-chromium maintainers.
+   missing-dependencies.patch, has no header and no recorded author; it is a
+   build fix that ungoogled-chromium's series also carries.
 
 4.8 python-unidiff (devutils/third_party/unidiff)
    https://github.com/matiasb/python-unidiff, version 0.5.5.
@@ -251,10 +255,12 @@ lists the licenses of Chromium's third-party code at chrome://credits.
    or Chromium's trademarks or logo.
 
 4.12 Docker's default seccomp profile (docker/runtime/seccomp.json)
-   docker/runtime/seccomp.json is Docker's default seccomp profile with the
-   changes the browser's sandbox needs (user namespaces and the calls that
-   go with them). The profile is https://github.com/moby/profiles
-   (seccomp/default.json), earlier part of https://github.com/moby/moby.
+   docker/runtime/seccomp.json is Docker's default seccomp profile
+   (https://github.com/moby/profiles, seccomp/default.json, earlier part of
+   https://github.com/moby/moby) plus two entries the browser's sandbox
+   needs: clone with namespace flags and unshare(CLONE_NEWUSER). Both are
+   marked "davidium:" in their "comment" fields. Compared with the profile
+   on the main branch on 2026-12-09, these are the only differences.
    License: Apache-2.0. Copyright 2013-2018 Docker, Inc. and the Moby
    contributors (Moby's NOTICE says "Docker, Copyright 2012-2017 Docker,
    Inc."; its LICENSE appendix says 2013-2018). Text: LICENSES/Apache-2.0.txt.
@@ -268,10 +274,11 @@ lists the licenses of Chromium's third-party code at chrome://credits.
 
    Tor Browser 16.0 (Firefox ESR 153), branch tor-browser-153.9.0esr-16.0-1
    https://gitlab.torproject.org/tpo/applications/tor-browser
-   License: Mozilla Public License 2.0 (the branch's toolkit/content/license.html
-   gives MPL-2.0 for the code base). Copyright The Tor Project, Mozilla and
-   contributors. Text: LICENSES/MPL-2.0.txt. Firefox and Mozilla are
-   trademarks of the Mozilla Foundation.
+   License: Mozilla Public License 2.0 (the branch's
+   toolkit/content/license.html gives MPL-2.0 for the code base).
+   Copyright The Tor Project, Mozilla and contributors.
+   Text: LICENSES/MPL-2.0.txt. Firefox and Mozilla are trademarks of the
+   Mozilla Foundation.
 
    davidium makes Chromium behave like Tor Browser. The patches in
    patches/davidium re-implement Tor Browser's behaviour in Chromium's C++
@@ -286,8 +293,7 @@ lists the licenses of Chromium's third-party code at chrome://credits.
      browser/app/profile/000-tor-browser.js, 001-base-profile.js, firefox.js
      toolkit/components/securitylevel/SecurityLevel.sys.mjs
      toolkit/components/resistfingerprinting/ (RFPTargets.inc,
-       nsRFPService.cpp, RFPHelper.sys.mjs, and the canvas placeholder
-       generator, GeneratePlaceholderCanvasData.h)
+       nsRFPService.cpp, RFPHelper.sys.mjs)
      toolkit/components/tor-launcher/ (TorDomainIsolator.sys.mjs,
        TorProvider.sys.mjs, TorProcess.sys.mjs, TorLauncherUtil.sys.mjs,
        TorControlPort.sys.mjs, TorParsers)
@@ -295,7 +301,9 @@ lists the licenses of Chromium's third-party code at chrome://credits.
      dom/base/ (nsScreen.cpp, Navigator.cpp, nsGlobalWindowOuter.cpp,
        nsGlobalWindowInner.cpp, Document.cpp, nsContentUtils.cpp,
        nsIGlobalObject.cpp), dom/workers/RuntimeService.cpp,
-       dom/canvas/ (ClientWebGLContext.cpp, WebGLContext*.cpp, CanvasUtils.cpp),
+       dom/canvas/ (ClientWebGLContext.cpp, WebGLContext*.cpp,
+       CanvasUtils.cpp, and GeneratePlaceholderCanvasData.h for the
+       canvas placeholder),
        dom/media/webspeech (SpeechSynthesis.cpp, nsSpeechTask.cpp),
        layout/style/nsMediaFeatures.cpp, xpfe/appshell/AppWindow.cpp,
        toolkit/components/windowwatcher/nsWindowWatcher.cpp
@@ -309,10 +317,6 @@ lists the licenses of Chromium's third-party code at chrome://credits.
    Add a header that names the file and its license to any future file that
    is a translation of Tor Browser code.
 
-   The NoScript patch of section 6.2 copies the security-level capability
-   tables from SecurityLevel.sys.mjs on purpose; it is part of that
-   section.
-
 
 6. Components bundled into builds
 =================================
@@ -323,9 +327,10 @@ separate program or extension under its own license, and its license files
 ship with it.
 
 6.1 Tor
-   https://www.torproject.org/ , source https://gitlab.torproject.org/tpo/core/tor
-   and https://dist.torproject.org/ . Copyright (c) 2001-2004 Roger Dingledine;
-   2004-2006 Roger Dingledine, Nick Mathewson; 2007-2019 The Tor Project, Inc.
+   https://www.torproject.org/ , source
+   https://gitlab.torproject.org/tpo/core/tor and https://dist.torproject.org/
+   Copyright (c) 2001-2004 Roger Dingledine; 2004-2006 Roger Dingledine,
+   Nick Mathewson; 2007-2019 The Tor Project, Inc.
    License: BSD-3-Clause. Text: LICENSES/BSD-3-Clause-Tor.txt, the LICENSE
    file of tor-0.4.9.18.tar.gz (it also lists the third-party terms in
    Tor's source: strlcpy and strlcat, tor_queue.h, csiphash, trunnel,
@@ -347,13 +352,14 @@ ship with it.
       is GPL (the browser starts it as a separate program). Its source is
       that archive. It links libevent 2.1.13-stable, which the manifest
       builds (BSD-3-Clause; https://libevent.org/; text in
-      LICENSES/BSD-3-Clause-libevent.txt, with the arc4random (ISC-style) and
-      libutp (MIT) parts it names), and OpenSSL 3.x (Apache-2.0,
-      LICENSES/Apache-2.0.txt), zlib (LICENSES/Zlib.txt), xz's liblzma
-      (0BSD or public domain, LICENSES/0BSD-xz.txt) and zstd (BSD-3-Clause,
-      LICENSES/BSD-3-Clause-zstd.txt) from the Freedesktop runtime, with
-      their own license files in the runtime. The Flatpak installs Tor's
-      LICENSE as /app/share/licenses/io.github.tuxpepe1893.Davidium/tor-LICENSE.txt.
+      LICENSES/BSD-3-Clause-libevent.txt, with the OpenBSD-license arc4random
+      and MIT-license libutp parts it names), and OpenSSL (Apache-2.0 from
+      version 3.0 on, LICENSES/Apache-2.0.txt), zlib (LICENSES/Zlib.txt),
+      xz's liblzma (0BSD or public domain, LICENSES/0BSD-xz.txt) and zstd
+      (BSD-3-Clause, LICENSES/BSD-3-Clause-zstd.txt) from the Freedesktop
+      runtime, with their own license files in the runtime. The Flatpak installs Tor's
+      LICENSE as /app/share/licenses/io.github.tuxpepe1893.Davidium/
+      tor-LICENSE.txt.
     - Docker image: the Ubuntu package "tor" (0.4.9.11-0ubuntu0.24.04.1 when
       this was checked on 2026-12-09), with tor-geoipdb. Its license is
       in /usr/share/doc/tor/copyright inside the image. That file says the
@@ -370,9 +376,9 @@ ship with it.
       Toolkit (http://www.openssl.org/)". The texts are in
       LICENSES/BSD-3-Clause-libevent.txt, LICENSES/Apache-2.0.txt and
       LICENSES/BSD-3-Clause-Tor.txt.
-   The geoip and geoip6 files (tor/geoip, tor/geoip6 next to the browser; src/config/geoip
-   and geoip6 in Tor's source, /usr/share/tor in Ubuntu's tor-geoipdb) are
-   the IPFire Location database (https://location.ipfire.org/) converted by
+   The geoip and geoip6 files (tor/geoip and tor/geoip6 next to the browser;
+   src/config/geoip and geoip6 in Tor's source, /usr/share/tor in Ubuntu's
+   tor-geoipdb) are the IPFire Location database (https://location.ipfire.org/) converted by
    Tor's geoip-db-tool, unmodified. License: CC BY-SA 4.0, Copyright IPFire
    Project (their headers say "Vendor: IPFire Project, License: CC BY-SA
    4.0"). Text: LICENSES/CC-BY-SA-4.0.txt. The credit is the header in each
@@ -383,14 +389,14 @@ ship with it.
 6.2 NoScript 13.6.40
    https://github.com/hackademix/noscript , source at the tag 13.6.40
    (commit 3935fedf979f91cbabeba6ad7ecda727a1c2af26). The build downloads
-   the release asset noscript-13.6.40-chrome.zip, built from that tag by its
-   author, and checks its SHA-256 (docker/components.env).
+   the release asset noscript-13.6.40-chrome.zip of that tag and checks its
+   SHA-256 (docker/components.env).
    License: GPL-3.0-or-later. Copyright (C) 2005-2026 Giorgio Maone
    <https://maone.net> (its COPYRIGHT file). Text: LICENSES/GPL-3.0.txt; the
    extension also ships LICENSE and COPYRIGHT. Its lib/ folders hold other
    projects' libraries with their own notices (SPDX .license files for
-   flextabs, MIT, mdmoreau, and he, MIT, Mathias Bynens; Mozilla's
-   webextension-polyfill, MPL-2.0, and others); they stay with the extension.
+   flextabs, MIT, mdmoreau, and he, MIT, Mathias Bynens, and other
+   libraries with notices of their own); they stay with the extension.
    Modified by davidium: docker/components/patches/
    noscript-davidium-security-level.patch (GPL-3.0-or-later; first written
    2026-11-05, changed 2026-12-09; the dates are those of the Git history
@@ -421,25 +427,27 @@ ship with it.
    lists. The 56 rulesets and their home pages are in rulesets/
    ruleset-details.json inside the extension. They include uBlock filters
    and uAssets (https://github.com/uBlockOrigin/uAssets, GPL-3.0),
-   EasyList and EasyPrivacy (https://easylist.to/, dual licensed GPL-3.0-or-later
-   or CC BY-SA 3.0-or-later, as https://easylist.to/pages/licence.html says),
+   EasyList and EasyPrivacy (https://easylist.to/, dual licensed
+   GPL-3.0-or-later or CC BY-SA 3.0-or-later, as
+   https://easylist.to/pages/licence.html says),
    Peter Lowe's list (https://pgl.yoyo.org/adservers/), the AdGuard filters
    (https://github.com/AdguardTeam/AdguardFilters, GPL-3.0), the URLhaus
-   malware filter (https://gitlab.com/malware-filter/urlhaus-filter) and some
-   40 regional lists with their own maintainers (EasyList Germany, Italy,
+   malware filter (https://gitlab.com/malware-filter/urlhaus-filter) and 38
+   regional lists with their own maintainers (EasyList Germany, Italy,
    Spanish and others, RU AdList, ABPindo and so on). Each remains under its
    maintainers' license; the rest of those licenses were not individually
    checked, and the list in ruleset-details.json is the record of which
-   lists are used. davidium enables all of them by default.
-   Modified by davidium: docker/components/patches/ubol-complete-filtering.patch
-   (GPL-3.0; first written 2026-11-05, changed 2026-12-09 by the Git
+   lists are used. davidium turns the stock rulesets on by default.
+   Modified by davidium:
+   docker/components/patches/ubol-complete-filtering.patch (GPL-3.0; first written 2026-11-05, changed 2026-12-09 by the Git
    history), applied to js/mode-manager.js and js/ruleset-manager.js: it makes
    complete filtering the default mode and turns on every stock ruleset.
 
 6.4 Flatpak: other components (flatpak/io.github.tuxpepe1893.Davidium.yml)
    - zypak v2025.09 (https://github.com/refi64/zypak), built from source.
      License: BSD-3-Clause. Copyright 2019 Endless Mobile, Inc.; portions
-     copyright 2015 The Chromium Authors. Text: LICENSES/BSD-3-Clause-zypak.txt.
+     copyright 2015 The Chromium Authors.
+     Text: LICENSES/BSD-3-Clause-zypak.txt.
    - Fonts: the font set Tor Browser 16.0 bundles on Linux, downloaded with
      pinned hashes and installed unmodified in /app/share/fonts/davidium
      (flatpak/fonts/, flatpak/tools/gen-noto-sources.py). Every file's own
@@ -449,7 +457,8 @@ ship with it.
        Noto fonts, 124 families of https://github.com/notofonts/
        notofonts.github.io (release noto-monthly-release-2026.02.01,
        commit 0dd6225462349adf863bf50d1a69ead98342e14d): Copyright
-       2022-2025 The Noto Project Authors (https://github.com/notofonts/<script>)
+       2022-2025 The Noto Project Authors
+       (https://github.com/notofonts/<script>)
        Arimo 1.33: Copyright 2020 The Arimo Project Authors
        (https://github.com/googlefonts/arimo)
        Cousine and Tinos: Copyright 2010 Google Inc.
@@ -503,4 +512,86 @@ The texts were downloaded on 2026-12-09 from the sources below; none was
 written from memory. The SHA-256 of each file is given so that it can be
 checked.
 
-@@TABLE@@
+   LICENSES/GPL-3.0.txt
+       https://www.gnu.org/licenses/gpl-3.0.txt (same text as the LICENSE of
+       bromite/bromite)
+       sha256 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+
+   LICENSES/LGPL-3.0.txt
+       https://www.gnu.org/licenses/lgpl-3.0.txt (same text as
+       src/ext/equix/LICENSE in Tor's tag tor-0.4.9.18)
+       sha256 e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118
+
+   LICENSES/MPL-2.0.txt
+       https://www.mozilla.org/media/MPL/2.0/index.f75d2927d3c1.txt
+       sha256 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
+
+   LICENSES/Apache-2.0.txt
+       https://www.apache.org/licenses/LICENSE-2.0.txt (same text as the
+       LICENSE of moby/profiles and of OpenSSL 3.5.9, apart from the link in
+       the heading)
+       sha256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+
+   LICENSES/OFL-1.1.txt
+       https://openfontlicense.org/documents/OFL.txt
+       sha256 1d361a8f8e8ce6e68457dcd93fb56e162e6baa3bbb7e7573a290d44399f6b57e
+
+   LICENSES/CC-BY-SA-4.0.txt
+       https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt
+       sha256 28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1cf5
+
+   LICENSES/BSD-3-Clause-Chromium.txt
+       LICENSE of the Chromium 158.0.8127.107 source archive
+       (chromium-158.0.8127.107-lite.tar.xz); same text as the LICENSE of
+       iridium-browser/iridium-browser and resources/branding/LICENSE.chromium
+       sha256 368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b
+
+   LICENSES/BSD-3-Clause-ungoogled-chromium.txt
+       https://raw.githubusercontent.com/ungoogled-software/ungoogled-chromium/master/LICENSE
+       sha256 78bc4abfc3e5606b5b88c3cb9409a3250a7f64cffe704bef0563e11910a29189
+
+   LICENSES/BSD-2-Clause-Inox.txt
+       https://raw.githubusercontent.com/gcarq/inox-patchset/master/LICENSE
+       sha256 6ce13c2235b391873e7d84011a62b869a178befde4d13c74a21230256ecd5448
+
+   LICENSES/BSD-3-Clause-Debian.txt
+       made from
+       https://salsa.debian.org/chromium-team/chromium/-/raw/master/debian/copyright:
+       the copyright lines of "Files: debian/*" and the text of its "License:
+       BSD-3-clause" paragraph, with the deb822 line markers removed
+       sha256 7db5132c8d0f220e4516adf7b1001592507663d9a1e7eed28c2fe7d678157419
+
+   LICENSES/BSD-3-Clause-Tor.txt
+       LICENSE in https://dist.torproject.org/tor-0.4.9.18.tar.gz (same file as
+       https://gitlab.torproject.org/tpo/core/tor/-/raw/tor-0.4.9.18/LICENSE)
+       sha256 5dc29ea302cc75db6db4a7c88d7b5d4638b4e0f5f1d2e6d21ce71f707470b766
+
+   LICENSES/BSD-3-Clause-libevent.txt
+       https://raw.githubusercontent.com/libevent/libevent/release-2.1.13-stable/LICENSE
+       sha256 ff02effc9b331edcdac387d198691bfa3e575e7d244ad10cb826aa51ef085670
+
+   LICENSES/BSD-3-Clause-zypak.txt
+       https://raw.githubusercontent.com/refi64/zypak/v2025.09/LICENSE
+       sha256 db87e67f94ffffed1513469f065d0ca51afdca3ab94fc8455cc779a38cf707db
+
+   LICENSES/BSD-3-Clause-zstd.txt
+       https://raw.githubusercontent.com/facebook/zstd/dev/LICENSE
+       sha256 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8
+
+   LICENSES/0BSD-xz.txt
+       https://raw.githubusercontent.com/tukaani-project/xz/master/COPYING.0BSD
+       sha256 0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1
+
+   LICENSES/Zlib.txt
+       https://raw.githubusercontent.com/madler/zlib/master/LICENSE (the
+       current text; the terms are the same in every zlib version, only the
+       years differ)
+       sha256 e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2
+
+   LICENSES/MIT-python-unidiff.txt
+       https://raw.githubusercontent.com/matiasb/python-unidiff/master/LICENSE
+       sha256 437d5375ab9e5630f217061eafe8a7bc30cebfe791bdd77df5ffea5c844ff0cf
+
+   LICENSES/MIT-schema.txt
+       https://raw.githubusercontent.com/keleshev/schema/master/LICENSE-MIT
+       sha256 f4360ca8f779e6a673cd2882f73419bc2c5f74184fd9db91d2e86a368cc04e0b
