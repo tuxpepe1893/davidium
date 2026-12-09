@@ -117,3 +117,4 @@ davidium/no-tor-mode.patch
 davidium/defaults-https-google.patch
 davidium/settings-tor-ui.patch
 davidium/branding-use-app-icns.patch
+davidium/feature-hooks.patch

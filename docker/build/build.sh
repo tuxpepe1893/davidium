@@ -400,8 +400,8 @@ TSC_SHA256=848c8198d586273d0cd6f21c66d52510c27bdecd03954d9acc5a0c95894a0a71
 
 # libclang with Python bindings, used by V8's code generators
 # (third_party/llvm-libclang in DEPS).
-LIBCLANG_OBJECT='Linux_x64/rust-libclang-1edd55dcfcd573872c727fa3e086369a71661ee0-1125-llvmorg-24-init-7747-g62397f8b.tar.xz'
-LIBCLANG_SHA256=1472e8a5cfc4959f94ff18aa5ec864b07991d877995a563eeb4176e344a7fa59
+LIBCLANG_OBJECT='Linux_x64/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz'
+LIBCLANG_SHA256=505dfa0b8c6c7abb332437c83e1ba169595e53aa8eef8f0aa1ea7adce4576835
 
 step_prebuilts() {
   cd "$SRC"
