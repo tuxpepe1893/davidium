@@ -93,6 +93,7 @@ davidium is built on the work of many people and projects. [NOTICE](NOTICE) has 
 * [The Chromium Project](https://www.chromium.org/)
 * [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium), the base of this patch set and its tooling
 * [The Tor Project](https://www.torproject.org/): Tor, and Tor Browser, whose behaviour davidium follows (no Tor Browser source file is copied; a key table and a few interface strings are, see [NOTICE](NOTICE), section 5)
+* Yawning Angel and The Tor Project (lyrebird and obfs4, with meek), Serene Han, Arlo Breault and The Tor Project (Snowflake), The Tor Project (webtunnel) and [Refraction Networking](https://github.com/refraction-networking) (Conjure), whose pluggable transports the Flatpak and the Docker image bundle (see [NOTICE](NOTICE), section 6.5)
 * [Inox patchset](https://github.com/gcarq/inox-patchset) (Michael Egger), [Iridium Browser](https://iridiumbrowser.de/), [Debian's Chromium package](https://tracker.debian.org/pkg/chromium) (Michael Gilbert and others) and [Bromite](https://github.com/bromite/bromite) (csagan5), whose patches ungoogled-chromium and davidium carry
 * Gyuyoung Kim (Igalia) for the V8 fixes in `patches/upstream-fixes`
 * [NoScript](https://noscript.net/) (Giorgio Maone) and [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (Raymond Hill), and the maintainers of the filter lists it ships (EasyList, uAssets, AdGuard and others)

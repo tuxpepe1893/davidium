@@ -74,8 +74,11 @@ None of the licenses below gives a right to use a project's name or logo.
  - Bundled programs that run as separate processes or separate extensions
    keep their own licenses (section 6): Tor (BSD-3-Clause, or GPL when built
    with --enable-gpl, as in the Flatpak and in the Docker image), NoScript
-   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0). They are shipped
-   alongside the browser and are not parts of one program with it.
+   (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0), and the pluggable
+   transport programs of Tor (lyrebird and conjure-client, BSD, MIT and
+   other licenses, with one LGPL-3.0 library in conjure-client, section
+   6.5). They are shipped alongside the browser and are not parts of one
+   program with it.
 
 
 3. Source code (GPL-3.0 section 6)
@@ -106,7 +109,7 @@ one binary is:
  c. The source of each bundled component, at the version pinned in
     docker/components.env or in the Flatpak manifest: section 6 gives the
     address for each (NoScript, uBlock Origin Lite, Tor, libevent, zypak,
-    fonts).
+    fonts, the pluggable transports).
 
 The davidium Authors keep (a) available at the same place as the binaries:
 the tag in this repository stays public for as long as a binary built from
@@ -253,11 +256,36 @@ bundled components is added by patches/davidium/credits.patch
 
 4.10 Contributor Covenant
    CODE_OF_CONDUCT.md is adapted from the Contributor Covenant, version 2.1,
-   https://www.contributor-covenant.org (Organization for Ethical Source),
-   and the file credits it as the Covenant asks. Its enforcement ladder is
-   inspired by Mozilla's (https://github.com/mozilla/diversity). The license
-   of the Covenant's text was not re-checked when this file was written; the
-   credit and the links in the file are kept as they were.
+   https://www.contributor-covenant.org/version/2/1/code_of_conduct/
+   (Organization for Ethical Source). Its enforcement ladder is inspired by
+   Mozilla's (https://github.com/mozilla/diversity).
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+   https://creativecommons.org/licenses/by/4.0/ . Text:
+   LICENSES/CC-BY-4.0.txt. The license asks for credit, a link to the
+   license and a statement of changes; the Attribution section of
+   CODE_OF_CONDUCT.md gives them and keeps the Covenant's own credit lines.
+   Changes by davidium: the front matter of the source file (the Hugo
+   header with the version and the contact placeholder) is removed, and the
+   enforcement contact paragraph ("[INSERT CONTACT METHOD]") is replaced
+   with davidium's reporting contact. Nothing else differs from
+   content/version/2/1/code_of_conduct.md of
+   https://github.com/EthicalSource/contributor_covenant (compared on
+   2026-12-09, release branch, commit
+   8d00b9180c88cc0ea63ee291c3a10b96d0f05c31; line wrapping apart).
+   How the license was confirmed (2026-12-09). The text of version 2.1 has
+   no license line, and the Covenant's website does not state one for it
+   now. The Covenant's repository did: its README had, from 2018-11-26 to
+   2025-07-21, a License section ("open source and free culture released
+   under the terms of the Creative Commons Attribution 4.0 International
+   public license", pointing to LICENSE.md, which held the CC BY 4.0 legal
+   code), and the file of version 2.1 was added on 2021-07-27, under that
+   statement. Since the redesign of 2025-07-21 the repository's LICENSE.md
+   is the Hippocratic License 3.0, which the site calls the license of its
+   source code, and the new version 3.0 text says it is CC BY-SA 4.0. The
+   version 2.1 text is taken here under CC BY 4.0, the license it was
+   published under. No current statement by the Covenant's authors about
+   version 2.1 was found, so the license rests on that history. The
+   Covenant's authors do not endorse davidium or this file.
 
 4.11 Application icon (resources/branding)
    The icon's three blue ring segments and its palette are copied from
@@ -500,10 +528,47 @@ ship with it.
    extension, such as ui/popup.css, carry "2005-2024" and others "2005-2026",
    and the credits page of patches/davidium/credits.patch quotes the former
    unchanged). Text: LICENSES/GPL-3.0.txt; the
-   extension also ships LICENSE and COPYRIGHT. Its lib/ folders hold other
-   projects' libraries with their own notices (SPDX .license files for
-   flextabs, MIT, mdmoreau, and he, MIT, Mathias Bynens, and other
-   libraries with notices of their own); they stay with the extension.
+   extension also ships LICENSE and COPYRIGHT.
+   Parts of the extension that are other projects' work keep their licenses.
+   The sources named here are NoScript's tag 13.6.40 and its submodule nscl
+   (https://github.com/hackademix/nscl, commit
+   a894acf6e5e0e57cc92d9d5d5e7890251addf657, the one the tag names):
+    - lib/ holds flextabs (MIT, Copyright 2016 mdmoreau) and he (MIT,
+      Copyright 2018 Mathias Bynens), each with an SPDX .license file in the
+      extension.
+    - nscl/lib/ holds three libraries. The zip has neither the .license
+      files nor the comments that their sources in nscl have, so
+      the extension carries no notice for them, and this entry is theirs.
+      Each text below is the upstream project's, taken at the version named.
+      acorn 8.19.0 (https://github.com/acornjs/acorn, tag 8.19.0; the
+      version is in the file). MIT. Copyright (C) 2012-2022 by various
+      contributors, as the LICENSE at that tag says (see its AUTHORS file;
+      nscl's .license file says "2012-2026 Various Authors"). Text:
+      LICENSES/MIT-acorn.txt.
+      punycode.js 1.4.1 (https://github.com/mathiasbynens/punycode.js, tag
+      v1.4.1; the file in the zip says version 1.4.1, and its source in
+      nscl says "mths.be/punycode v1.4.1" and lists fixes backported up to
+      v2.3.1). MIT. Copyright Mathias Bynens
+      <https://mathiasbynens.be/>. Text: LICENSES/MIT-punycode.txt.
+      webextension-polyfill 0.12.0 (https://github.com/mozilla/
+      webextension-polyfill; the header of the file in nscl says v0.12.0,
+      14 May 2024; the zip's copy has its comments removed and no version
+      string). MPL-2.0, LICENSES/MPL-2.0.txt.
+      The upstream LICENSE has no copyright line; nscl's .license file says
+      "Copyright 2021 Mozilla". The source of this file is the URL above;
+      davidium does not change it.
+    - img/ (the icons, ui-*.webp, logo.svg and the vintage logos) is
+      CC-BY-SA-3.0, Copyright 2005-2024 Giorgio Maone, as NoScript's
+      .reuse/dep5 says for src/img/* at the tag 13.6.40. Creative Commons
+      Attribution-ShareAlike 3.0 Unported, text LICENSES/CC-BY-SA-3.0.txt,
+      https://creativecommons.org/licenses/by-sa/3.0/ . davidium does not
+      change these images. The attribution is this entry and NoScript's own
+      files; a change to an image would have to be shared under the same
+      license.
+    - _locales/ (the translations) is GPL-3.0-or-later, Copyright 2005-2024
+      The NoScript translators community <info@noscript.net>, and the
+      JSON files of NoScript are GPL-3.0-or-later, Copyright 2019-2024
+      Giorgio Maone, both per the same .reuse/dep5.
    Modified by davidium: docker/components/patches/
    noscript-davidium-security-level.patch (GPL-3.0-or-later; first written
    2026-11-05, changed 2026-12-09; the dates are those of the Git history
@@ -513,7 +578,10 @@ ship with it.
    tor-browser-153.9.0esr-16.0-1), which the patch's comment names; MPL-2.0
    allows that in a GPL-3.0 patch (section 3.3). The corresponding source of
    the bundled extension is the tag above plus this patch, which is in this
-   repository.
+   repository. The build writes the modification notice and its date, taken
+   from the patch header, into the extension as DAVIDIUM-MODIFICATIONS.txt
+   (docker/components/build_components.py); the extension's own LICENSE and
+   COPYRIGHT files are not changed.
 
 6.3 uBlock Origin Lite 2026.1204.2038
    Release asset https://github.com/uBlockOrigin/uBOL-home/releases/download/
@@ -541,21 +609,172 @@ ship with it.
    be used and modified freely) and flag images from https://flagpedia.net/
    (public domain, as that site says); the license files are in the
    extension, next to the files.
-   Filter-list data: the rulesets are compiled from third-party filter
-   lists. The 56 rulesets and their home pages are in rulesets/
-   ruleset-details.json inside the extension. They include uBlock filters
-   and uAssets (https://github.com/uBlockOrigin/uAssets, GPL-3.0),
-   EasyList and EasyPrivacy (https://easylist.to/, dual licensed
-   GPL-3.0-or-later or CC BY-SA 3.0-or-later, as
-   https://easylist.to/pages/licence.html says),
-   Peter Lowe's list (https://pgl.yoyo.org/adservers/), the AdGuard filters
-   (https://github.com/AdguardTeam/AdguardFilters, GPL-3.0), the URLhaus
-   malware filter (https://gitlab.com/malware-filter/urlhaus-filter) and 38
-   regional lists with their own maintainers (EasyList Germany, Italy,
-   Spanish and others, RU AdList, ABPindo and so on). Each remains under its
-   maintainers' license; the rest of those licenses were not individually
-   checked, and the list in ruleset-details.json is the record of which
-   lists are used. davidium turns the stock rulesets on by default.
+   Filter-list data: the extension ships 56 rulesets, which the uBOL build
+   compiles from third-party filter lists into declarativeNetRequest JSON
+   (rulesets/main/*.json; these files carry no license headers, so this
+   section is their notice). rulesets/ruleset-details.json in the extension
+   has only the id, name and home page of each ruleset. The list URLs are in
+   platform/mv3/rulesets.json of gorhill/uBlock at the commit named above,
+   which has the same 56 ids. The conversion to JSON by the uBOL build is
+   the change made to the lists, for the licenses that ask for changes to be
+   indicated. davidium turns every ruleset on by default.
+   The licenses below were read on 2026-12-09, five days after the build,
+   from the header of each list and from the maintainers' repository or
+   site. Where the header says nothing and only the repository does, that is
+   said. Headers may have changed since the build. Rules that a list copied
+   from other lists were not audited. Rulesets are named by id. "uAssets" is
+   https://ublockorigin.github.io/uAssets/ and AdGuard "filter n" is
+   https://filters.adtidy.org/extension/ublock/filters/n.txt.
+
+   (1) GPL-3.0 (LICENSES/GPL-3.0.txt). The headers point to a LICENSE file
+       that is the GPL version 3 text and give no "or later" grant, so these
+       are taken as version 3 only, the license of the extension itself.
+       - uBlock Origin and uAssets, Raymond Hill and the uAssets
+         contributors (https://github.com/uBlockOrigin/uAssets):
+         ublock-filters (uAssets filters/quick-fixes, unbreak, filters and
+         privacy, and ubol-filters), ublock-badware, ublock-experimental,
+         block-lan, adguard-spyware-url (privacy-removeparam, originally
+         forked from AdGuard's TrackParamFilter, GPL-3.0), and the uAssets
+         files in three mixed rulesets: filters-mobile in adguard-mobile,
+         annoyances-cookies in annoyances-cookies and annoyances-others in
+         annoyances-overlays.
+       - ubol-tests
+         (https://ublockorigin.github.io/uBOL-home/tests/test-filters.txt,
+         Raymond Hill): the file has no license line. It is part of uBO Lite
+         and is taken to be GPL-3.0 like the rest of that project.
+       - AdGuard filters, AdGuard Software Ltd
+         (https://github.com/AdguardTeam/AdguardFilters): filter 11 in
+         adguard-mobile, and chn-0 (224), fra-0 (16), jpn-1 (7), nld-0 (8),
+         spa-1 (9), tur-0 (13) and ukr-0 (23).
+       - ltu-0 (EasyList Lithuania; the header names the GNU GPL 3), kor-1
+         (FilteringDev filterslists-KO), swe-1 (Frellwit's Swedish filter,
+         lassekongo83) and vie-1 (ABPVN, "Copyright: ABPVN"). The repository
+         LICENSE of each is the GPL v3 text.
+
+   (2) GPL-3.0-or-later or CC BY-SA 3.0-or-later, at the user's choice. The
+       EasyList authors and the ABPindo authors license their repositories
+       under both (https://easylist.to/pages/licence.html and the LICENSE of
+       ABPindo/indonesianadblockrules), and ask to be named as "The EasyList
+       authors (https://easylist.to/)" and "The ABPindo authors". davidium
+       takes the GPL option, which fits the extension's GPL-3.0; the CC
+       option is not used.
+       - The EasyList authors (https://easylist.to/): easylist, easyprivacy,
+         annoyances-ai, annoyances-social, annoyances-widgets
+         (easylist-chat), annoyances-others (easylist-annoyances),
+         annoyances-notifications, the easylist-cookies file in
+         annoyances-cookies and the easylist-newsletters file in
+         annoyances-overlays (all from uAssets thirdparties/), deu-0
+         (EasyList Germany) and ita-0 (EasyList Italy).
+       - ind-0 (IndianList), isr-0 (EasyList Hebrew) and spa-0 (EasyList
+         Spanish): their headers point to the same page. The page itself
+         names only EasyList, EasyPrivacy, EasyList Germany and EasyList
+         Italy and says other subscriptions "may be available under other
+         conditions", so for these three the header is the only evidence.
+       - idn-0 (ABPindo).
+
+   (3) Creative Commons.
+       - CC BY-SA 3.0 only (LICENSES/CC-BY-SA-3.0.txt): ara-0 (Liste AR,
+         easylist/listear; header only, the repository has no LICENSE file).
+       - CC BY-SA 4.0 (LICENSES/CC-BY-SA-4.0.txt): cze-0 (EasyList Czech and
+         Slovak, tomasko126 and contributors; header and repository
+         LICENSE), grc-0 (Greek AdBlock Filter, kargig; header and
+         repository LICENSE) and lva-0 (Latvian List; header only).
+       - CC BY 4.0 (LICENSES/CC-BY-4.0.txt): hun-0 (hufilter; header, README
+         and LICENSE). The header also says that using the list means
+         accepting the terms of use; no such terms were found.
+       - CC BY 3.0 (LICENSES/CC-BY-3.0.txt): rus-1 (RU AdList: Counters,
+         easylist/ruadlist; header). The header says it contains fragments
+         of the fanboy list and of EasyPrivacy.
+       - CC BY-NC-SA 4.0 (LICENSES/CC-BY-NC-SA-4.0.txt): pol-0 (the Polish
+         filters of MajkiIT, "Copyright 2026 Certyficate IT"; header and
+         repository LICENSE). See the open questions below.
+       - rus-0 (RU AdList for uBO) is a composite: its file only includes
+         other files. The main advblock.txt says CC BY 3.0 (in Russian, with
+         http://creativecommons.org/licenses/by/3.0/), the included
+         AWRL-non-sync.txt points to the EasyList license in (2), and the
+         other included parts and the repository state no license. The
+         license of the whole is therefore inferred.
+
+   (4) Public domain and permissive licenses.
+       - Unlicense (LICENSES/Unlicense.txt): alb-0 (Adblock List for
+         Albania, AnXh3L0; header only), fin-0 (Adblock List for Finland,
+         finnish-easylist-addition; header and LICENSE) and svn-0 (Slovenian
+         List, betterwebleon; header and LICENSE).
+       - CC0-1.0 (LICENSES/CC0-1.0.txt): est-0 (uBO-et, sander85; header and
+         LICENSE).
+       - urlhaus-full (Malicious URL Blocklist, curben's malware-filter,
+         https://gitlab.com/malware-filter/urlhaus-filter): the README says
+         CC0-1.0 and MIT, and names the abuse.ch URLhaus data as CC0. MIT
+         text with its notice (Copyright 2023 Ming Di Leom):
+         LICENSES/MIT-urlhaus-filter.txt. The README also credits the Tranco
+         list (MIT) and the Cisco Umbrella list, which it uses to leave out
+         popular domains.
+       - MIT, from the repository LICENSE only (the lists have no license
+         line): mkd-0 (Macedonian adBlock Filters, DeepSpaceHarbor;
+         "Copyright (c) 2016", the holder's name is blank in the file;
+         LICENSES/MIT-Macedonian-adBlock-Filters.txt) and rou-1 (Romanian Ad
+         Block List Light, tcptomato; Copyright 2019 ROad Block;
+         LICENSES/MIT-ROad-Block.txt).
+       - Apache-2.0 (LICENSES/Apache-2.0.txt): tha-0 (EasyList Thailand;
+         header and LICENSE).
+       - MPL-2.0 (LICENSES/MPL-2.0.txt): isl-0 (Icelandic ABP List, from
+         Brave's brave/adblock-lists), from the repository LICENSE only. The
+         list says it is forked from https://adblock.gardar.net, whose
+         license was not found.
+       - AGPL-3.0 (LICENSES/AGPL-3.0.txt): irn-0 (PersianBlocker
+         contributors; header and LICENSE). Its network-use term (section
+         13) stays with that part when combined with the GPL.
+
+   (5) Custom licenses.
+       - Dandelicence 1.4 (LICENSES/Dandelicence-1.4.txt,
+         https://github.com/DandelionSprout/Dandelicence): nor-0 (Dandelion
+         Sprouts nordiske filtre; the header names it) and hrv-0 (Dandelion
+         Sprout's Serbo-Croatian filters; from the repository LICENSE.md
+         only), both from https://github.com/DandelionSprout/adfilt. It
+         allows use and redistribution, also commercial, with or without
+         changes. For unchanged or nearly unchanged copies it asks to keep
+         the license text or a link to it, to make them available in at
+         least 100 countries, and not to sell them as standalone paid
+         products in quantities under 500,000. It is not on the OSI or FSF
+         lists.
+       - pol-3 (CERT.PL's Warning List, CERT Polska / NASK-PIB,
+         https://cert.pl/lista-ostrzezen/): no license line in the list. The
+         page says the list may be used by anyone, for any purpose including
+         commercial, without warranty, and that naming the source is not
+         required ("Zasady korzystania z danych"). Redistribution is not
+         mentioned. The name and marks of NASK-PIB and CERT Polska may not
+         be used to suggest a relation with them.
+
+   (6) No license found.
+       - pgl (Peter Lowe's Ad and tracking server list,
+         https://pgl.yoyo.org/adservers/): the list header says only
+         "credits: Peter Lowe"; no license statement is on the list page,
+         the policy page or in a repository (there is none). The page says
+         only "Feel free to combine this list with yours or lists from other
+         sites and put it up on the web, though!", which is not a license
+         grant.
+       - bgr-0 (Bulgarian Adblock list, Alexander Stanev,
+         https://stanev.org/abp/): no license or copyright line in the list
+         or on the site (the footer gives only the years 2007-2026); no
+         repository was found.
+
+   Open questions. davidium has not asked any maintainer for permission and
+       has not changed the build; the owner decides (issue #40).
+       - pol-0 is CC BY-NC-SA 4.0. Its NonCommercial term does not fit the
+         extension's GPL-3.0 (no further restrictions) or free
+         redistribution, and the ruleset is on by default.
+       - ara-0 is CC BY-SA 3.0 only. This version has no one-way
+         compatibility with GPL-3.0 (version 4.0 has). Whether ShareAlike
+         reaches the compiled JSON is not settled.
+       - pgl and bgr-0 have no license, so no permission to redistribute is
+         shown. The CERT Polska terms do not mention redistribution, and the
+         Dandelicence conditions above (hrv-0, nor-0) have not been checked
+         against the GPL.
+       - For the CC BY and CC BY-SA lists (cze-0, grc-0, lva-0, ara-0,
+         hun-0, rus-0, rus-1), this section is the attribution, license
+         notice and statement of changes; the license texts are in
+         LICENSES/.
+
    Modified by davidium: docker/components/patches/
    ubol-complete-filtering.patch (GPL-3.0; first written 2026-11-05, changed
    2026-12-09, the dates of the Git history of that file), applied at build
@@ -627,6 +846,114 @@ ship with it.
      builds them, with their licenses and sources
      (https://github.com/flathub/org.chromium.Chromium.BaseApp,
      https://gitlab.com/freedesktop-sdk/freedesktop-sdk).
+
+6.5 Pluggable transports (tor expert bundle 16.0.4)
+   The Docker image and the Flatpak ship three files of the tor expert
+   bundle of Tor Browser 16.0.4, built by the Tor Project
+   (https://gitlab.torproject.org/tpo/applications/tor-browser-build, tag
+   tbb-16.0.4-build2), unchanged: tor/pluggable_transports/lyrebird,
+   conjure-client and pt_config.json. The bundle is
+   https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/
+   tor-expert-bundle-linux-<arch>-16.0.4.tar.gz, with <arch> x86_64 or
+   aarch64; the SHA-256 sums are in the Dockerfile (stage "tor-build") and in
+   the Flatpak manifest (module tor-pluggable-transports), and the build
+   stops if they differ. The bundle's tor and libraries are not used (tor is
+   built from source, section 6.1). Tor starts the two programs as separate
+   processes (ClientTransportPlugin lines); they are not linked into the
+   browser. Where they are installed: tor/pluggable_transports/ next to
+   tor/tor, that is /app/davidium in the Flatpak and /opt/davidium in the
+   Docker image. Their license collections, which tor-browser-build makes
+   with its go-licenses project, are docs/lyrebird.txt and docs/conjure.txt
+   of the bundle, and are installed as lyrebird-LICENSES.txt and
+   conjure-client-LICENSES.txt, in
+   /app/share/licenses/io.github.tuxpepe1893.Davidium/ (Flatpak) and in
+   /usr/share/doc/davidium/ (Docker image). Each has the license text of
+   every Go module compiled into the program, with the copyright lines and
+   the Apache-2.0 NOTICE files. Versions and licenses below were read from
+   the programs' build information (go version -m) and from those
+   collections on 2026-12-09.
+    a. lyrebird 0.10.0 (the obfs4, meek_lite and webtunnel client, and the
+       Snowflake client, in one program).
+       https://gitlab.torproject.org/tpo/anti-censorship/pluggable-
+       transports/lyrebird, tag 0.10.0 (tor-browser-build projects/lyrebird/
+       config; the Go modules are vendored there, go_vendor_sha256sum
+       e66b311c5fda698dcd9420a42d9c2f1cfc18e0d0ad9090bfb48904c7459534e2).
+       License: BSD-2-Clause. Copyright (c) 2023 The Tor Project; (c)
+       2014-2023 Yawning Angel (the lyrebird LICENSE in the collection).
+       Compiled in, among others: Snowflake v2.15.3 (BSD-3-Clause, Copyright
+       (c) 2016 Serene Han, Arlo Breault; (c) 2019-2020 The Tor Project,
+       Inc), webtunnel v0.0.7 (MIT, Copyright 2022 The Tor Project), goptlib
+       v1.6.0 (CC0-1.0, LICENSES/CC0-1.0.txt), ptutil (BSD-3-Clause), uTLS
+       v1.8.2 (BSD-3-Clause), the AWS SDK for Go v2 and smithy-go
+       (Apache-2.0, with their NOTICE files), Pion WebRTC and related
+       modules (MIT), kcp-go and smux (MIT), golang.org/x modules
+       (BSD-3-Clause) and the other modules of the build information,
+       under BSD-2-Clause, BSD-3-Clause, MIT, Apache-2.0, 0BSD and CC0-1.0.
+       The collection has them all. The licenses named here were read from
+       the texts in the collection, which is the record.
+    b. conjure-client (the Conjure pluggable transport client).
+       https://gitlab.torproject.org/tpo/anti-censorship/pluggable-
+       transports/conjure, commit 14e660f0a64bcbb2b55f01f69c1aafdfd5a6dcfa
+       (tor-browser-build projects/conjure/config; the project has no
+       release tag, and the Go modules are vendored there, sha256
+       d43631d17d8b6f78152bb4341f867bb22ad4444fec5573be1d34dac968202cda).
+       License: BSD-3-Clause. Copyright (c) 2022 The Tor Project, Inc (the
+       conjure/client LICENSE in the collection). Compiled in, among others:
+       Conjure v0.9.1 and gotapdance v1.7.10 (Refraction Networking,
+       Apache-2.0), the Refraction Networking forks of obfs4 v0.1.2
+       (BSD-3-Clause, Copyright (c) 2014 Yawning Angel, with files of The Go
+       Authors) and uTLS v1.6.7 (BSD-3-Clause), Snowflake v2.11.0
+       (BSD-3-Clause), goptlib (CC0-1.0), Pion modules (MIT),
+       cloudflare/circl (BSD-3-Clause), ISC-licensed modules
+       (filippo.io/keygen, go-reuseport), golang.org/x modules and protobuf
+       (BSD-3-Clause), and bsbuffer (LGPL-3.0, below).
+    c. LGPL-3.0 library in conjure-client: github.com/sergeyfrolov/bsbuffer,
+       module version v0.0.0-20180903213811-94e85abb8507, Copyright 2017
+       Sergey Frolov, https://github.com/SergeyFrolov/bsbuffer. License: GNU
+       Lesser General Public License version 3, text LICENSES/LGPL-3.0.txt
+       (which refers to LICENSES/GPL-3.0.txt). Its license file, README and
+       source file (bsbuffer.go) are in conjure-client-LICENSES.txt. The
+       Conjure client code (gotapdance, tapdance/conn_flow.go) imports it,
+       and Go links modules into the executable, so it is linked
+       statically: conjure-client is a combined work of this library and the
+       rest of the program, and this paragraph is the notice that LGPL-3.0
+       section 4 asks for. The texts of LGPL-3.0 and GPL-3.0 are in
+       LICENSES/, which ships with every davidium build (section 3). The
+       corresponding source and the means to relink (section 4(d)(0)) are:
+        - the library: the module above, from
+          https://github.com/SergeyFrolov/bsbuffer (and the Go module
+          proxy), at that version;
+        - the rest of the program (BSD-3-Clause, which allows modifying and
+          relinking it): the Conjure commit of b. with the modules named in
+          its go.mod and go.sum (the same list is in the build information
+          of the binary, go version -m conjure-client).
+       To use a modified library: fetch both; give the library's directory
+       a go.mod file, which the module does not have ("module
+       github.com/sergeyfrolov/bsbuffer" is enough); add a replace line to
+       the Conjure go.mod (go mod edit -replace
+       github.com/sergeyfrolov/bsbuffer=<directory>); run go build
+       ./client; and put the result in place of
+       tor/pluggable_transports/conjure-client. In the Docker image that is
+       /opt/davidium/tor/pluggable_transports/ (or change the stage
+       "tor-build" of the Dockerfile). The Flatpak's /app is read-only, so
+       there build the Flatpak again from flatpak/ with your file.
+       The davidium Authors also provide these sources on request, under the
+       offer in section 3. This procedure was tried on 2026-12-09 with Go
+       1.24.7: the Conjure commit above builds with go build ./client, and
+       with a replace line the build information of the result names the
+       modified library. The binary of the expert bundle itself was built by
+       the Tor Project with Go 1.26.11 and was not rebuilt or compared by
+       davidium.
+    d. pt_config.json is the file projects/tor-expert-bundle/pt_config.json
+       of tor-browser-build at the tag above (the bundle's copy only leaves
+       out the ${pt_extension} placeholder): the transport lines for tor
+       and Tor Browser's built-in bridge lines. It has no license or
+       copyright header. The repository's LICENSE (Copyright (c) 2020, The
+       Tor Project, Inc., BSD-3-Clause, text LICENSES/BSD-3-Clause-
+       tor-browser-build.txt) covers its recipes and tools, and the file is
+       taken to be under it; the Tor Project has not said so for this file
+       alone. davidium does not change it and reads it
+       (patches/davidium/tor-connection.patch, tor_pt_config.cc).
 
 
 7. Other packages in the container image
@@ -771,3 +1098,65 @@ checked.
    LICENSES/MIT-schema.txt
        https://raw.githubusercontent.com/keleshev/schema/master/LICENSE-MIT
        sha256 f4360ca8f779e6a673cd2882f73419bc2c5f74184fd9db91d2e86a368cc04e0b
+
+   LICENSES/CC-BY-4.0.txt
+       https://creativecommons.org/licenses/by/4.0/legalcode.txt
+       sha256 9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411
+
+   LICENSES/CC-BY-SA-3.0.txt
+       https://creativecommons.org/licenses/by-sa/3.0/legalcode.txt
+       sha256 3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f
+
+   LICENSES/CC0-1.0.txt
+       https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt (same
+       text as the COPYING of goptlib in the lyrebird license collection,
+       apart from white space)
+       sha256 a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499
+
+   LICENSES/MIT-acorn.txt
+       https://raw.githubusercontent.com/acornjs/acorn/8.19.0/acorn/LICENSE
+       sha256 76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7
+
+   LICENSES/MIT-punycode.txt
+       https://raw.githubusercontent.com/mathiasbynens/punycode.js/v1.4.1/LICENSE-MIT.txt
+       sha256 483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a
+
+   LICENSES/BSD-3-Clause-tor-browser-build.txt
+       https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/raw/tbb-16.0.4-build2/LICENSE
+       sha256 17422156a0bfefd9591df78a3a41b21b0d23cfbcd731323e39971f96671628a6
+
+   LICENSES/AGPL-3.0.txt
+       https://www.gnu.org/licenses/agpl.txt (same text as the LICENSE of
+       PersianBlocker/PersianBlocker, apart from line breaks in the last
+       section)
+       sha256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0
+
+   LICENSES/Unlicense.txt
+       https://unlicense.org/UNLICENSE (same text as the LICENSE of
+       finnish-easylist-addition and slovenian-list, apart from the link in
+       the last line)
+       sha256 b5065838cbac452dfc855ba6e6e031481ad2c68406f70d21ead9321374653e6c
+
+   LICENSES/CC-BY-3.0.txt
+       https://creativecommons.org/licenses/by/3.0/legalcode.txt
+       sha256 e6bc9e9c474700b708f568bac9e5a8a9bcb2b1dad53442f5ba449fcb848b8e76
+
+   LICENSES/CC-BY-NC-SA-4.0.txt
+       https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt
+       sha256 e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd
+
+   LICENSES/Dandelicence-1.4.txt
+       https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LICENSE.md
+       sha256 1207acfe88e7654c8c9ad91be4523f4560ff8bfe1119e4dff53a0b5cfe9006f6
+
+   LICENSES/MIT-ROad-Block.txt
+       https://raw.githubusercontent.com/tcptomato/ROad-Block/master/LICENSE
+       sha256 695291536491e3707fe2c08cc5d1c61c07bb563e837d27ab3f21ccb2d0ccedbd
+
+   LICENSES/MIT-Macedonian-adBlock-Filters.txt
+       https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/LICENSE
+       sha256 852bcc033a46c62f99fb5ffd43b3241ba2c0c440c6034aa2114505f2c4f03c4a
+
+   LICENSES/MIT-urlhaus-filter.txt
+       https://gitlab.com/malware-filter/urlhaus-filter/-/raw/main/LICENSE
+       sha256 ded212ed5aa1602579095de45a7b6e1b2b6cab386a8b2b70bec5f7124c81238e

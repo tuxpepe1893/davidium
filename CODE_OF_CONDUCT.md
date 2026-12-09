@@ -76,8 +76,11 @@ Community Impact Guidelines were inspired by [Mozilla's code of conduct enforcem
 
 For answers to common questions about this code of conduct, see the FAQ at [https://www.contributor-covenant.org/faq][FAQ]. Translations are available at [https://www.contributor-covenant.org/translations][translations].
 
+The Contributor Covenant, version 2.1, is by the Organization for Ethical Source and is licensed under [CC BY 4.0][CC BY 4.0] (Creative Commons Attribution 4.0 International). This file is a modified copy: the front matter of the source file was removed, and the contact placeholder in the Enforcement section was replaced with davidium's reporting contact. The rest of the text is the Covenant's. The Covenant's authors do not endorse davidium or this file.
+
 [homepage]: https://www.contributor-covenant.org
 [v2.1]: https://www.contributor-covenant.org/version/2/1/code_of_conduct.html
 [Mozilla CoC]: https://github.com/mozilla/diversity
 [FAQ]: https://www.contributor-covenant.org/faq
 [translations]: https://www.contributor-covenant.org/translations
+[CC BY 4.0]: https://creativecommons.org/licenses/by/4.0/
