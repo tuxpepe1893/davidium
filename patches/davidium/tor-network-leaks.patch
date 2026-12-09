@@ -1,0 +1,804 @@
+# Closes Tor Browser network gaps: loopback goes through Tor, no TLS session resumption over Tor, proxy locked to the command line, crash dumps and Tor log removed, New Identity reloads extensions.
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -14,18 +14,22 @@
+ #include "base/base_paths.h"
+ #include "base/command_line.h"
+ #include "base/environment.h"
++#include "base/files/file_enumerator.h"
+ #include "base/files/file_util.h"
++#include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/path_service.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
++#include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
+ #include "chrome/browser/davidium/tor_service.h"
++#include "chrome/common/chrome_paths.h"
+ #include "components/prefs/pref_registry_simple.h"
+ #include "components/prefs/pref_service.h"
+ 
+@@ -59,6 +63,14 @@ constexpr char kProcessTypeSwitch[] = "type";
+ constexpr char kLoadExtensionSwitch[] = "load-extension";
+ constexpr char kJsFlagsSwitch[] = "js-flags";
+ 
++// Switch that makes the proxy of the command line the only one (see
++// components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
++constexpr char kLockProxySwitch[] = "davidium-lock-proxy";
++
++// Crashpad's database layout: the report files are in these directories.
++constexpr const char* kCrashDatabaseDirs[] = {"new", "pending", "completed",
++                                              "attachments"};
++
+ // Appends `value` to a comma-separated switch, keeping what is already there.
+ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+                                   const char* switch_name,
+@@ -97,6 +109,46 @@ int ClampSecurityLevel(int level) {
+   return level;
+ }
+ 
++// Deletes every crash report in the Crashpad database at `database_dir`, and
++// leaves the database itself (Crashpad is running and has it open). Runs on a
++// thread pool.
++void DeleteCrashReports(const base::FilePath& database_dir) {
++  for (const char* name : kCrashDatabaseDirs) {
++    base::FileEnumerator reports(
++        database_dir.AppendASCII(name), /*recursive=*/false,
++        base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
++    for (base::FilePath path = reports.Next(); !path.empty();
++         path = reports.Next()) {
++      base::DeletePathRecursively(path);
++    }
++  }
++}
++
++// Tor Browser has no crash reporter at all (MOZ_CRASHREPORTER is off, see
++// 001-base-profile.js, browser.crashReports.*). Chromium on Linux cannot drop
++// Crashpad: the V8 WebAssembly trap handler is installed through it. Uploads
++// are off (ungoogled-chromium's disable-crash-reporter.patch removes the URL
++// and the upload thread), but the handler still writes minidumps, which can
++// hold page content, URLs and cookies, into the crash directory. So the
++// directory is moved to the runtime directory when there is one (see
++// chrome_paths.cc, DIR_CRASH_DUMPS), and every report that is left is deleted
++// at start and at exit. Only that directory is touched: it always ends in a
++// "davidium" directory, never in the default user data directory that an
++// ordinary Chromium shares. A crash itself cannot run this: the report of a
++// crash stays until the next start, or, in the runtime directory, until the
++// user's session ends.
++void PurgeCrashReports() {
++  base::FilePath crash_dir;
++  if (!base::PathService::Get(chrome::DIR_CRASH_DUMPS, &crash_dir)) {
++    return;
++  }
++  base::ThreadPool::PostTask(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
++      base::BindOnce(&DeleteCrashReports, std::move(crash_dir)));
++}
++
+ // Copies the installed extension into the profile (if needed) and writes the
+ // current security level next to it. Returns the profile directory to load,
+ // or an empty path if the extension is not part of this build.
+@@ -239,6 +291,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+     // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
+     // switches already given are left alone; --no-proxy-server overrides them.
+     command_line->AppendSwitch("no-proxy-server");
++    // The lock below only makes sense with the Tor proxy.
++    command_line->RemoveSwitch(kLockProxySwitch);
+     // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
+     // to, and never enables, anything else. IP literals are resolved through
+     // the same rules, so with the allowlist set they fail like any other
+@@ -262,6 +316,19 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+     command_line->AppendSwitchASCII(
+         "proxy-server",
+         "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
++    // Chromium sends localhost, *.localhost, 127.0.0.0/8, ::1, 169.254.0.0/16
++    // and fe80::/10 DIRECT unless "<-loopback>" removes those implicit
++    // bypass rules (net/proxy_resolution/proxy_host_matching_rules.cc). A web
++    // page could then reach services on this computer, and probe its ports,
++    // without Tor. Tor Browser sends them through the proxy as well:
++    // 000-tor-browser.js, network.proxy.no_proxies_on="" and
++    // network.proxy.allow_hijacking_localhost=true (tor-browser#31065). The
++    // connection to the proxy itself is not subject to bypass rules.
++    command_line->AppendSwitchASCII("proxy-bypass-list", "<-loopback>");
++    // The proxy is the one on the command line, whatever a policy, an extension
++    // or a setting says. Tor Browser: 001-base-profile.js,
++    // network.proxy.allow_bypass and network.proxy.failover_direct, locked.
++    command_line->AppendSwitch(kLockProxySwitch);
+ 
+     // Belt and braces: if anything still tries a local lookup, make it fail
+     // instead of leaking the name.
+@@ -287,6 +354,9 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+ void OnBrowserStartup(PrefService* local_state,
+                       const base::FilePath& user_data_dir) {
+   // One-time startup work, before any profile or window exists.
++  // Reports of an earlier crash. Direct mode too: they are about the browser,
++  // not about Tor.
++  PurgeCrashReports();
+   base::FilePath exe_dir;
+   GetBundledDir(&exe_dir);
+   const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
+@@ -352,6 +422,7 @@ void OnBrowserStartup(PrefService* local_state,
+ 
+ void OnBrowserShutdown() {
+   TorService::Get().Stop();
++  PurgeCrashReports();
+ }
+ 
+ void AppendRendererSwitches(base::CommandLine* command_line,
+@@ -362,8 +433,10 @@ void AppendRendererSwitches(base::CommandLine* command_line,
+           ? ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref))
+           : kSecurityLevelSafest;
+   if (level >= kSecurityLevelSafer) {
+-    // Tor Browser turns off the JIT, asm.js and native regexps at Safer and
+-    // Safest. V8's jitless mode covers all three.
++    // Tor Browser turns off the JIT and native regexps at Safer and Safest
++    // (SecurityLevel.sys.mjs). V8's jitless mode covers both. It also turns
++    // asm.js off at every level, but V8 in Chromium 158 has no asm.js, so
++    // there is nothing to switch off.
+     AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
+   }
+   AppendFingerprintingRendererSwitches(command_line, level);
+diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
+--- a/chrome/browser/davidium/tor_service.cc
++++ b/chrome/browser/davidium/tor_service.cc
+@@ -205,6 +205,24 @@ void TorService::Stop() {
+     process_.Terminate(0, /*wait=*/false);
+   }
+   state_ = State::kStopped;
++  DeleteLog();
++}
++
++void TorService::DeleteLog() {
++  // Tor Browser logs to stdout (torrc-defaults: Log notice stdout) and keeps no
++  // log file. This one is read for the bootstrap progress while Tor runs. It
++  // holds relay names and addresses, so it is not left on disk after exit. Tor
++  // keeps writing to the unlinked file until it exits. A run that is killed
++  // leaves it, and the next start deletes it (LaunchBlocking).
++  if (config_.work_dir.empty()) {
++    return;
++  }
++  const base::FilePath log_path = config_.work_dir.AppendASCII(kLogFileName);
++  base::ThreadPool::PostTask(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
++      base::BindOnce([](const base::FilePath& path) { base::DeleteFile(path); },
++                     log_path));
+ }
+ 
+ void TorService::Launch(base::Process previous) {
+diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor_service.h
+--- a/chrome/browser/davidium/tor_service.h
++++ b/chrome/browser/davidium/tor_service.h
+@@ -111,6 +111,8 @@ class TorService {
+   ~TorService();
+ 
+   void Launch(base::Process previous);
++  // Deletes Tor's log file (on a thread pool). Called when Tor is stopped.
++  void DeleteLog();
+   void OnLaunched(LaunchResult result);
+   void OnNewnymDone(base::OnceCallback<void(bool)> callback, bool success);
+   void RestartForNewCircuits(base::OnceCallback<void(bool)> callback);
+diff --git a/chrome/browser/ui/davidium/new_identity.cc b/chrome/browser/ui/davidium/new_identity.cc
+--- a/chrome/browser/ui/davidium/new_identity.cc
++++ b/chrome/browser/ui/davidium/new_identity.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+@@ -36,6 +37,11 @@
+ #include "content/public/browser/reload_type.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_id.h"
++#include "extensions/common/manifest.h"
+ #include "services/network/public/mojom/clear_data_filter.mojom.h"
+ #include "services/network/public/mojom/network_context.mojom.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -51,6 +57,11 @@ constexpr base::TimeDelta kWindowPollInterval = base::Milliseconds(100);
+ constexpr int kMaxWindowPolls = 100;
+ // Longest wait for Tor. Never block the new window on a slow Tor.
+ constexpr base::TimeDelta kTorTimeout = base::Seconds(20);
++// How often, and how many times, to look for the reloaded extensions. The wait
++// is as long as the wait for Tor (kTorTimeout, which also ends it): a reload
++// indexes the extensions' rulesets again, which can take a while.
++constexpr base::TimeDelta kExtensionPollInterval = base::Milliseconds(100);
++constexpr int kMaxExtensionPolls = 200;
+ 
+ // Tor Browser clears everything but passwords (newidentity.js, clearData():
+ // CLEAR_ALL ^ CLEAR_PASSWORDS), and removes permissions too
+@@ -148,8 +159,93 @@ class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
+                                   weak_factory_.GetWeakPtr()));
+   }
+ 
++  // Tor Browser: newidentity.js, reloadAddons(). Reloads every active
++  // extension, so that what the extensions keep in memory (NoScript's temporary
++  // permissions, uBlock Origin Lite's session rules) does not survive. The
++  // origin mask above leaves extension storage alone, so this is the only thing
++  // that resets them. Component extensions are not reloaded. They are built
++  // in, and Tor Browser skips its own special ones (search engines) too. A
++  // quiet reload: a failure to load must not open a dialog in the middle of
++  // New Identity.
++  void ReloadExtensions() {
++    extensions::ExtensionRegistry* registry =
++        extensions::ExtensionRegistry::Get(profile_);
++    extensions::ExtensionRegistrar* registrar =
++        extensions::ExtensionRegistrar::Get(profile_);
++    if (!registry || !registrar) {
++      return;
++    }
++    // Reloading changes the set being iterated, so collect the ids first.
++    for (const auto& extension : registry->enabled_extensions()) {
++      if (extension->is_extension() &&
++          !extensions::Manifest::IsComponentLocation(extension->location())) {
++        reloaded_extensions_.push_back(extension->id());
++      }
++    }
++    for (const extensions::ExtensionId& id : reloaded_extensions_) {
++      registrar->ReloadExtensionWithQuietFailure(id);
++    }
++  }
++
++  // True when every reloaded extension is enabled again (or was never
++  // reloaded).
++  bool ExtensionsReloaded() const {
++    extensions::ExtensionRegistry* registry =
++        extensions::ExtensionRegistry::Get(profile_);
++    if (!registry) {
++      return true;
++    }
++    for (const extensions::ExtensionId& id : reloaded_extensions_) {
++      if (!registry->enabled_extensions().Contains(id)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  // The first window must not open before the extensions are back: a page
++  // loaded now would be loaded without NoScript and uBlock Origin Lite.
++  void WaitForExtensions() {
++    if (ExtensionsReloaded()) {
++      Finish();
++      return;
++    }
++    extension_poll_timer_.Start(FROM_HERE, kExtensionPollInterval, this,
++                                &NewIdentityRunner::PollExtensions);
++  }
++
++  void PollExtensions() {
++    if (ExtensionsReloaded() || ++extension_polls_ >= kMaxExtensionPolls) {
++      extension_poll_timer_.Stop();
++      Finish();
++    }
++  }
++
++  // Called when the wait is over. An extension that is still not enabled is
++  // reported, and reloaded once more: a reload that failed (quietly) leaves
++  // the extension disabled for the rest of the session, and a reload that is
++  // still running is not started twice by ExtensionRegistrar.
++  void RetryMissingExtensions() {
++    extensions::ExtensionRegistry* registry =
++        extensions::ExtensionRegistry::Get(profile_);
++    extensions::ExtensionRegistrar* registrar =
++        extensions::ExtensionRegistrar::Get(profile_);
++    if (!registry || !registrar) {
++      return;
++    }
++    for (const extensions::ExtensionId& id : reloaded_extensions_) {
++      if (!registry->enabled_extensions().Contains(id)) {
++        LOG(WARNING) << "davidium: New Identity: extension " << id
++                     << " is not enabled again yet; reloading it once more";
++        registrar->ReloadExtensionWithQuietFailure(id);
++      }
++    }
++  }
++
+   // Step 3 and 4: network state, then Tor.
+   void ResetNetwork() {
++    ReloadExtensions();
++
+     // net:prune-all-connections, the host cache and HTTP authentication
+     // (newidentity.js: clearConnections, clearHTTPAuths).
+     network::mojom::NetworkContext* network_context =
+@@ -173,11 +269,12 @@ class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
+       LOG(WARNING) << "davidium: New Identity: Tor was not told to change "
+                       "circuits (not running, or direct mode)";
+     }
+-    Finish();
++    WaitForExtensions();
+   }
+ 
+   // Step 5: one fresh window. Done before the keep-alives are released.
+   void Finish() {
++    RetryMissingExtensions();
+     chrome::NewEmptyWindow(profile_, /*should_trigger_session_restore=*/false);
+     delete this;
+   }
+@@ -187,7 +284,10 @@ class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
+   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+   base::RepeatingTimer poll_timer_;
+   base::OneShotTimer tor_timeout_;
++  base::RepeatingTimer extension_poll_timer_;
++  std::vector<extensions::ExtensionId> reloaded_extensions_;
+   int polls_ = 0;
++  int extension_polls_ = 0;
+   base::WeakPtrFactory<NewIdentityRunner> weak_factory_{this};
+ };
+ 
+diff --git a/chrome/browser/ui/davidium/new_identity.h b/chrome/browser/ui/davidium/new_identity.h
+--- a/chrome/browser/ui/davidium/new_identity.h
++++ b/chrome/browser/ui/davidium/new_identity.h
+@@ -16,10 +16,12 @@ namespace davidium {
+ //   2. clears the profile's browsing data (history, cookies, site storage,
+ //      caches, downloads list, form data, site permissions) for web origins;
+ //      the storage of the bundled extensions is left alone,
+-//   3. drops open connections, the host cache and HTTP authentication,
++//   3. reloads the active extensions (their in-memory state, such as NoScript's
++//      temporary permissions, is lost), and drops open connections, the host
++//      cache, the TLS session cache and HTTP authentication,
+ //   4. gives every site new Tor circuits (ResetAllCircuits() and a NEWNYM
+ //      signal to Tor), and
+-//   5. opens one fresh window.
++//   5. opens one fresh window once the extensions are back.
+ // The profile is kept alive during the process, so closing the last window
+ // does not delete the (ephemeral) profile or end the browser.
+ void NewIdentity(BrowserWindowInterface* browser);
+diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
+--- a/chrome/common/chrome_paths.cc
++++ b/chrome/common/chrome_paths.cc
+@@ -5,7 +5,9 @@
+ #include "chrome/common/chrome_paths.h"
+ 
+ #include <optional>
++#include <string>
+ 
++#include "base/environment.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/no_destructor.h"
+@@ -212,14 +214,45 @@ bool PathProvider(int key, base::FilePath* result) {
+         return false;
+       }
+ #else
+-      // The crash reports are always stored relative to the default user data
+-      // directory.  This avoids the problem of having to re-initialize the
+-      // exception handler after parsing command line options, which may
+-      // override the location of the app's profile directory.
+-      // TODO(scottmg): Consider supporting --user-data-dir. See
+-      // https://crbug.com/40447560.
+-      if (!GetDefaultUserDataDirectory(&cur)) {
+-        return false;
++      {
++        bool in_runtime_dir = false;
++#if BUILDFLAG(IS_LINUX)
++        // davidium: Crashpad stays on in Linux builds (the V8 WebAssembly trap
++        // handler needs it) and still writes minidumps, which can hold page
++        // content. Tor Browser has no crash reporter at all (MOZ_CRASHREPORTER
++        // off, 001-base-profile.js browser.crashReports.*). Keep the dumps in
++        // the runtime directory (tmpfs, private to the user, emptied at the
++        // end of the session) instead of beside the user data, which survives.
++        // davidium.cc deletes what is left at start and at exit, and only in
++        // this directory: it always ends in a "davidium" directory that no
++        // other browser uses (the default user data directory is shared with
++        // an ordinary Chromium).
++        {
++          base::ScopedAllowBlocking allow_blocking;
++          const std::optional<std::string> runtime_dir =
++              base::Environment::Create()->GetVar("XDG_RUNTIME_DIR");
++          if (runtime_dir && !runtime_dir->empty()) {
++            const base::FilePath runtime_path(*runtime_dir);
++            if (runtime_path.IsAbsolute() &&
++                base::DirectoryExists(runtime_path)) {
++              cur = runtime_path;
++              in_runtime_dir = true;
++            }
++          }
++        }
++#endif  // BUILDFLAG(IS_LINUX)
++        // The crash reports are always stored relative to the default user data
++        // directory.  This avoids the problem of having to re-initialize the
++        // exception handler after parsing command line options, which may
++        // override the location of the app's profile directory.
++        // TODO(scottmg): Consider supporting --user-data-dir. See
++        // https://crbug.com/40447560.
++        if (!in_runtime_dir && !GetDefaultUserDataDirectory(&cur)) {
++          return false;
++        }
++#if BUILDFLAG(IS_LINUX)
++        cur = cur.Append(FILE_PATH_LITERAL("davidium"));
++#endif
+       }
+ #endif
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
+diff --git a/components/proxy_config/pref_proxy_config_tracker_impl.cc b/components/proxy_config/pref_proxy_config_tracker_impl.cc
+--- a/components/proxy_config/pref_proxy_config_tracker_impl.cc
++++ b/components/proxy_config/pref_proxy_config_tracker_impl.cc
+@@ -9,6 +9,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/logging.h"
+@@ -614,6 +615,48 @@ void PrefProxyConfigTrackerImpl::RegisterProfilePrefs(
+         // BUILDFLAG(IS_ANDROID)
+ }
+ 
++namespace {
++
++// davidium: --davidium-lock-proxy, added by davidium::ApplyEarlyStartupSwitches()
++// (chrome/browser/davidium/davidium.cc) in Tor mode only. This component cannot
++// include that header, so the names are spelled out here.
++constexpr char kDavidiumLockProxySwitch[] = "davidium-lock-proxy";
++constexpr char kProxyServerSwitch[] = "proxy-server";
++constexpr char kProxyBypassListSwitch[] = "proxy-bypass-list";
++constexpr char kNoProxyServerSwitch[] = "no-proxy-server";
++
++// True if the proxy comes only from the command line. Needs a proxy server on
++// the command line: a lock without one would mean "no proxy", which is the
++// opposite of what it is for.
++bool IsProxyLockedToCommandLine() {
++  if (!base::CommandLine::InitializedForCurrentProcess()) {
++    return false;
++  }
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  return command_line->HasSwitch(kDavidiumLockProxySwitch) &&
++         !command_line->GetSwitchValueASCII(kProxyServerSwitch).empty() &&
++         !command_line->HasSwitch(kNoProxyServerSwitch);
++}
++
++// True if `rules` name at least one proxy server. ParseFromString() accepts a
++// string that holds no valid proxy and then gives a list that is empty.
++bool HasUsableProxy(const net::ProxyConfig::ProxyRules& rules) {
++  switch (rules.type) {
++    case net::ProxyConfig::ProxyRules::Type::EMPTY:
++      return false;
++    case net::ProxyConfig::ProxyRules::Type::PROXY_LIST:
++      return !rules.single_proxies.IsEmpty();
++    case net::ProxyConfig::ProxyRules::Type::PROXY_LIST_PER_SCHEME:
++      return !rules.proxies_for_http.IsEmpty() ||
++             !rules.proxies_for_https.IsEmpty() ||
++             !rules.fallback_proxies.IsEmpty();
++  }
++  return false;
++}
++
++}  // namespace
++
+ // static
+ ProxyPrefs::ConfigState PrefProxyConfigTrackerImpl::ReadPrefConfig(
+     const PrefService* pref_service,
+@@ -621,6 +664,38 @@ ProxyPrefs::ConfigState PrefProxyConfigTrackerImpl::ReadPrefConfig(
+     policy::PolicyService* policy_service) {
+   // Clear the configuration and source.
+   *config = net::ProxyConfigWithAnnotation();
++
++  // davidium: in Tor mode the proxy is the one on the command line and nothing
++  // else. A managed policy, an extension (chrome.proxy), the user's own
++  // preference and the proxy override rules are all ignored, so none of them
++  // can send traffic around Tor. Tor Browser: 001-base-profile.js,
++  // network.proxy.allow_bypass=false and network.proxy.failover_direct=false,
++  // both locked (tor-browser#40682, tor-browser#40548). Without PAC there is no
++  // failover to direct either.
++  if (IsProxyLockedToCommandLine()) {
++    const base::CommandLine* command_line =
++        base::CommandLine::ForCurrentProcess();
++    ProxyConfigDictionary locked_dict(ProxyConfigDictionary::CreateFixedServers(
++        command_line->GetSwitchValueASCII(kProxyServerSwitch),
++        command_line->GetSwitchValueASCII(kProxyBypassListSwitch)));
++    // The lock never fails open. If the command line proxy cannot be used
++    // (PrefConfigToNetConfig() fails, or the proxy rules do not parse and so
++    // hold no proxy, which would mean DIRECT), use a proxy that refuses every
++    // connection: nothing loads, and nothing goes around Tor.
++    if (!PrefConfigToNetConfig(locked_dict, config) ||
++        !HasUsableProxy(config->value().proxy_rules())) {
++      LOG(ERROR) << "davidium: the proxy on the command line is not usable. "
++                    "Blocking all network traffic.";
++      net::ProxyConfig blocking_config;
++      blocking_config.proxy_rules().ParseFromString(
++          "socks5://127.0.0.1:1", /*allow_bracketed_proxy_chains=*/false,
++          /*allow_quic_proxy_support=*/false);
++      *config = net::ProxyConfigWithAnnotation(
++          blocking_config, kSettingsProxyConfigTrafficAnnotation);
++    }
++    // Precedes the system proxy settings, like any other explicit setting.
++    return ProxyPrefs::CONFIG_OTHER_PRECEDE;
++  }
+   const PrefService::Preference* pref =
+       pref_service->FindPreference(proxy_config::prefs::kProxy);
+   DCHECK(pref);
+diff --git a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc b/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
+--- a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
++++ b/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
+@@ -13,6 +13,8 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/run_loop.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/command_line.h"
++#include "base/test/scoped_command_line.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "base/test/task_environment.h"
+ #include "build/buildflag.h"
+@@ -483,6 +485,68 @@ TEST_F(PrefProxyConfigTrackerImplTest, Fallback) {
+   proxy_config_service_->RemoveObserver(&observer);
+ }
+ 
++// davidium: with --davidium-lock-proxy (Tor mode) the proxy of the command line
++// is the only one. Policies, extensions and the user cannot change it, and
++// loopback addresses go to the proxy too (--proxy-bypass-list=<-loopback>).
++TEST_F(PrefProxyConfigTrackerImplTest, DavidiumLockedProxy) {
++  base::test::ScopedCommandLine scoped_command_line;
++  base::CommandLine* command_line = scoped_command_line.GetProcessCommandLine();
++  command_line->AppendSwitch("davidium-lock-proxy");
++  command_line->AppendSwitchASCII("proxy-server", "socks5://127.0.0.1:9250");
++  command_line->AppendSwitchASCII("proxy-bypass-list", "<-loopback>");
++  InitConfigService(net::ProxyConfigService::CONFIG_VALID);
++
++  net::ProxyConfig expected;
++  expected.proxy_rules().ParseFromString("socks5://127.0.0.1:9250");
++  expected.proxy_rules().bypass_rules.ParseFromString("<-loopback>");
++
++  auto check = [&]() {
++    base::RunLoop().RunUntilIdle();
++    net::ProxyConfigWithAnnotation actual_config;
++    EXPECT_EQ(net::ProxyConfigService::CONFIG_VALID,
++              proxy_config_service_->GetLatestProxyConfig(&actual_config));
++    EXPECT_TRUE(actual_config.value().Equals(expected));
++    // Loopback is not exempt from the proxy.
++    for (const char* url : {"http://127.0.0.1:1234/", "http://localhost/",
++                            "http://[::1]:80/", "http://169.254.1.1/"}) {
++      net::ProxyInfo info;
++      actual_config.value().proxy_rules().Apply(GURL(url), &info);
++      EXPECT_FALSE(info.is_direct()) << url;
++    }
++  };
++  check();
++
++  // A managed policy and an extension both try to take over.
++  pref_service_->SetManagedPref(
++      proxy_config::prefs::kProxy,
++      std::make_unique<base::Value>(ProxyConfigDictionary::CreateDirect()));
++  check();
++  pref_service_->SetExtensionPref(
++      proxy_config::prefs::kProxy,
++      std::make_unique<base::Value>(
++          ProxyConfigDictionary::CreatePacScript(kFixedPacUrl, false)));
++  check();
++  pref_service_->RemoveManagedPref(proxy_config::prefs::kProxy);
++  check();
++}
++
++// davidium: a locked proxy that cannot be used must not turn into DIRECT.
++TEST_F(PrefProxyConfigTrackerImplTest, DavidiumLockedProxyFailsClosed) {
++  base::test::ScopedCommandLine scoped_command_line;
++  base::CommandLine* command_line = scoped_command_line.GetProcessCommandLine();
++  command_line->AppendSwitch("davidium-lock-proxy");
++  command_line->AppendSwitchASCII("proxy-server", "  ");
++  InitConfigService(net::ProxyConfigService::CONFIG_VALID);
++  base::RunLoop().RunUntilIdle();
++
++  net::ProxyConfigWithAnnotation actual_config;
++  EXPECT_EQ(net::ProxyConfigService::CONFIG_VALID,
++            proxy_config_service_->GetLatestProxyConfig(&actual_config));
++  net::ProxyInfo info;
++  actual_config.value().proxy_rules().Apply(GURL("http://example.com/"), &info);
++  EXPECT_FALSE(info.is_direct());
++}
++
+ TEST_F(PrefProxyConfigTrackerImplTest, ExplicitSystemSettings) {
+   InitConfigService(net::ProxyConfigService::CONFIG_VALID);
+   pref_service_->SetRecommendedPref(
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -3226,6 +3226,7 @@ target(_test_target_type, "net_unittests") {
+     "socket/connect_job_test_util.cc",
+     "socket/connect_job_test_util.h",
+     "socket/connect_job_unittest.cc",
++    "socket/davidium_socks_auth_unittest.cc",
+     "socket/delayed_datagram_socket_unittest.cc",
+     "socket/delayed_stream_socket_unittest.cc",
+     "socket/mock_client_socket_pool_manager.cc",
+diff --git a/net/socket/davidium_socks_auth.cc b/net/socket/davidium_socks_auth.cc
+--- a/net/socket/davidium_socks_auth.cc
++++ b/net/socket/davidium_socks_auth.cc
+@@ -14,6 +14,8 @@
+ #include "net/base/host_port_pair.h"
+ #include "net/base/ip_address.h"
+ #include "net/base/network_anonymization_key.h"
++#include "net/base/proxy_chain.h"
++#include "net/base/proxy_server.h"
+ #include "net/base/schemeful_site.h"
+ #include "net/socket/transport_connect_job.h"
+ #include "url/gurl.h"
+@@ -88,6 +90,13 @@ bool DavidiumSocksAuth::IsLoopbackHost(std::string_view host) {
+   return address.AssignFromIPLiteral(host) && address.IsLoopback();
+ }
+ 
++// static
++bool DavidiumSocksAuth::IsTorProxyChain(const ProxyChain& chain) {
++  return chain.AnyProxy([](const ProxyServer& server) {
++    return server.is_socks() && IsLoopbackHost(server.GetHost());
++  });
++}
++
+ std::optional<DavidiumSocksAuth::Credentials>
+ DavidiumSocksAuth::CredentialsForProxy(
+     const TransportSocketParams& proxy_params,
+diff --git a/net/socket/davidium_socks_auth.h b/net/socket/davidium_socks_auth.h
+--- a/net/socket/davidium_socks_auth.h
++++ b/net/socket/davidium_socks_auth.h
+@@ -21,6 +21,7 @@ class GURL;
+ namespace net {
+ 
+ class NetworkAnonymizationKey;
++class ProxyChain;
+ class TransportSocketParams;
+ 
+ // Per-first-party-site Tor circuits, like Tor Browser's domain isolation.
+@@ -98,6 +99,16 @@ class NET_EXPORT DavidiumSocksAuth {
+   // True for loopback host names and addresses (the davidium Tor proxy).
+   static bool IsLoopbackHost(std::string_view host);
+ 
++  // True if `chain` has a SOCKS proxy on a loopback address, which is how the
++  // davidium Tor proxy looks to the socket layer. False for a direct chain, so
++  // direct (no-Tor) mode is not affected. Used to turn TLS session resumption
++  // off while Tor carries the connection (Tor Browser sets
++  // security.ssl.disable_session_identifiers, 001-base-profile.js). The session
++  // cache key has no per-site SOCKS credentials, so a ticket or PSK from before
++  // New Identity or New Circuit could otherwise link the connection that
++  // follows it.
++  static bool IsTorProxyChain(const ProxyChain& chain);
++
+  private:
+   friend class base::NoDestructor<DavidiumSocksAuth>;
+ 
+diff --git a/net/socket/davidium_socks_auth_unittest.cc b/net/socket/davidium_socks_auth_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/net/socket/davidium_socks_auth_unittest.cc
+@@ -0,0 +1,42 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "net/socket/davidium_socks_auth.h"
++
++#include <vector>
++
++#include "net/base/proxy_chain.h"
++#include "net/base/proxy_server.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace net {
++
++namespace {
++
++TEST(DavidiumSocksAuthTest, IsTorProxyChain) {
++  // The Tor proxy: SOCKS5 on a loopback address.
++  EXPECT_TRUE(DavidiumSocksAuth::IsTorProxyChain(
++      ProxyChain::FromSchemeHostAndPort(ProxyServer::SCHEME_SOCKS5,
++                                        "127.0.0.1", 9250)));
++  EXPECT_TRUE(DavidiumSocksAuth::IsTorProxyChain(
++      ProxyChain::FromSchemeHostAndPort(ProxyServer::SCHEME_SOCKS5,
++                                        "localhost", 9150)));
++  EXPECT_TRUE(DavidiumSocksAuth::IsTorProxyChain(
++      ProxyChain::FromSchemeHostAndPort(ProxyServer::SCHEME_SOCKS5, "[::1]",
++                                        9250)));
++
++  // Direct (no-Tor) mode has no proxy.
++  EXPECT_FALSE(DavidiumSocksAuth::IsTorProxyChain(ProxyChain::Direct()));
++  // Other proxies are not Tor.
++  EXPECT_FALSE(DavidiumSocksAuth::IsTorProxyChain(
++      ProxyChain::FromSchemeHostAndPort(ProxyServer::SCHEME_SOCKS5,
++                                        "proxy.example", 1080)));
++  EXPECT_FALSE(DavidiumSocksAuth::IsTorProxyChain(
++      ProxyChain::FromSchemeHostAndPort(ProxyServer::SCHEME_HTTPS, "127.0.0.1",
++                                        8080)));
++}
++
++}  // namespace
++
++}  // namespace net
+diff --git a/net/socket/ssl_client_socket_impl.cc b/net/socket/ssl_client_socket_impl.cc
+--- a/net/socket/ssl_client_socket_impl.cc
++++ b/net/socket/ssl_client_socket_impl.cc
+@@ -56,6 +56,7 @@
+ #include "net/log/net_log_event_type.h"
+ #include "net/log/net_log_values.h"
+ #include "net/net_buildflags.h"
++#include "net/socket/davidium_socks_auth.h"
+ #include "net/ssl/cert_compression.h"
+ #include "net/ssl/openssl_ssl_util.h"
+ #include "net/ssl/ssl_cert_request_info.h"
+@@ -1655,6 +1656,21 @@ bool SSLClientSocketImpl::IsRenegotiationAllowed() const {
+ }
+ 
+ bool SSLClientSocketImpl::IsCachingEnabled() const {
++  // davidium: no TLS session resumption while the Tor proxy carries the
++  // connection. Tor Browser sets security.ssl.disable_session_identifiers
++  // (001-base-profile.js, tor-browser#44187, whose stated reason is to make
++  // private and normal windows alike) and flushes the SSL session cache in New
++  // Identity (newidentity.js, clearCryptoTokens()). davidium has its own
++  // reason as well: the session cache key holds the proxy chain but not the
++  // per-site SOCKS credentials that choose the circuit, so a session from
++  // before New Identity or New Circuit could be resumed over a new circuit and
++  // link the two. With no lookup and no insert nothing is ever resumed,
++  // whatever the server offers. Direct (no-Tor) mode has no proxy chain, so it
++  // keeps the cache: there is no circuit to link, and its cache is flushed by
++  // New Identity anyway (NetworkContext::ResetTorCircuits()).
++  if (DavidiumSocksAuth::IsTorProxyChain(ssl_config_.proxy_chain)) {
++    return false;
++  }
+   return context_->ssl_client_session_cache() != nullptr;
+ }
+ 
+diff --git a/net/socket/ssl_client_socket_unittest.cc b/net/socket/ssl_client_socket_unittest.cc
+--- a/net/socket/ssl_client_socket_unittest.cc
++++ b/net/socket/ssl_client_socket_unittest.cc
+@@ -3589,6 +3589,32 @@ TEST_P(SSLClientSocketVersionTest,
+   sock_.reset();
+ }
+ 
++// davidium: while the Tor proxy carries the connection no session is stored
++// or resumed, so nothing from before New Identity or New Circuit can link two
++// identities. Tor Browser: 001-base-profile.js,
++// security.ssl.disable_session_identifiers; newidentity.js, clearCryptoTokens().
++TEST_P(SSLClientSocketVersionTest, DavidiumNoSessionResumptionThroughTor) {
++  ASSERT_TRUE(
++      StartEmbeddedTestServer(EmbeddedTestServer::CERT_OK, GetServerConfig()));
++
++  SSLConfig ssl_config;
++  ssl_config.session_usage = SessionUsage::kDestination;
++  ssl_config.proxy_chain = ProxyChain::FromSchemeHostAndPort(
++      ProxyServer::SCHEME_SOCKS5, "127.0.0.1", 9250);
++  for (int i = 0; i < 3; ++i) {
++    int rv;
++    ASSERT_TRUE(CreateAndConnectSSLClientSocket(ssl_config, &rv));
++    ASSERT_THAT(rv, IsOk());
++    SSLInfo ssl_info;
++    ASSERT_TRUE(sock_->GetSSLInfo(&ssl_info));
++    EXPECT_EQ(SSLInfo::HANDSHAKE_FULL, ssl_info.handshake_type);
++    // Let the session ticket arrive, so a stored session would be there.
++    EXPECT_THAT(MakeHTTPRequest(sock_.get()), IsOk());
++    sock_.reset();
++  }
++  EXPECT_EQ(0u, ssl_client_session_cache_->size());
++}
++
+ // Tests that connections with certificate errors do not add entries to the
+ // session cache.
+ TEST_P(SSLClientSocketVersionTest, CertificateErrorNoResume) {
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -2014,6 +2014,11 @@ void NetworkContext::ResetTorCircuits() {
+   DCHECK(http_session);
+   http_session->CloseAllConnections(net::ERR_ABORTED,
+                                     "Davidium: new Tor circuits for all sites");
++  // Tor Browser: newidentity.js, clearCryptoTokens() clears the SSL session
++  // cache. While Tor carries a connection no session is stored at all (see
++  // SSLClientSocketImpl::IsCachingEnabled), so this only matters for direct
++  // (no-Tor) mode, where New Identity should still drop resumable sessions.
++  http_session->ClearSSLSessionCache();
+ }
+ 
+ void NetworkContext::SetNetworkConditions(

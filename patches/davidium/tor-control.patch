@@ -409,7 +409,23 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    // First run: no consensus yet, so an exit country could not be verified.
    // Look again once Tor has downloaded one.
    if (state_ == State::kRunning && needs_consensus_) {
-@@ -369,11 +415,47 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+@@ -254,7 +300,6 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+   Status status;
+   status.state = state_;
+   status.exit_mode = config_.exit_mode;
+-  status.host_country = config_.host_country;
+   status.effective_exit = effective_exit_;
+   status.error = error_;
+   status.exit_countries = cached_exit_countries_;
+@@ -363,17 +408,52 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+   std::string geoip_text;
+   base::ReadFileToString(data_dir.AppendASCII(kConsensusFileName), &consensus);
+   base::ReadFileToString(config.geoip_file, &geoip_text);
+-  const ExitChoice choice = ChooseExit(
+-      config.exit_mode, config.host_country, consensus,
+-      GeoIpTable::Parse(geoip_text));
++  const ExitChoice choice = ChooseExit(config.exit_mode, consensus,
++                                       GeoIpTable::Parse(geoip_text));
    result.effective_exit = choice.country;
    result.needs_consensus = choice.needs_consensus;
  
@@ -469,17 +485,27 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
  
  namespace davidium {
  
-@@ -46,7 +47,8 @@ class TorService {
+@@ -44,10 +45,8 @@ class TorService {
+     // Holds Tor's data directory, torrc and log. Created if missing.
+     base::FilePath work_dir;
      int socks_port = 0;
-     // "auto", "random" or a two-letter country code. See exit_country.h.
+-    // "auto", "random" or a two-letter country code. See exit_country.h.
++    // "random" or a two-letter country code. See exit_country.h.
      std::string exit_mode;
 -    // Country of this machine's IP address, or empty if unknown.
-+    // The country the user gave in DAVIDIUM_HOST_COUNTRY, or empty. Only the
-+    // "auto" exit mode uses it.
-     std::string host_country;
+-    std::string host_country;
    };
  
-@@ -84,13 +86,22 @@ class TorService {
+   struct Status {
+@@ -60,7 +59,6 @@ class TorService {
+     // 0-100, from Tor's own "Bootstrapped N%" log lines.
+     int bootstrap_percent = 0;
+     std::string exit_mode;
+-    std::string host_country;
+     // Country Tor was told to use for exits. Empty means Tor picks.
+     std::string effective_exit;
+     // Countries that currently have exit relays, upper-case, sorted.
+@@ -84,13 +82,22 @@ class TorService {
    // changes the relays and the exit node.
    void Restart();
  
@@ -505,7 +531,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    // Asks the process to exit. Safe to call more than once.
    void Stop();
  
-@@ -105,6 +116,8 @@ class TorService {
+@@ -105,6 +112,8 @@ class TorService {
  
    void Launch(base::Process previous);
    void OnLaunched(LaunchResult result);
@@ -514,7 +540,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    void OnProbed(Status base_status,
                  base::OnceCallback<void(Status)> callback,
                  ProbeResult probe);
-@@ -122,6 +135,10 @@ class TorService {
+@@ -122,6 +131,10 @@ class TorService {
    bool busy_ = false;
    bool restart_queued_ = false;
    bool needs_consensus_ = false;

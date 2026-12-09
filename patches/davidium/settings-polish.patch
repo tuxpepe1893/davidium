@@ -333,21 +333,20 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
      }
    }
  
-@@ -204,6 +174,13 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -204,6 +174,12 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      }
    }
  
-+  // Tor Browser picks exits at random. "auto" was the default of earlier
-+  // davidium versions (match the computer's country); it now means random too.
++  // Tor Browser picks exits at random, and so does davidium by default.
 +  protected davidiumIsRandomExit_(): boolean {
 +    const mode = this.davidiumState_?.exitMode;
-+    return !mode || mode === 'random' || mode === 'auto';
++    return !mode || mode === 'random';
 +  }
 +
    protected davidiumExitCountries_(): string[] {
      return this.davidiumState_?.exitCountries ?? [];
    }
-@@ -241,91 +218,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -241,91 +217,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
  
    protected onDavidiumNewCircuitClick_() {
      SystemPageBrowserProxyImpl.getInstance().davidiumNewCircuit();

@@ -1,0 +1,454 @@
+# Treat http/ws .onion as potentially trustworthy (Tor mode only), skip HTTPS upgrades for .onion, and send no Referer when leaving a .onion host (Tor Browser parity).
+diff --git a/chrome/browser/ssl/https_upgrades_interceptor.cc b/chrome/browser/ssl/https_upgrades_interceptor.cc
+--- a/chrome/browser/ssl/https_upgrades_interceptor.cc
++++ b/chrome/browser/ssl/https_upgrades_interceptor.cc
+@@ -37,6 +37,7 @@
+ #include "mojo/public/cpp/bindings/receiver.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ #include "mojo/public/cpp/system/data_pipe.h"
++#include "net/base/is_potentially_trustworthy.h"
+ #include "net/base/url_util.h"
+ #include "net/http/http_status_code.h"
+ #include "net/http/http_util.h"
+@@ -318,6 +319,23 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
+     return;
+   }
+ 
++  // davidium: never upgrade (or warn about) http:// navigations to .onion
++  // hosts. Onion services are authenticated by their address and cannot get
++  // a publicly-trusted certificate. Tor Browser:
++  // dom.security.https_only_mode.upgrade_onion=false (000-tor-browser.js,
++  // tor-browser#19850), read by nsHTTPSOnlyUtils::OnionException
++  // (dom/security/nsHTTPSOnlyUtils.cpp). This runs before the strict-mode
++  // checks below, so strict HTTPS-Only does not show its interstitial either.
++  // Recorded as kLocalhost: no dedicated metric value exists. Not in direct
++  // (no-Tor) mode, where a .onion name is not authenticated by its address
++  // (see net::kOnionPotentiallyTrustworthy).
++  if (net::IsTrustedOnionHost(tentative_resource_request.url.GetHost())) {
++    RecordNavigationRequestSecurityLevel(
++        NavigationRequestSecurityLevel::kLocalhost);
++    std::move(callback).Run({});
++    return;
++  }
++
+   // For non-strict modes (and Incognito), skip attempting to upgrade non-unique
+   // hostnames as they can't get publicly-trusted certificates.
+   //
+diff --git a/content/public/test/referrer_unittest.cc b/content/public/test/referrer_unittest.cc
+--- a/content/public/test/referrer_unittest.cc
++++ b/content/public/test/referrer_unittest.cc
+@@ -31,6 +31,32 @@ TEST_F(ReferrerSanitizerTest, SanitizesPolicyForNonEmptyReferrers) {
+                    static_cast<network::mojom::ReferrerPolicy>(200))));
+ }
+ 
++// davidium: Tor Browser also sends "Origin: null" when an onion page makes a
++// cross-origin request (nsHttpChannel.cpp, HasNullRequestOrigin, under
++// network.http.referer.hideOnionSource). The Origin of a POST navigation comes
++// from the same policy computation as the Referer, so it is opaque when
++// leaving a .onion host and unchanged for the same host.
++TEST_F(ReferrerSanitizerTest, OnionSourceOriginIsNullWhenLeavingOnionHost) {
++  const GURL onion("http://abcdefgh.onion/page");
++  const url::Origin onion_origin = url::Origin::Create(onion);
++
++  EXPECT_TRUE(Referrer::SanitizeForRequest(
++                  GURL("https://example.com/post"),
++                  Referrer(onion, network::mojom::ReferrerPolicy::kAlways))
++                  .url.is_empty());
++  EXPECT_TRUE(Referrer::SanitizeOriginForRequest(
++                  GURL("https://example.com/post"), onion_origin,
++                  network::mojom::ReferrerPolicy::kAlways)
++                  .opaque());
++  EXPECT_TRUE(Referrer::SanitizeOriginForRequest(
++                  GURL("http://other.onion/post"), onion_origin,
++                  network::mojom::ReferrerPolicy::kAlways)
++                  .opaque());
++  EXPECT_EQ(onion_origin, Referrer::SanitizeOriginForRequest(
++                              GURL("http://abcdefgh.onion/post"), onion_origin,
++                              network::mojom::ReferrerPolicy::kAlways));
++}
++
+ TEST_F(ReferrerSanitizerTest, SanitizeOriginForRequest) {
+   GURL url_a = GURL("https://a.example.com");
+   GURL url_b = GURL("https://b.example.com");
+diff --git a/net/base/is_potentially_trustworthy.cc b/net/base/is_potentially_trustworthy.cc
+--- a/net/base/is_potentially_trustworthy.cc
++++ b/net/base/is_potentially_trustworthy.cc
+@@ -12,6 +12,7 @@
+ #include <vector>
+ 
+ #include "base/command_line.h"
++#include "base/feature_list.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
+ #include "base/numerics/checked_math.h"
+@@ -37,6 +38,13 @@
+ 
+ namespace net {
+ 
++BASE_FEATURE(kOnionPotentiallyTrustworthy, base::FEATURE_ENABLED_BY_DEFAULT);
++
++bool IsTrustedOnionHost(std::string_view host) {
++  return IsOnionHost(host) &&
++         base::FeatureList::IsEnabled(kOnionPotentiallyTrustworthy);
++}
++
+ namespace {
+ 
+ // Best effort test if the hostname with wildcards can match a raw IPv4 address
+@@ -319,6 +327,20 @@ bool IsOriginPotentiallyTrustworthy(const url::Origin& origin) {
+     return true;
+   }
+ 
++  // davidium: http and ws origins on a .onion host are potentially
++  // trustworthy: onion services are end-to-end encrypted and authenticated by
++  // their address. Tor Browser: dom.securecontext.allowlist_onions=true
++  // (000-tor-browser.js), read by
++  // nsMixedContentBlocker::IsPotentiallyTrustworthyOnion
++  // (dom/security/nsMixedContentBlocker.cpp). This also exempts such URLs from
++  // mixed-content blocking, which uses this function. Not in direct (no-Tor)
++  // mode, see kOnionPotentiallyTrustworthy.
++  if ((origin.scheme() == url::kHttpScheme ||
++       origin.scheme() == url::kWsScheme) &&
++      IsTrustedOnionHost(origin.host())) {
++    return true;
++  }
++
+   // 6. If origin’s scheme component is file, return "Potentially Trustworthy".
+   //
+   // This is somewhat redundant with the GetLocalSchemes-based
+diff --git a/net/base/is_potentially_trustworthy.h b/net/base/is_potentially_trustworthy.h
+--- a/net/base/is_potentially_trustworthy.h
++++ b/net/base/is_potentially_trustworthy.h
+@@ -6,8 +6,10 @@
+ #define NET_BASE_IS_POTENTIALLY_TRUSTWORTHY_H_
+ 
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
++#include "base/feature_list.h"
+ #include "base/no_destructor.h"
+ #include "base/synchronization/lock.h"
+ #include "base/thread_annotations.h"
+@@ -21,6 +23,22 @@ class Origin;
+ 
+ namespace net {
+ 
++// davidium: http and ws origins on a .onion host are potentially trustworthy,
++// as in Tor Browser (dom.securecontext.allowlist_onions=true in
++// 000-tor-browser.js). On by default. The direct (no-Tor) mode switches it off
++// (--disable-features=DavidiumOnionPotentiallyTrustworthy, added by
++// davidium::ApplyEarlyStartupSwitches()): without Tor a .onion name is not
++// authenticated by its address, so such a host must be treated like any other
++// plain-HTTP host. Features reach every child process, so the renderer, the
++// network service and the browser agree.
++NET_EXPORT BASE_DECLARE_FEATURE(kOnionPotentiallyTrustworthy);
++
++// Returns true if |host| (canonical, lowercase) is a .onion host and the
++// kOnionPotentiallyTrustworthy feature is enabled. Used by
++// IsOriginPotentiallyTrustworthy() and by the HTTPS-Upgrades exemption, so the
++// two always agree.
++NET_EXPORT bool IsTrustedOnionHost(std::string_view host);
++
+ // Returns whether an origin is potentially trustworthy according to
+ // https://www.w3.org/TR/powerful-features/#is-origin-trustworthy.
+ //
+diff --git a/net/base/is_potentially_trustworthy_unittest.cc b/net/base/is_potentially_trustworthy_unittest.cc
+--- a/net/base/is_potentially_trustworthy_unittest.cc
++++ b/net/base/is_potentially_trustworthy_unittest.cc
+@@ -6,7 +6,9 @@
+ 
+ #include "base/command_line.h"
+ #include "base/test/scoped_command_line.h"
++#include "base/test/scoped_feature_list.h"
+ #include "net/base/switches.h"
++#include "net/base/url_util.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "url/gurl.h"
+@@ -56,6 +58,46 @@ TEST_F(NetSecureOriginAllowlistTest, BasicTrustworthiness) {
+   EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://insecure.test/"));
+ }
+ 
++// davidium: Tor Browser treats .onion as secure
++// (dom.securecontext.allowlist_onions).
++TEST_F(NetSecureOriginAllowlistTest, OnionIsPotentiallyTrustworthy) {
++  EXPECT_TRUE(TestIsUrlPotentiallyTrustworthy("http://abcdefgh.onion/"));
++  EXPECT_TRUE(TestIsOriginPotentiallyTrustworthy("http://abcdefgh.onion/"));
++  EXPECT_TRUE(
++      TestIsOriginPotentiallyTrustworthy("http://sub.abcdefgh.onion:8080/"));
++  EXPECT_TRUE(TestIsUrlPotentiallyTrustworthy("ws://abcdefgh.onion/socket"));
++  EXPECT_TRUE(TestIsOriginPotentiallyTrustworthy("ws://abcdefgh.onion/"));
++
++  // Only the .onion suffix counts.
++  EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://onion/"));
++  EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://example.com/.onion"));
++  EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://abcdefgh.onion.com/"));
++  EXPECT_FALSE(TestIsOriginPotentiallyTrustworthy("http://notonion.com/"));
++
++  EXPECT_TRUE(IsOnionHost("abcdefgh.onion"));
++  EXPECT_TRUE(IsTrustedOnionHost("abcdefgh.onion"));
++  EXPECT_FALSE(IsOnionHost("onion"));
++  EXPECT_FALSE(IsOnionHost("abcdefgh.onion."));
++}
++
++// davidium: the direct (no-Tor) mode disables the feature, because a .onion
++// name is not authenticated by its address without Tor. A .onion host is then
++// an ordinary plain-HTTP host.
++TEST_F(NetSecureOriginAllowlistTest, OnionIsNotTrustworthyWithoutFeature) {
++  base::test::ScopedFeatureList feature_list;
++  feature_list.InitAndDisableFeature(kOnionPotentiallyTrustworthy);
++
++  EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://abcdefgh.onion/"));
++  EXPECT_FALSE(TestIsOriginPotentiallyTrustworthy("http://abcdefgh.onion/"));
++  EXPECT_FALSE(TestIsOriginPotentiallyTrustworthy("ws://abcdefgh.onion/"));
++  EXPECT_FALSE(IsTrustedOnionHost("abcdefgh.onion"));
++  // Other trustworthy origins are unaffected.
++  EXPECT_TRUE(TestIsOriginPotentiallyTrustworthy("https://abcdefgh.onion/"));
++  EXPECT_TRUE(TestIsOriginPotentiallyTrustworthy("http://localhost/"));
++  // The plain suffix test does not depend on the feature.
++  EXPECT_TRUE(IsOnionHost("abcdefgh.onion"));
++}
++
+ TEST_F(NetSecureOriginAllowlistTest, UnsafelyTreatInsecureOriginAsSecure) {
+   EXPECT_FALSE(TestIsOriginAllowlisted("http://example.com/a.html"));
+   EXPECT_FALSE(TestIsUrlPotentiallyTrustworthy("http://example.com/a.html"));
+diff --git a/net/base/url_util.cc b/net/base/url_util.cc
+--- a/net/base/url_util.cc
++++ b/net/base/url_util.cc
+@@ -477,6 +477,10 @@ bool HostStringIsLocalhost(std::string_view host) {
+   return IsLocalHostname(host);
+ }
+ 
++bool IsOnionHost(std::string_view host) {
++  return host.ends_with(".onion");
++}
++
+ GURL SimplifyUrlForRequest(const GURL& url) {
+   DCHECK(url.is_valid());
+   // Fast path to avoid re-canonicalization via ReplaceComponents.
+diff --git a/net/base/url_util.h b/net/base/url_util.h
+--- a/net/base/url_util.h
++++ b/net/base/url_util.h
+@@ -223,6 +223,13 @@ NET_EXPORT bool IsLocalhost(const GURL& url);
+ // machine.
+ NET_EXPORT bool HostStringIsLocalhost(std::string_view host);
+ 
++// davidium: returns true if |host| is a Tor onion service host name, i.e. it
++// ends in ".onion" (a canonical, lowercase host, as produced by GURL). Same
++// test as Tor Browser's StringEndsWith(host, ".onion"_ns) in
++// nsMixedContentBlocker::IsPotentiallyTrustworthyOnion and
++// ReferrerInfo::HandleUserXOriginSendingPolicy.
++NET_EXPORT bool IsOnionHost(std::string_view host);
++
+ // Strip the portions of `url` that aren't core to the network request.
+ //   - user name / password
+ //   - reference section
+diff --git a/net/url_request/url_request_job.cc b/net/url_request/url_request_job.cc
+--- a/net/url_request/url_request_job.cc
++++ b/net/url_request/url_request_job.cc
+@@ -28,6 +28,7 @@
+ #include "net/base/proxy_chain.h"
+ #include "net/base/schemeful_site.h"
+ #include "net/base/task/task_runner.h"
++#include "net/base/url_util.h"
+ #include "net/cert/x509_certificate.h"
+ #include "net/cookies/cookie_setting_override.h"
+ #include "net/cookies/cookie_util.h"
+@@ -317,6 +318,28 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
+     const GURL& original_referrer,
+     const GURL& destination,
+     bool* same_origin_out_for_metrics) {
++  // davidium: send no referrer when leaving a .onion host for a different
++  // host, whatever the policy. Tor Browser:
++  // network.http.referer.hideOnionSource (001-base-profile.js,
++  // tor-browser#22320), applied in dom/security/ReferrerInfo.cpp
++  // (ReferrerInfo::HandleUserXOriginSendingPolicy): hosts differ and the
++  // referrer host ends with ".onion".
++  // That check compares hosts only, so a different scheme or port on the same
++  // onion host keeps its referrer, and onion to onion on another host drops it.
++  // content::Referrer::SanitizeOriginForRequest() uses this function too, so
++  // the Origin of an onion page's POST navigation to another host becomes
++  // "null". Tor Browser does the same under the same pref: nsHttpChannel.cpp,
++  // HasNullRequestOrigin.
++  if (IsOnionHost(original_referrer.HostNoBracketsPiece()) &&
++      original_referrer.HostNoBracketsPiece() !=
++          destination.HostNoBracketsPiece()) {
++    if (same_origin_out_for_metrics) {
++      *same_origin_out_for_metrics =
++          url::IsSameOriginWith(original_referrer, destination);
++    }
++    return GURL();
++  }
++
+   // Here and below, numbered lines are from the Referrer Policy spec's
+   // "Determine request's referrer" algorithm:
+   // https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer
+diff --git a/net/url_request/url_request_job_unittest.cc b/net/url_request/url_request_job_unittest.cc
+--- a/net/url_request/url_request_job_unittest.cc
++++ b/net/url_request/url_request_job_unittest.cc
+@@ -707,6 +707,47 @@ TEST(URLRequestJobComputeReferrer, DoesntTruncateShortReferrer) {
+             kOriginalReferrer);
+ }
+ 
++// davidium: Tor Browser's network.http.referer.hideOnionSource.
++TEST(URLRequestJobComputeReferrer, DropsOnionReferrerWhenLeavingOnionHost) {
++  const GURL kOnion("http://abcdefgh.onion/page?q=1");
++  // Dropped for a different host, whatever the policy and destination.
++  for (ReferrerPolicy policy :
++       {ReferrerPolicy::CLEAR_ON_TRANSITION_FROM_SECURE_TO_INSECURE,
++        ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN,
++        ReferrerPolicy::NEVER_CLEAR, ReferrerPolicy::ORIGIN}) {
++    EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                  policy, kOnion, GURL("https://example.com/")),
++              GURL());
++    EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                  policy, kOnion, GURL("http://other.onion/")),
++              GURL());
++  }
++  bool same_origin = true;
++  EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                ReferrerPolicy::NEVER_CLEAR, kOnion,
++                GURL("https://example.com/"), &same_origin),
++            GURL());
++  EXPECT_FALSE(same_origin);
++
++  // Same host keeps the normal policy result, even with another port.
++  EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                ReferrerPolicy::NEVER_CLEAR, kOnion,
++                GURL("http://abcdefgh.onion/other")),
++            GURL("http://abcdefgh.onion/page?q=1"));
++  EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                ReferrerPolicy::NEVER_CLEAR, kOnion,
++                GURL("http://abcdefgh.onion:8080/other")),
++            GURL("http://abcdefgh.onion/page?q=1"));
++}
++
++TEST(URLRequestJobComputeReferrer, KeepsReferrerComingFromClearnet) {
++  // Only a .onion source is hidden: clearnet to onion is unchanged.
++  EXPECT_EQ(URLRequestJob::ComputeReferrerForPolicy(
++                ReferrerPolicy::NEVER_CLEAR, GURL("https://example.com/a"),
++                GURL("http://abcdefgh.onion/")),
++            GURL("https://example.com/a"));
++}
++
+ TEST(URLRequestJobComputeReferrer, DoesntTruncateEvenShorterReferrer) {
+   std::string original_spec = "https://referrer.example/";
+   original_spec.resize(4095, 'a');
+diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_request_unittest.cc
+--- a/net/url_request/url_request_unittest.cc
++++ b/net/url_request/url_request_unittest.cc
+@@ -813,6 +813,41 @@ TEST_F(URLRequestTest, InvalidReferrerTest) {
+   EXPECT_TRUE(d.request_failed());
+ }
+ 
++// davidium: a request whose referrer is on a .onion host and that goes to
++// another host is a policy violation (Tor Browser:
++// network.http.referer.hideOnionSource), so the referrer is dropped or the
++// request is cancelled, depending on the network delegate.
++TEST_F(URLRequestTest, OnionReferrerToOtherHostIsCleared) {
++  default_network_delegate().set_cancel_request_with_policy_violating_referrer(
++      false);
++  TestDelegate d;
++  std::unique_ptr<URLRequest> req = default_context().CreateRequest(
++      GURL("http://localhost/"), DEFAULT_PRIORITY, &d,
++      TRAFFIC_ANNOTATION_FOR_TESTS, net::handles::kInvalidNetworkHandle);
++  req->set_referrer_policy(ReferrerPolicy::NEVER_CLEAR);
++  req->SetReferrer("http://abcdefgh.onion/page");
++
++  req->Start();
++  d.RunUntilComplete();
++  EXPECT_TRUE(req->referrer().empty());
++}
++
++TEST_F(URLRequestTest, OnionReferrerToOtherHostCancelledByDelegate) {
++  default_network_delegate().set_cancel_request_with_policy_violating_referrer(
++      true);
++  TestDelegate d;
++  std::unique_ptr<URLRequest> req = default_context().CreateRequest(
++      GURL("http://localhost/"), DEFAULT_PRIORITY, &d,
++      TRAFFIC_ANNOTATION_FOR_TESTS, net::handles::kInvalidNetworkHandle);
++  req->set_referrer_policy(ReferrerPolicy::NEVER_CLEAR);
++  req->SetReferrer("http://abcdefgh.onion/page");
++
++  req->Start();
++  d.RunUntilComplete();
++  EXPECT_TRUE(d.request_failed());
++  EXPECT_THAT(d.request_status(), IsError(ERR_BLOCKED_BY_CLIENT));
++}
++
+ TEST_F(URLRequestTest, RecordsSameOriginReferrerHistogram) {
+   default_network_delegate().set_cancel_request_with_policy_violating_referrer(
+       false);
+diff --git a/third_party/blink/renderer/platform/weborigin/security_policy.cc b/third_party/blink/renderer/platform/weborigin/security_policy.cc
+--- a/third_party/blink/renderer/platform/weborigin/security_policy.cc
++++ b/third_party/blink/renderer/platform/weborigin/security_policy.cc
+@@ -114,6 +114,18 @@ Referrer SecurityPolicy::GenerateReferrer(
+   if (!referrer_url.IsValid())
+     return Referrer(Referrer::NoReferrer(), referrer_policy_no_default);
+ 
++  // davidium: no referrer when leaving a .onion host for a different host.
++  // Tor Browser: network.http.referer.hideOnionSource (001-base-profile.js,
++  // tor-browser#22320), applied in dom/security/ReferrerInfo.cpp
++  // (HandleUserXOriginSendingPolicy). Keep in sync with
++  // net::URLRequestJob::ComputeReferrerForPolicy, which applies the same rule
++  // to redirects and browser-process navigations.
++  const String referrer_host = referrer_url.Host().ToString();
++  if (referrer_host.EndsWithIgnoringAsciiCase(".onion") &&
++      referrer_host != url.Host().ToString()) {
++    return Referrer(Referrer::NoReferrer(), referrer_policy_no_default);
++  }
++
+   // 5. Let referrerOrigin be the result of stripping referrerSource for use as
+   // a referrer, with the origin-only flag set to true.
+   // Creating referrerOrigin can be an expensive operation so we use a lambda
+diff --git a/third_party/blink/renderer/platform/weborigin/security_policy_test.cc b/third_party/blink/renderer/platform/weborigin/security_policy_test.cc
+--- a/third_party/blink/renderer/platform/weborigin/security_policy_test.cc
++++ b/third_party/blink/renderer/platform/weborigin/security_policy_test.cc
+@@ -284,6 +284,46 @@ TEST(SecurityPolicyTest, GenerateReferrer) {
+   }
+ }
+ 
++// davidium: Tor Browser's network.http.referer.hideOnionSource.
++TEST(SecurityPolicyTest, GenerateReferrerHidesOnionSource) {
++  const String kOnionReferrer = "http://abcdefgh.onion/path/page.html";
++
++  for (network::mojom::ReferrerPolicy policy :
++       {network::mojom::ReferrerPolicy::kAlways,
++        network::mojom::ReferrerPolicy::kDefault,
++        network::mojom::ReferrerPolicy::kNoReferrerWhenDowngrade,
++        network::mojom::ReferrerPolicy::kOrigin,
++        network::mojom::ReferrerPolicy::kOriginWhenCrossOrigin,
++        network::mojom::ReferrerPolicy::kStrictOriginWhenCrossOrigin}) {
++    // A different host, onion or not: no referrer.
++    EXPECT_TRUE(SecurityPolicy::GenerateReferrer(
++                    policy, KURL("https://example.com/"), kOnionReferrer)
++                    .referrer.empty());
++    EXPECT_TRUE(SecurityPolicy::GenerateReferrer(
++                    policy, KURL("http://other.onion/"), kOnionReferrer)
++                    .referrer.empty());
++  }
++
++  // The same onion host keeps the policy result, whatever the port.
++  EXPECT_EQ(kOnionReferrer,
++            SecurityPolicy::GenerateReferrer(
++                network::mojom::ReferrerPolicy::kAlways,
++                KURL("http://abcdefgh.onion/other"), kOnionReferrer)
++                .referrer);
++  EXPECT_EQ(kOnionReferrer,
++            SecurityPolicy::GenerateReferrer(
++                network::mojom::ReferrerPolicy::kAlways,
++                KURL("http://abcdefgh.onion:8080/other"), kOnionReferrer)
++                .referrer);
++
++  // A clearnet source is not affected.
++  EXPECT_EQ("https://example.com/a",
++            SecurityPolicy::GenerateReferrer(
++                network::mojom::ReferrerPolicy::kAlways,
++                KURL("http://abcdefgh.onion/"), "https://example.com/a")
++                .referrer);
++}
++
+ TEST(SecurityPolicyTest, GenerateReferrerTruncatesLongUrl) {
+   char buffer[4097];
+   std::fill_n(std::begin(buffer), 4097, 'a');

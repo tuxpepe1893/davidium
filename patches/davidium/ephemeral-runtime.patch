@@ -1,0 +1,690 @@
+# Fixed storage quota (50 GiB pool, 10 GiB per site, capped at half of the volume that holds the in-memory profile; the reported quota does not depend on the disk), static key pins enforced for local roots, and no NSS user trust anchors, as in Tor Browser.
+diff --git a/net/cert/internal/system_trust_store.cc b/net/cert/internal/system_trust_store.cc
+--- a/net/cert/internal/system_trust_store.cc
++++ b/net/cert/internal/system_trust_store.cc
+@@ -251,8 +251,13 @@ std::unique_ptr<SystemTrustStore> CreateSystemTrustStoreChromeForTesting(
+ 
+ std::unique_ptr<SystemTrustStore> CreateSslSystemTrustStoreChromeRoot(
+     std::unique_ptr<TrustStoreChrome> chrome_root) {
+-  return std::make_unique<SystemTrustStoreChrome>(
+-      std::move(chrome_root), std::make_unique<TrustStoreNSS>());
++  // davidium: only the Chrome Root Store is trusted. The NSS database (the user
++  // roots in ~/.pki/nssdb and the system NSS trust settings) is not consulted,
++  // so a root installed on this computer or in this container does not
++  // validate. Tor Browser: browser/app/profile/001-base-profile.js,
++  // security.nocertdb=true, security.enterprise_roots.enabled=false,
++  // security.osclientcerts.autoload=false.
++  return CreateChromeOnlySystemTrustStore(std::move(chrome_root));
+ }
+ 
+ #elif BUILDFLAG(IS_MAC)
+diff --git a/net/cert/key_pinning_state.h b/net/cert/key_pinning_state.h
+--- a/net/cert/key_pinning_state.h
++++ b/net/cert/key_pinning_state.h
+@@ -139,7 +139,11 @@ class NET_EXPORT KeyPinningState
+       const std::vector<SHA256HashValue>& hashes) const;
+ 
+   // True if public key pinning bypass is enabled for local trust anchors.
+-  bool enable_pkp_bypass_for_local_trust_anchors_ = true;
++  // davidium: off, so static pins are enforced for every chain, as in Tor
++  // Browser (browser/app/profile/001-base-profile.js:
++  // security.cert_pinning.enforcement_level=2, "strict": pins are enforced
++  // even when the chain ends in a user-added root).
++  bool enable_pkp_bypass_for_local_trust_anchors_ = false;
+ };
+ 
+ // A dummy implementation that never enforces pinning.
+diff --git a/net/cert/nss_cert_database_unittest.cc b/net/cert/nss_cert_database_unittest.cc
+--- a/net/cert/nss_cert_database_unittest.cc
++++ b/net/cert/nss_cert_database_unittest.cc
+@@ -31,8 +31,12 @@
+ #include "net/cert/cert_net_fetcher.h"
+ #include "net/cert/cert_status_flags.h"
+ #include "net/cert/cert_verify_proc.h"
++#include "net/cert/cert_verify_proc_builtin.h"
+ #include "net/cert/cert_verify_result.h"
+ #include "net/cert/crl_set.h"
++#include "net/cert/internal/system_trust_store.h"
++#include "net/cert/internal/trust_store_chrome.h"
++#include "net/cert/internal/trust_store_nss.h"
+ #include "net/cert/ct_verifier.h"
+ #include "net/cert/do_nothing_ct_verifier.h"
+ #include "net/cert/mock_cert_verifier.h"
+@@ -129,6 +133,27 @@ class MockNSSCertDatabaseObserver : public NSSCertDatabase::Observer {
+   int client_cert_store_changes_ = 0;
+ };
+ 
++#if BUILDFLAG(USE_NSS_SERVER_CERTS)
++// davidium: CertVerifyProc::CreateBuiltinWithChromeRootStore() (and the
++// verifiers of the network service) no longer consult NSS: they trust the
++// Chrome Root Store only (system_trust_store.cc,
++// CreateSslSystemTrustStoreChromeRoot()). The tests below test how the trust
++// settings that NSSCertDatabase writes are read, so they build a verifier from
++// the same two parts that upstream's CreateSslSystemTrustStoreChromeRoot() uses:
++// the Chrome Root Store and TrustStoreNSS.
++scoped_refptr<CertVerifyProc> CreateNssTrustVerifyProc(
++    scoped_refptr<CRLSet> crl_set) {
++  return CreateCertVerifyProcBuiltin(
++      /*net_fetcher=*/nullptr, std::move(crl_set),
++      std::make_unique<DoNothingCTVerifier>(),
++      base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
++      CreateSystemTrustStoreChromeForTesting(
++          std::make_unique<TrustStoreChrome>(),
++          std::make_unique<TrustStoreNSS>()),
++      /*instance_params=*/{}, std::nullopt);
++}
++#endif  // BUILDFLAG(USE_NSS_SERVER_CERTS)
++
+ }  // namespace
+ 
+ class CertDatabaseNSSTest : public TestWithTaskEnvironment {
+@@ -761,13 +786,7 @@ TEST_F(CertDatabaseNSSTest, ImportServerCert) {
+       x509_util::CreateX509CertificateFromCERTCertificate(found_server_cert);
+   ASSERT_TRUE(x509_found_server_cert);
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_found_server_cert.get(), "127.0.0.1",
+@@ -804,13 +823,7 @@ TEST_F(CertDatabaseNSSTest, ImportServerCert_SelfSigned) {
+       x509_util::CreateX509CertificateFromCERTCertificate(puny_cert);
+   ASSERT_TRUE(x509_puny_cert);
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_puny_cert.get(), "xn--wgv71a119e.com",
+@@ -848,13 +861,7 @@ TEST_F(CertDatabaseNSSTest, ImportServerCert_SelfSigned_Trusted) {
+       x509_util::CreateX509CertificateFromCERTCertificate(puny_cert);
+   ASSERT_TRUE(x509_puny_cert);
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_puny_cert.get(), "xn--wgv71a119e.com",
+@@ -896,6 +903,51 @@ TEST_F(CertDatabaseNSSTest, ImportCaAndServerCert) {
+   scoped_refptr<X509Certificate> x509_server_cert =
+       x509_util::CreateX509CertificateFromCERTCertificate(certs[0].get());
+   ASSERT_TRUE(x509_server_cert);
++  scoped_refptr<CertVerifyProc> verify_proc(
++      CreateNssTrustVerifyProc(crl_set_));
++  int flags = 0;
++  CertVerifyResult verify_result;
++  int error = verify_proc->Verify(x509_server_cert.get(), "127.0.0.1",
++                                  /*ocsp_response=*/std::string(),
++                                  /*sct_list=*/std::string(), flags,
++                                  &verify_result, NetLogWithSource());
++  EXPECT_THAT(error, IsOk());
++  EXPECT_EQ(0U, verify_result.cert_status);
++}
++
++// davidium: a CA that the user (or a local proxy) imported into NSS and trusts
++// for SSL does not validate with the verifier that the browser uses.
++TEST_F(CertDatabaseNSSTest, ImportCaAndServerCert_IgnoredByChromeRootStore) {
++  ScopedCERTCertificateList ca_certs = CreateCERTCertificateListFromFile(
++      GetTestCertsDirectory(), "root_ca_cert.pem",
++      X509Certificate::FORMAT_AUTO);
++  ASSERT_EQ(1U, ca_certs.size());
++
++  NSSCertDatabase::ImportCertFailureList failed;
++  EXPECT_TRUE(cert_db_->ImportCACerts(ca_certs, NSSCertDatabase::TRUSTED_SSL,
++                                      &failed));
++  EXPECT_EQ(0U, failed.size());
++
++  ScopedCERTCertificateList certs = CreateCERTCertificateListFromFile(
++      GetTestCertsDirectory(), "ok_cert.pem", X509Certificate::FORMAT_AUTO);
++  ASSERT_EQ(1U, certs.size());
++  EXPECT_TRUE(cert_db_->ImportServerCert(certs, NSSCertDatabase::TRUST_DEFAULT,
++                                         &failed));
++  EXPECT_EQ(0U, failed.size());
++
++  scoped_refptr<X509Certificate> x509_server_cert =
++      x509_util::CreateX509CertificateFromCERTCertificate(certs[0].get());
++  ASSERT_TRUE(x509_server_cert);
++
++  // The verifier that reads the NSS trust settings accepts the chain...
++  CertVerifyResult nss_result;
++  EXPECT_THAT(CreateNssTrustVerifyProc(crl_set_)->Verify(
++                  x509_server_cert.get(), "127.0.0.1",
++                  /*ocsp_response=*/std::string(), /*sct_list=*/std::string(),
++                  /*flags=*/0, &nss_result, NetLogWithSource()),
++              IsOk());
++
++  // ...the one that the browser uses does not.
+   scoped_refptr<CertVerifyProc> verify_proc(
+       CertVerifyProc::CreateBuiltinWithChromeRootStore(
+           /*cert_net_fetcher=*/nullptr, crl_set_,
+@@ -904,14 +956,13 @@ TEST_F(CertDatabaseNSSTest, ImportCaAndServerCert) {
+           /*root_store_data=*/nullptr,
+           /*root_store_mtc_metadata=*/nullptr,
+           /*instance_params=*/{}, std::nullopt));
+-  int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "127.0.0.1",
+                                   /*ocsp_response=*/std::string(),
+-                                  /*sct_list=*/std::string(), flags,
++                                  /*sct_list=*/std::string(), /*flags=*/0,
+                                   &verify_result, NetLogWithSource());
+-  EXPECT_THAT(error, IsOk());
+-  EXPECT_EQ(0U, verify_result.cert_status);
++  EXPECT_THAT(error, IsError(ERR_CERT_AUTHORITY_INVALID));
++  EXPECT_EQ(CERT_STATUS_AUTHORITY_INVALID, verify_result.cert_status);
+ }
+ 
+ TEST_F(CertDatabaseNSSTest, ImportCaAndServerCert_DistrustServer) {
+@@ -945,13 +996,7 @@ TEST_F(CertDatabaseNSSTest, ImportCaAndServerCert_DistrustServer) {
+       x509_util::CreateX509CertificateFromCERTCertificate(certs[0].get());
+   ASSERT_TRUE(x509_server_cert);
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "127.0.0.1",
+@@ -1009,13 +1054,7 @@ TEST_F(CertDatabaseNSSTest, TrustIntermediateCa) {
+ 
+   // Server cert should verify.
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "www.example.com",
+@@ -1080,13 +1119,7 @@ TEST_F(CertDatabaseNSSTest, TrustIntermediateCa2) {
+ 
+   // Server cert should verify.
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "www.example.com",
+@@ -1149,13 +1182,7 @@ TEST_F(CertDatabaseNSSTest, TrustIntermediateCa3) {
+ 
+   // Server cert should verify.
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "www.example.com",
+@@ -1218,13 +1245,7 @@ TEST_F(CertDatabaseNSSTest, TrustIntermediateCa4) {
+ 
+   // Server cert should not verify.
+   scoped_refptr<CertVerifyProc> verify_proc(
+-      CertVerifyProc::CreateBuiltinWithChromeRootStore(
+-          /*cert_net_fetcher=*/nullptr, crl_set_,
+-          std::make_unique<DoNothingCTVerifier>(),
+-          base::MakeRefCounted<DefaultCTPolicyEnforcer>(),
+-          /*root_store_data=*/nullptr,
+-          /*root_store_mtc_metadata=*/nullptr,
+-          /*instance_params=*/{}, std::nullopt));
++      CreateNssTrustVerifyProc(crl_set_));
+   int flags = 0;
+   CertVerifyResult verify_result;
+   int error = verify_proc->Verify(x509_server_cert.get(), "www.example.com",
+diff --git a/net/http/transport_security_state_unittest.cc b/net/http/transport_security_state_unittest.cc
+--- a/net/http/transport_security_state_unittest.cc
++++ b/net/http/transport_security_state_unittest.cc
+@@ -1531,6 +1531,26 @@ TEST_F(TransportSecurityStateTest, UpdateKeyPinsEmptyList) {
+             state.CheckPublicKeyPins(kHost, true, bad_hashes));
+ }
+ 
++// davidium: static pins are enforced even when the chain ends in a root that
++// is not in the Chrome Root Store (a user-added or enterprise root). Tor
++// Browser: 001-base-profile.js, security.cert_pinning.enforcement_level=2.
++TEST_F(TransportSecurityStateTest, StaticPinsEnforcedForLocalTrustAnchors) {
++  AddScopedFeatureList().InitAndEnableFeature(
++      features::kStaticKeyPinningEnforcement);
++  std::vector<SHA256HashValue> bad_hashes = DeserializeHashes(kBadPath);
++  std::vector<SHA256HashValue> good_hashes = DeserializeHashes(kGoodPath);
++
++  ScopedKeyPinningStateChromeDefaults scoped_static_pinning_enable_;
++  TransportSecurityState state;
++
++  EXPECT_EQ(TransportSecurityState::PKPStatus::VIOLATED,
++            state.CheckPublicKeyPins(kHost, /*is_issued_by_known_root=*/false,
++                                     bad_hashes));
++  EXPECT_EQ(TransportSecurityState::PKPStatus::OK,
++            state.CheckPublicKeyPins(kHost, /*is_issued_by_known_root=*/false,
++                                     good_hashes));
++}
++
+ TEST_F(TransportSecurityStateTest, UpdateKeyPinsIncludeSubdomains) {
+   AddScopedFeatureList().InitAndEnableFeature(
+       features::kStaticKeyPinningEnforcement);
+diff --git a/storage/browser/quota/quota_manager_impl.cc b/storage/browser/quota/quota_manager_impl.cc
+--- a/storage/browser/quota/quota_manager_impl.cc
++++ b/storage/browser/quota/quota_manager_impl.cc
+@@ -135,22 +135,14 @@ base::FilePath CreateMediaLicenseBucketPath(const base::FilePath& profile_path,
+ int64_t CalculateReportedQuota(int64_t total_space_bytes,
+                                int64_t usage_bytes,
+                                bool is_incognito) {
+-  base::ClampedNumeric<int64_t> clamped_total_space_bytes(total_space_bytes);
++  // davidium: always usage + 10 GiB. Upstream reports the volume size rounded up
++  // to whole GiB when the volume is smaller than 10 GiB, which would show the
++  // size of a small disk or of a RAM-backed profile directory to web content.
++  // Tor Browser reports the same 10 GiB on every machine (dom/quota/ActorsParent.cpp,
++  // GetTemporaryStorageLimit() and GetGroupLimitForLimit(); tor-browser#41065).
++  // `total_space_bytes` and `is_incognito` no longer matter.
+   base::ClampedNumeric<int64_t> clamped_usage_bytes(usage_bytes);
+-
+-  if ((clamped_total_space_bytes >= 10 * QuotaManagerImpl::kGBytes) ||
+-      is_incognito) {
+-    return clamped_usage_bytes + 10 * QuotaManagerImpl::kGBytes;
+-  }
+-
+-  // Generally, we report a quota value of 10 GiB. However, if there is less
+-  // than 10 GiB of disk space, the quota value we report is disk space rounded
+-  // up to the nearest 1 GiB.
+-  base::ClampedNumeric<int64_t> rounded_total_space_gib =
+-      (clamped_total_space_bytes / QuotaManagerImpl::kGBytes) +
+-      (clamped_total_space_bytes % QuotaManagerImpl::kGBytes != 0);
+-  return clamped_usage_bytes +
+-         rounded_total_space_gib * QuotaManagerImpl::kGBytes;
++  return clamped_usage_bytes + 10 * QuotaManagerImpl::kGBytes;
+ }
+ 
+ }  // namespace
+diff --git a/storage/browser/quota/quota_manager_unittest.cc b/storage/browser/quota/quota_manager_unittest.cc
+--- a/storage/browser/quota/quota_manager_unittest.cc
++++ b/storage/browser/quota/quota_manager_unittest.cc
+@@ -3086,8 +3086,8 @@ TEST_F(QuotaManagerImplTest, StaticReportedQuota_NonBucket_LowDisk) {
+   auto result = GetUsageAndQuotaWithBreakdown(ToStorageKey("http://foo.com/"));
+   EXPECT_EQ(result.status, QuotaStatusCode::kOk);
+   EXPECT_EQ(result.usage, 80);
+-  // Quota == usage + 1 GiB.
+-  EXPECT_EQ(result.quota, 80 + QuotaManagerImpl::kGBytes);
++  // Quota == usage + 10 GiB. davidium: the size of the volume does not matter.
++  EXPECT_EQ(result.quota, 80 + 10 * QuotaManagerImpl::kGBytes);
+ }
+ 
+ TEST_F(QuotaManagerImplTest, StaticReportedQuota_NonBucket_NukeManager) {
+@@ -3217,6 +3217,7 @@ TEST_F(QuotaManagerImplTest, StaticReportedQuota_Bucket_LowDisk) {
+   EXPECT_EQ(result.status, QuotaStatusCode::kOk);
+   EXPECT_EQ(result.usage, 0);
+   EXPECT_NE(result.quota, 4 * QuotaManagerImpl::kGBytes);
++  EXPECT_EQ(result.quota, 10 * QuotaManagerImpl::kGBytes);
+ }
+ 
+ TEST_F(QuotaManagerImplTest, StaticReportedQuota_Bucket_BucketNotFound) {
+@@ -3262,7 +3263,9 @@ TEST_P(QuotaManagerImplParamTest, ReportedQuotaConfigurability) {
+   EXPECT_EQ(result.quota, params.expected_quota);
+ }
+ 
+-const int64_t kStaticQuota = QuotaManagerImpl::kGBytes + 80;
++// davidium: the reported quota does not follow the volume size, so a volume
++// under 10 GiB still reports 10 GiB plus usage.
++const int64_t kStaticQuota = QuotaManagerImpl::kGBytes * 10 + 80;
+ const int64_t kIncognitoStaticQuota = QuotaManagerImpl::kGBytes * 10 + 80;
+ const int64_t kDynamicQuota = (QuotaManagerImpl::kGBytes - 1) / 5;
+ 
+diff --git a/storage/browser/quota/quota_settings.cc b/storage/browser/quota/quota_settings.cc
+--- a/storage/browser/quota/quota_settings.cc
++++ b/storage/browser/quota/quota_settings.cc
+@@ -9,12 +9,10 @@
+ #include <memory>
+ #include <utility>
+ 
+-#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
+ #include "base/numerics/safe_conversions.h"
+-#include "base/rand_util.h"
+ #include "base/system/sys_info.h"
+ #include "base/task/thread_pool.h"
+ #include "base/threading/scoped_blocking_call.h"
+@@ -27,24 +25,42 @@ namespace storage {
+ 
+ namespace {
+ 
+-const int64_t kMBytes = 1024 * 1024;
+-const int kRandomizedPercentage = 10;
+-const double kDefaultPerStorageKeyRatio = 0.75;
+-const double kIncognitoQuotaRatioLowerBound = 0.15;
+-const double kIncognitoQuotaRatioUpperBound = 0.2;
+-
+-QuotaSettings CalculateIncognitoDynamicSettings(
+-    uint64_t physical_memory_amount) {
+-  // The incognito pool size is a fraction of the amount of system memory.
+-  double incognito_pool_size_ratio =
+-      kIncognitoQuotaRatioLowerBound +
+-      (base::RandDouble() *
+-       (kIncognitoQuotaRatioUpperBound - kIncognitoQuotaRatioLowerBound));
+-
++const int64_t kGBytes = 1024 * 1024 * 1024;
++
++// davidium: the pool and the per-site quota that estimate() reports, and the
++// ones a site gets on a normal computer, do not depend on the disk or the memory
++// of this computer, so a site cannot read the size class of the machine from
++// navigator.storage.estimate(). Tor Browser:
++// browser/app/profile/001-base-profile.js sets
++// dom.quotaManager.temporaryStorage.fixedLimit (50 GiB, tor-browser#41065), and
++// dom/quota/ActorsParent.cpp GetTemporaryStorageLimit() returns
++// nsRFPService::GetSpoofedStorageLimit() (50 GiB) under RFPTarget::DiskStorageLimit.
++// QuotaManager::GetGroupLimitForLimit() gives each group a fifth of that,
++// 10 GiB, which is what estimate().quota reports there.
++//
++// What is enforced is the fixed value capped by the volume that holds the
++// profile, because davidium keeps the profile in memory (a tmpfs, see
++// flatpak/davidium-browser.sh and docker/runtime/ram-profile.sh) and a page must
++// not be able to fill the RAM-backed volume or the memory of an incognito
++// profile. The cap is half of the volume (a fifth of the physical memory for
++// incognito), so on a disk of 100 GiB or more the values are exactly the fixed
++// ones. Web content sees only the fixed 10 GiB (CalculateReportedQuota() in
++// quota_manager_impl.cc); where its writes start to fail still shows the cap,
++// as the full disk shows it in Tor Browser.
++const int64_t kFixedPoolSize = 50 * kGBytes;
++const int64_t kFixedPerStorageKeyQuota = kFixedPoolSize / 5;
++const double kPoolRatioOfVolume = 0.5;
++const double kPoolRatioOfPhysicalMemory = 0.2;
++
++QuotaSettings CalculateFixedPoolSettings(int64_t total, double ratio) {
+   QuotaSettings settings;
+   settings.pool_size =
+-      static_cast<int64_t>(physical_memory_amount * incognito_pool_size_ratio);
+-  settings.per_storage_key_quota = settings.pool_size / 3;
++      std::min(kFixedPoolSize, static_cast<int64_t>(total * ratio));
++  // A fifth of the pool, as in Tor Browser (GetGroupLimitForLimit()), and at
++  // most 10 GiB. No random factor, and no separate smaller quota for
++  // session-only sites.
++  settings.per_storage_key_quota =
++      std::min(kFixedPerStorageKeyQuota, settings.pool_size / 5);
+   settings.session_only_per_storage_key_quota = settings.per_storage_key_quota;
+   settings.refresh_interval = base::TimeDelta::Max();
+   return settings;
+@@ -57,22 +73,15 @@ std::optional<QuotaSettings> CalculateNominalDynamicSettings(
+   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
+                                                 base::BlockingType::MAY_BLOCK);
+ 
+-  if (is_incognito &&
+-      !base::FeatureList::IsEnabled(features::kIncreaseIncognitoStorageQuota)) {
+-    return CalculateIncognitoDynamicSettings(
+-        device_info_helper->AmountOfPhysicalMemory());
++  // davidium: an incognito profile is held in memory: its pool is the fixed one
++  // capped by the physical memory (no random share of it).
++  if (is_incognito) {
++    return CalculateFixedPoolSettings(
++        base::saturated_cast<int64_t>(
++            device_info_helper->AmountOfPhysicalMemory()),
++        kPoolRatioOfPhysicalMemory);
+   }
+ 
+-  // The fraction of the device's storage the browser is willing to use for
+-  // temporary storage.
+-  const double kTemporaryPoolSizeRatio = features::kPoolSizeRatio.Get();
+-
+-  // The fixed size in bytes the browser is willing to use for temporary
+-  // storage. If both the ratio and the absolute size are set, the lower value
+-  // will be honored.
+-  const int64_t kTemporaryPoolSizeFixed =
+-      static_cast<int64_t>(features::kPoolSizeBytes.Get());
+-
+   // The amount of the device's storage the browser attempts to
+   // keep free. If there is less than this amount of storage free
+   // on the device, Chrome will grant 0 quota to origins.
+@@ -108,46 +117,23 @@ std::optional<QuotaSettings> CalculateNominalDynamicSettings(
+   const double kMustRemainAvailableRatio =
+       features::kMustRemainAvailableRatio.Get();
+ 
+-  // The fraction of the temporary pool that can be utilized by a single
+-  // StorageKey.
+-  const double kPerStorageKeyTemporaryRatio = kDefaultPerStorageKeyRatio;
+-
+-  // SessionOnly (or ephemeral) origins are allotted a fraction of what
+-  // normal origins are provided, and the amount is capped to a hard limit.
+-  const double kSessionOnlyStorageKeyQuotaRatio = 0.1;  // 10%
+-  const int64_t kMaxSessionOnlyStorageKeyQuota = 300 * kMBytes;
+-
+-  QuotaSettings settings;
+-
+-  int64_t total =
+-      is_incognito ? device_info_helper->AmountOfPhysicalMemory()
+-                   : device_info_helper->AmountOfTotalDiskSpace(partition_path);
++  int64_t total = device_info_helper->AmountOfTotalDiskSpace(partition_path);
+   if (total == -1) {
+     LOG(ERROR) << "Unable to compute QuotaSettings.";
+     return std::nullopt;
+   }
+ 
+-  // Pool size calculated by ratio.
+-  int64_t pool_size_by_ratio = total * kTemporaryPoolSizeRatio;
+-
+-  int64_t pool_size =
+-      kTemporaryPoolSizeFixed > 0
+-          ? std::min(kTemporaryPoolSizeFixed, pool_size_by_ratio)
+-          : pool_size_by_ratio;
+-
+-  settings.pool_size = pool_size;
++  // davidium: the pool and the per-site quota are the fixed values above, capped
++  // by the volume. The amounts of free space the eviction logic keeps in
++  // reserve follow the volume as upstream.
++  QuotaSettings settings =
++      CalculateFixedPoolSettings(total, kPoolRatioOfVolume);
+   settings.should_remain_available =
+       std::min(kShouldRemainAvailableFixed,
+                static_cast<int64_t>(total * kShouldRemainAvailableRatio));
+   settings.must_remain_available =
+       std::min(kMustRemainAvailableFixed,
+                static_cast<int64_t>(total * kMustRemainAvailableRatio));
+-  settings.per_storage_key_quota = pool_size * kPerStorageKeyTemporaryRatio;
+-  settings.session_only_per_storage_key_quota =
+-      std::min(base::RandomizeByPercentage(kMaxSessionOnlyStorageKeyQuota,
+-                                           kRandomizedPercentage),
+-               base::ClampRound<int64_t>(settings.per_storage_key_quota *
+-                                         kSessionOnlyStorageKeyQuotaRatio));
+   settings.refresh_interval = base::Seconds(60);
+   return settings;
+ }
+@@ -172,11 +158,11 @@ QuotaDeviceInfoHelper* GetDefaultDeviceInfoHelper() {
+   return singleton.get();
+ }
+ 
+-double GetIncognitoQuotaRatioLowerBound_ForTesting() {
+-  return kIncognitoQuotaRatioLowerBound;
++int64_t GetFixedPoolSize_ForTesting() {
++  return kFixedPoolSize;
+ }
+-double GetIncognitoQuotaRatioUpperBound_ForTesting() {
+-  return kIncognitoQuotaRatioUpperBound;
++int64_t GetFixedPerStorageKeyQuota_ForTesting() {
++  return kFixedPerStorageKeyQuota;
+ }
+ 
+ }  // namespace storage
+diff --git a/storage/browser/quota/quota_settings.h b/storage/browser/quota/quota_settings.h
+--- a/storage/browser/quota/quota_settings.h
++++ b/storage/browser/quota/quota_settings.h
+@@ -74,8 +74,10 @@ using GetQuotaSettingsFunc =
+ // |callback| function based on the size of the volume containing the storage
+ // partition and a guestimate of the size required for the OS. The refresh
+ // interval is 60 seconds to accommodate changes to the size of the volume.
+-// Except, in the case of incognito, the pool size and quota values are based
+-// on the amount of physical memory and the refresh interval is maxed out.
++// davidium: the pool size is 50 GiB and the per-storage-key quota 10 GiB (Tor
++// Browser's values), capped at half of the volume (a fifth of the physical
++// memory for incognito), so a RAM-backed profile cannot be filled. On a volume
++// of 100 GiB or more the values do not depend on the size of the volume.
+ COMPONENT_EXPORT(STORAGE_BROWSER)
+ void GetNominalDynamicSettings(const base::FilePath& partition_path,
+                                bool is_incognito,
+@@ -92,9 +94,9 @@ inline QuotaSettings GetHardCodedSettings(int64_t per_storage_key_quota) {
+ }
+ 
+ COMPONENT_EXPORT(STORAGE_BROWSER)
+-double GetIncognitoQuotaRatioLowerBound_ForTesting();
++int64_t GetFixedPoolSize_ForTesting();
+ COMPONENT_EXPORT(STORAGE_BROWSER)
+-double GetIncognitoQuotaRatioUpperBound_ForTesting();
++int64_t GetFixedPerStorageKeyQuota_ForTesting();
+ 
+ // Returns object that can fetch actual total disk space; instance lives
+ // as long as the process is a live.
+diff --git a/storage/browser/quota/quota_settings_unittest.cc b/storage/browser/quota/quota_settings_unittest.cc
+--- a/storage/browser/quota/quota_settings_unittest.cc
++++ b/storage/browser/quota/quota_settings_unittest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "storage/browser/quota/quota_settings.h"
+ 
++#include <algorithm>
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -26,6 +27,7 @@ namespace {
+ 
+ constexpr uint64_t kLowPhysicalMemory = 1024 * 1024;
+ constexpr uint64_t kHighPhysicalMemory = 65536 * kLowPhysicalMemory;
++constexpr int64_t kGiB = 1024 * 1024 * 1024;
+ 
+ }  // namespace
+ 
+@@ -84,14 +86,17 @@ class QuotaSettingsIncognitoTest : public QuotaSettingsTest {
+     std::optional<QuotaSettings> settings =
+         GetSettings(true, &device_info_helper_);
+     ASSERT_TRUE(settings.has_value());
+-    const uint64_t pool_size =
+-        base::checked_cast<uint64_t>(settings->pool_size);
+-    EXPECT_LE(
+-        physical_memory_amount * GetIncognitoQuotaRatioLowerBound_ForTesting(),
+-        pool_size);
+-    EXPECT_GE(
+-        physical_memory_amount * GetIncognitoQuotaRatioUpperBound_ForTesting(),
+-        pool_size);
++    // davidium: the fixed pool, capped at a fifth of the physical memory.
++    const int64_t expected_pool = std::min<int64_t>(
++        GetFixedPoolSize_ForTesting(),
++        static_cast<int64_t>(physical_memory_amount * 0.2));
++    EXPECT_EQ(settings->pool_size, expected_pool);
++    EXPECT_EQ(settings->per_storage_key_quota,
++              std::min(GetFixedPerStorageKeyQuota_ForTesting(),
++                       expected_pool / 5));
++    EXPECT_EQ(settings->session_only_per_storage_key_quota,
++              settings->per_storage_key_quota);
++    EXPECT_EQ(settings->refresh_interval, base::TimeDelta::Max());
+   }
+ 
+  private:
+@@ -106,10 +111,45 @@ TEST_F(QuotaSettingsTest, Default) {
+   std::optional<QuotaSettings> settings =
+       GetSettings(false, &device_info_helper);
+   ASSERT_TRUE(settings.has_value());
+-  // 1600 = 2000 * default PoolSizeRatio (0.8)
+-  EXPECT_EQ(settings->pool_size, 1600);
+-  // 1200 = 1600 * default PerStorageKeyRatio (.75)
+-  EXPECT_EQ(settings->per_storage_key_quota, 1200);
++  // davidium: the fixed 50 GiB pool and 10 GiB per-site quota are capped at half
++  // of the volume, and the per-site quota at a fifth of the pool.
++  EXPECT_EQ(settings->pool_size, 1000);
++  EXPECT_EQ(settings->per_storage_key_quota, 200);
++  EXPECT_EQ(settings->session_only_per_storage_key_quota, 200);
++}
++
++TEST_F(QuotaSettingsTest, FixedOnLargeVolumes) {
++  // From 100 GiB up the values are the fixed ones (Tor Browser, tor-browser#41065)
++  // and do not depend on the size of the volume.
++  for (int64_t volume : {100 * kGiB, 500 * kGiB, int64_t{8} * 1024 * kGiB}) {
++    MockQuotaDeviceInfoHelper device_info_helper;
++    ON_CALL(device_info_helper, AmountOfTotalDiskSpace(_))
++        .WillByDefault(::testing::Return(volume));
++    std::optional<QuotaSettings> settings =
++        GetSettings(false, &device_info_helper);
++    ASSERT_TRUE(settings.has_value());
++    EXPECT_EQ(settings->pool_size, 50 * kGiB);
++    EXPECT_EQ(settings->pool_size, GetFixedPoolSize_ForTesting());
++    EXPECT_EQ(settings->per_storage_key_quota, 10 * kGiB);
++    EXPECT_EQ(settings->per_storage_key_quota,
++              GetFixedPerStorageKeyQuota_ForTesting());
++    EXPECT_EQ(settings->session_only_per_storage_key_quota, 10 * kGiB);
++  }
++}
++
++TEST_F(QuotaSettingsTest, CappedOnRamSizedVolumes) {
++  // A tmpfs profile (Flatpak: a share of the RAM under $XDG_RUNTIME_DIR, Docker:
++  // /ram) is never filled by one page: pool is half of it, a site gets a fifth of
++  // the pool.
++  MockQuotaDeviceInfoHelper device_info_helper;
++  ON_CALL(device_info_helper, AmountOfTotalDiskSpace(_))
++      .WillByDefault(::testing::Return(2 * kGiB));
++  std::optional<QuotaSettings> settings =
++      GetSettings(false, &device_info_helper);
++  ASSERT_TRUE(settings.has_value());
++  EXPECT_EQ(settings->pool_size, kGiB);
++  EXPECT_EQ(settings->per_storage_key_quota, kGiB / 5);
++  EXPECT_EQ(settings->session_only_per_storage_key_quota, kGiB / 5);
+ }
+ 
+ TEST_F(QuotaSettingsTest, FeatureParamsWithLargeFixedQuota) {
+@@ -129,7 +169,7 @@ TEST_F(QuotaSettingsTest, FeatureParamsWithLargeFixedQuota) {
+       GetSettings(false, &device_info_helper);
+   ASSERT_TRUE(settings.has_value());
+ 
+-  EXPECT_EQ(settings->pool_size, 1600);
++  EXPECT_EQ(settings->pool_size, 1000);
+   EXPECT_EQ(settings->must_remain_available, 20);
+   EXPECT_EQ(settings->should_remain_available, 200);
+ }
+@@ -151,7 +191,7 @@ TEST_F(QuotaSettingsTest, FeatureParamsWithSmallFixedQuota) {
+       GetSettings(false, &device_info_helper);
+   ASSERT_TRUE(settings.has_value());
+ 
+-  EXPECT_EQ(settings->pool_size, 20);
++  EXPECT_EQ(settings->pool_size, 1000);
+   EXPECT_EQ(settings->must_remain_available, 5);
+   EXPECT_EQ(settings->should_remain_available, 60);
+ }
+@@ -170,7 +210,7 @@ TEST_F(QuotaSettingsTest, FeatureParamsWithoutFixedQuota) {
+       GetSettings(false, &device_info_helper);
+   ASSERT_TRUE(settings.has_value());
+ 
+-  EXPECT_EQ(settings->pool_size, 1600);
++  EXPECT_EQ(settings->pool_size, 1000);
+   EXPECT_EQ(settings->must_remain_available, 20);
+   EXPECT_EQ(settings->should_remain_available, 200);
+ }

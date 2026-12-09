@@ -1,0 +1,768 @@
+# Tor Browser parity in Blink: en-US keyboard code/keyCode/Shift/Alt state, touch and pen PointerEvent and Touch values, no OS accent color, and navigator.onLine always true with no online/offline events.
+diff --git a/third_party/blink/renderer/core/events/build.gni b/third_party/blink/renderer/core/events/build.gni
+--- a/third_party/blink/renderer/core/events/build.gni
++++ b/third_party/blink/renderer/core/events/build.gni
+@@ -21,6 +21,10 @@ blink_core_sources_events = [
+   "composition_event.h",
+   "current_input_event.cc",
+   "current_input_event.h",
++  "davidium_keyboard_table.cc",
++  "davidium_keyboard_table.h",
++  "davidium_network_state.cc",
++  "davidium_network_state.h",
+   "drag_event.cc",
+   "drag_event.h",
+   "error_event.cc",
+diff --git a/third_party/blink/renderer/core/events/davidium_keyboard_table.cc b/third_party/blink/renderer/core/events/davidium_keyboard_table.cc
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/events/davidium_keyboard_table.cc
+@@ -0,0 +1,206 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Portions of this file (the key tables kControlKeys and kCharacterKeys) are
++// copied from Tor Browser, Copyright Mozilla Foundation and contributors
++// (Tor Project's fork), and remain licensed under the Mozilla Public License,
++// v. 2.0. See the notice below and the entry in NOTICE. The rest of the file
++// is BSD-licensed davidium code.
++//
++// The key tables below are Tor Browser's "consensus" en-US keyboard, used when
++// resistFingerprinting is on (RFPTarget::KeyboardEvents):
++//   toolkit/components/resistfingerprinting/KeyCodeConsensus_En_US.inc in
++//   https://gitlab.torproject.org/tpo/applications/tor-browser, branch
++//   tor-browser-153.9.0esr-16.0-1 (Tor Browser 16.0, Firefox ESR 153).
++// That file is MPL-2.0 ("This Source Code Form is subject to the terms of the
++// Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with
++// this file, You can obtain one at https://mozilla.org/MPL/2.0/."). Only the
++// table values are taken from it. The key names, DOM codes, Shift states and
++// keyCode numbers are copied; the DOM_VK_* names are resolved to numbers with
++// dom/webidl/KeyEvent.webidl from the same branch. The lookup code is written
++// for Blink.
++//
++// keyCode numbers are Gecko's, not Chromium's: Firefox reports 59 for ";",
++// 61 for "=" and 173 for "-", Chromium 186, 187 and 189. The table keeps
++// Gecko's values on purpose, so that pages see what Tor Browser shows.
++
++#include "third_party/blink/renderer/core/events/davidium_keyboard_table.h"
++
++#include <iterator>
++
++namespace blink {
++
++namespace {
++
++struct ControlKey {
++  const char* key;
++  const char* code;
++  unsigned key_code;
++};
++
++struct CharacterKey {
++  const char* key;
++  const char* code;
++  unsigned key_code;
++  bool shift;
++};
++
++// Named (non-character) keys: CONTROL(...) rows of the Tor Browser table. Keys
++// that are not listed (ContextMenu, Pause, PrintScreen, ScrollLock, Help,
++// F13 and above, Clear) get no spoofed value there either.
++constexpr ControlKey kControlKeys[] = {
++    {"Alt", "AltLeft", 0x12},
++    {"ArrowDown", "ArrowDown", 0x28},
++    {"ArrowLeft", "ArrowLeft", 0x25},
++    {"ArrowRight", "ArrowRight", 0x27},
++    {"ArrowUp", "ArrowUp", 0x26},
++    {"Backspace", "Backspace", 0x08},
++    {"CapsLock", "CapsLock", 0x14},
++    {"Control", "ControlLeft", 0x11},
++    {"Delete", "Delete", 0x2E},
++    {"End", "End", 0x23},
++    {"Enter", "Enter", 0x0D},
++    {"Escape", "Escape", 0x1B},
++    {"Home", "Home", 0x24},
++    {"Insert", "Insert", 0x2D},
++    {"Meta", "MetaLeft", 0x5B},
++    {"PageDown", "PageDown", 0x22},
++    {"PageUp", "PageUp", 0x21},
++    {"Shift", "ShiftLeft", 0x10},
++    {"Tab", "Tab", 0x09},
++    {"F1", "F1", 0x70},
++    {"F2", "F2", 0x71},
++    {"F3", "F3", 0x72},
++    {"F4", "F4", 0x73},
++    {"F5", "F5", 0x74},
++    {"F6", "F6", 0x75},
++    {"F7", "F7", 0x76},
++    {"F8", "F8", 0x77},
++    {"F9", "F9", 0x78},
++    {"F10", "F10", 0x79},
++    {"F11", "F11", 0x7A},
++    {"F12", "F12", 0x7B},};
++
++// Character keys: KEY(...) rows of the Tor Browser table.
++constexpr CharacterKey kCharacterKeys[] = {
++    {" ", "Space", 0x20, false},
++    {",", "Comma", 0xBC, false},
++    {"<", "Comma", 0xBC, true},
++    {".", "Period", 0xBE, false},
++    {">", "Period", 0xBE, true},
++    {"/", "Slash", 0xBF, false},
++    {"?", "Slash", 0xBF, true},
++    {";", "Semicolon", 0x3B, false},
++    {":", "Semicolon", 0x3B, true},
++    {"'", "Quote", 0xDE, false},
++    {"\"", "Quote", 0xDE, true},
++    {"[", "BracketLeft", 0xDB, false},
++    {"{", "BracketLeft", 0xDB, true},
++    {"]", "BracketRight", 0xDD, false},
++    {"}", "BracketRight", 0xDD, true},
++    {"`", "Backquote", 0xC0, false},
++    {"~", "Backquote", 0xC0, true},
++    {"\\", "Backslash", 0xDC, false},
++    {"|", "Backslash", 0xDC, true},
++    {"-", "Minus", 0xAD, false},
++    {"_", "Minus", 0xAD, true},
++    {"=", "Equal", 0x3D, false},
++    {"+", "Equal", 0x3D, true},
++    {"A", "KeyA", 0x41, true},
++    {"B", "KeyB", 0x42, true},
++    {"C", "KeyC", 0x43, true},
++    {"D", "KeyD", 0x44, true},
++    {"E", "KeyE", 0x45, true},
++    {"F", "KeyF", 0x46, true},
++    {"G", "KeyG", 0x47, true},
++    {"H", "KeyH", 0x48, true},
++    {"I", "KeyI", 0x49, true},
++    {"J", "KeyJ", 0x4A, true},
++    {"K", "KeyK", 0x4B, true},
++    {"L", "KeyL", 0x4C, true},
++    {"M", "KeyM", 0x4D, true},
++    {"N", "KeyN", 0x4E, true},
++    {"O", "KeyO", 0x4F, true},
++    {"P", "KeyP", 0x50, true},
++    {"Q", "KeyQ", 0x51, true},
++    {"R", "KeyR", 0x52, true},
++    {"S", "KeyS", 0x53, true},
++    {"T", "KeyT", 0x54, true},
++    {"U", "KeyU", 0x55, true},
++    {"V", "KeyV", 0x56, true},
++    {"W", "KeyW", 0x57, true},
++    {"X", "KeyX", 0x58, true},
++    {"Y", "KeyY", 0x59, true},
++    {"Z", "KeyZ", 0x5A, true},
++    {"a", "KeyA", 0x41, false},
++    {"b", "KeyB", 0x42, false},
++    {"c", "KeyC", 0x43, false},
++    {"d", "KeyD", 0x44, false},
++    {"e", "KeyE", 0x45, false},
++    {"f", "KeyF", 0x46, false},
++    {"g", "KeyG", 0x47, false},
++    {"h", "KeyH", 0x48, false},
++    {"i", "KeyI", 0x49, false},
++    {"j", "KeyJ", 0x4A, false},
++    {"k", "KeyK", 0x4B, false},
++    {"l", "KeyL", 0x4C, false},
++    {"m", "KeyM", 0x4D, false},
++    {"n", "KeyN", 0x4E, false},
++    {"o", "KeyO", 0x4F, false},
++    {"p", "KeyP", 0x50, false},
++    {"q", "KeyQ", 0x51, false},
++    {"r", "KeyR", 0x52, false},
++    {"s", "KeyS", 0x53, false},
++    {"t", "KeyT", 0x54, false},
++    {"u", "KeyU", 0x55, false},
++    {"v", "KeyV", 0x56, false},
++    {"w", "KeyW", 0x57, false},
++    {"x", "KeyX", 0x58, false},
++    {"y", "KeyY", 0x59, false},
++    {"z", "KeyZ", 0x5A, false},
++    {"0", "Digit0", 0x30, false},
++    {"1", "Digit1", 0x31, false},
++    {"2", "Digit2", 0x32, false},
++    {"3", "Digit3", 0x33, false},
++    {"4", "Digit4", 0x34, false},
++    {"5", "Digit5", 0x35, false},
++    {"6", "Digit6", 0x36, false},
++    {"7", "Digit7", 0x37, false},
++    {"8", "Digit8", 0x38, false},
++    {"9", "Digit9", 0x39, false},
++    {")", "Digit0", 0x30, true},
++    {"!", "Digit1", 0x31, true},
++    {"@", "Digit2", 0x32, true},
++    {"#", "Digit3", 0x33, true},
++    {"$", "Digit4", 0x34, true},
++    {"%", "Digit5", 0x35, true},
++    {"^", "Digit6", 0x36, true},
++    {"&", "Digit7", 0x37, true},
++    {"*", "Digit8", 0x38, true},
++    {"(", "Digit9", 0x39, true},};
++
++}  // namespace
++
++bool LookupDavidiumSpoofedKey(const String& key,
++                              bool is_character,
++                              DavidiumSpoofedKey* result) {
++  if (is_character) {
++    for (const CharacterKey& entry : kCharacterKeys) {
++      if (key == entry.key) {
++        *result = {entry.code, entry.key_code, entry.shift};
++        return true;
++      }
++    }
++    return false;
++  }
++  for (const ControlKey& entry : kControlKeys) {
++    if (key == entry.key) {
++      *result = {entry.code, entry.key_code, false};
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace blink
+diff --git a/third_party/blink/renderer/core/events/davidium_keyboard_table.h b/third_party/blink/renderer/core/events/davidium_keyboard_table.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/events/davidium_keyboard_table.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_KEYBOARD_TABLE_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_KEYBOARD_TABLE_H_
++
++#include "third_party/blink/renderer/core/core_export.h"
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++
++namespace blink {
++
++// What a page sees for a key on the spoofed en-US keyboard layout.
++struct DavidiumSpoofedKey {
++  // KeyboardEvent.code. Modifier keys use the left-hand name ("ShiftLeft").
++  const char* code;
++  // KeyboardEvent.keyCode, in Gecko's numbering (see the table file).
++  unsigned key_code;
++  // Whether Shift is held on the en-US layout when this key value is typed.
++  // Only meaningful for character keys.
++  bool shift;
++};
++
++// Looks up |key| (KeyboardEvent.key) in Tor Browser's en-US key table.
++// |is_character| is true when the key value is a character ("a", "?", " ")
++// and false when it is a named key ("Enter", "ArrowUp", "Shift", "F5").
++// Returns false when the table has no entry: Tor Browser then reports an empty
++// code and keyCode 0.
++CORE_EXPORT bool LookupDavidiumSpoofedKey(const String& key,
++                                          bool is_character,
++                                          DavidiumSpoofedKey* result);
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_KEYBOARD_TABLE_H_
+diff --git a/third_party/blink/renderer/core/events/davidium_network_state.cc b/third_party/blink/renderer/core/events/davidium_network_state.cc
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/events/davidium_network_state.cc
+@@ -0,0 +1,40 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "third_party/blink/renderer/core/events/davidium_network_state.h"
++
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/platform/bindings/script_state.h"
++#include "v8/include/v8.h"
++
++namespace blink {
++
++bool DavidiumReportsAlwaysOnLine() {
++  v8::Isolate* isolate = v8::Isolate::TryGetCurrent();
++  if (!isolate || !isolate->InContext()) {
++    return false;
++  }
++  ExecutionContext* context =
++      ExecutionContext::From(ScriptState::ForCurrentRealm(isolate));
++  if (!context) {
++    return false;
++  }
++  // Tor Browser answers "online" in workers as well, whatever their window is
++  // (dom/workers/WorkerScope.cpp, dom/workers/WorkerPrivate.cpp).
++  if (context->IsWorkerGlobalScope()) {
++    return true;
++  }
++  if (auto* window = DynamicTo<LocalDOMWindow>(context)) {
++    // A detached window has no frame; it is spoofed like any other web
++    // content (LocalFrame::ShouldSpoofWebExposedValues() does the same when
++    // there is no window).
++    const LocalFrame* frame = window->GetFrame();
++    return !frame || frame->ShouldSpoofWebExposedValues();
++  }
++  return false;
++}
++
++}  // namespace blink
+diff --git a/third_party/blink/renderer/core/events/davidium_network_state.h b/third_party/blink/renderer/core/events/davidium_network_state.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/events/davidium_network_state.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_NETWORK_STATE_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_NETWORK_STATE_H_
++
++#include "third_party/blink/renderer/core/core_export.h"
++
++namespace blink {
++
++// True when the script that is running must always be told that the browser is
++// online (navigator.onLine is true, no "online" or "offline" event). That is
++// every worker, and every window that is not a WebUI page, like Tor Browser's
++// RFPTarget::NetworkConnection (dom/base/Navigator.cpp, Navigator::OnLine, and
++// dom/workers/WorkerScope.cpp, WorkerGlobalScope::Navigator). The check uses the
++// realm of the running JavaScript, which is the realm of the Navigator being
++// read. When no script is running it returns false.
++CORE_EXPORT bool DavidiumReportsAlwaysOnLine();
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_EVENTS_DAVIDIUM_NETWORK_STATE_H_
+diff --git a/third_party/blink/renderer/core/events/keyboard_event.cc b/third_party/blink/renderer/core/events/keyboard_event.cc
+--- a/third_party/blink/renderer/core/events/keyboard_event.cc
++++ b/third_party/blink/renderer/core/events/keyboard_event.cc
+@@ -22,11 +22,14 @@
+ 
+ #include "third_party/blink/renderer/core/events/keyboard_event.h"
+ 
++#include <string>
++
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_keyboard_event_init.h"
+ #include "third_party/blink/renderer/core/editing/ime/input_method_controller.h"
++#include "third_party/blink/renderer/core/events/davidium_keyboard_table.h"
+ #include "third_party/blink/renderer/core/event_interface_names.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+@@ -35,6 +38,7 @@
+ #include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/windows_keyboard_codes.h"
++#include "ui/events/keycodes/dom/dom_key.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
+ 
+ namespace blink {
+@@ -133,6 +137,55 @@ KeyboardEvent::KeyboardEvent(const WebKeyboardEvent& key,
+   else
+     key_code_ = char_code_;
+ 
++  // davidium: report Tor Browser's en-US keyboard instead of the user's layout.
++  // Tor Browser: dom/events/KeyboardEvent.cpp (ShouldResistFingerprinting,
++  // GetCode, ComputeTraditionalKeyCode, AltKey, ShiftKey, GetModifierState) and
++  // nsRFPService.cpp (GetSpoofedCode, GetSpoofedKeyCode,
++  // GetSpoofedModifierStates), RFPTarget::KeyboardEvents. This constructor only
++  // builds events from the browser's own input, so script-created events
++  // (Gecko's mInitializedByJS) are never touched. Numpad keys are exempt, as in
++  // Tor Browser, and so are WebUI documents (LocalFrame::
++  // ShouldSpoofWebExposedValues()). Only the values pages read are replaced;
++  // key stays as typed. Control and Meta state is left alone, because web apps
++  // use it for shortcuts.
++  LocalFrame* frame = dom_window ? dom_window->GetFrame() : nullptr;
++  if (frame && frame->ShouldSpoofWebExposedValues() &&
++      location_ != kDomKeyLocationNumpad) {
++    const bool is_character = ui::DomKey(key.dom_key).IsCharacter();
++    DavidiumSpoofedKey spoofed;
++    const bool found = LookupDavidiumSpoofedKey(key_, is_character, &spoofed);
++    spoof_layout_ = true;
++    spoofed_key_code_ = key_code_;
++    if (type() == event_type_names::kKeydown ||
++        type() == event_type_names::kKeyup) {
++      // No table entry: Tor Browser reports keyCode 0. Deliberate deviation:
++      // an IME keydown (VKEY_PROCESSKEY, 0xE5 = 229) keeps its keyCode,
++      // because pages and Blink's own dictation code use it to tell
++      // input-method keys apart. Its key is "Process" (or empty), which is not
++      // in the table, so code and Shift state are still spoofed and no key
++      // identity is revealed.
++      if (key_code_ == 0xE5) {  // VKEY_PROCESSKEY
++        spoofed_key_code_ = key_code_;
++      } else {
++        spoofed_key_code_ = found ? spoofed.key_code : 0;
++      }
++    }
++    if (found) {
++      std::string code = spoofed.code;
++      // The table holds the left-hand key; Tor Browser turns "Left" into
++      // "Right" when the key is on the right.
++      if (location_ == kDomKeyLocationRight && code.size() >= 4 &&
++          code.compare(code.size() - 4, 4, "Left") == 0) {
++        code.replace(code.size() - 4, 4, "Right");
++      }
++      spoofed_code_ = FromUtf8(code);
++      if (is_character) {
++        has_spoofed_shift_ = true;
++        spoofed_shift_ = spoofed.shift;
++      }
++    }
++  }
++
+ #if BUILDFLAG(IS_ANDROID)
+   // FIXME: Check to see if this applies to other OS.
+   // If the key event belongs to IME composition then propagate to JS.
+@@ -191,6 +244,36 @@ int KeyboardEvent::charCode() const {
+   return char_code_;
+ }
+ 
++const String& KeyboardEvent::codeForBindings() const {
++  return spoof_layout_ ? spoofed_code_ : code_;
++}
++
++int KeyboardEvent::keyCodeForBindings() const {
++  return spoof_layout_ ? spoofed_key_code_ : key_code_;
++}
++
++bool KeyboardEvent::shiftKeyForBindings() const {
++  return has_spoofed_shift_ ? spoofed_shift_ : shiftKey();
++}
++
++bool KeyboardEvent::altKeyForBindings() const {
++  // The en-US table has no entry that needs Alt.
++  return has_spoofed_shift_ ? false : altKey();
++}
++
++bool KeyboardEvent::getModifierStateForBindings(
++    const String& key_identifier) const {
++  if (has_spoofed_shift_) {
++    if (key_identifier == "Shift") {
++      return spoofed_shift_;
++    }
++    if (key_identifier == "Alt" || key_identifier == "AltGraph") {
++      return false;
++    }
++  }
++  return getModifierState(key_identifier);
++}
++
+ const AtomicString& KeyboardEvent::InterfaceName() const {
+   return event_interface_names::kKeyboardEvent;
+ }
+@@ -203,7 +286,7 @@ unsigned KeyboardEvent::which() const {
+   // Netscape's "which" returns a virtual key code for keydown and keyup, and a
+   // character code for keypress.  That's exactly what IE's "keyCode" returns.
+   // So they are the same for keyboard events.
+-  return (unsigned)keyCode();
++  return (unsigned)keyCodeForBindings();
+ }
+ 
+ bool KeyboardEvent::IsEnterKeyKeydownEvent(Event& event) {
+diff --git a/third_party/blink/renderer/core/events/keyboard_event.h b/third_party/blink/renderer/core/events/keyboard_event.h
+--- a/third_party/blink/renderer/core/events/keyboard_event.h
++++ b/third_party/blink/renderer/core/events/keyboard_event.h
+@@ -92,6 +92,18 @@ class CORE_EXPORT KeyboardEvent final : public UIEventWithKeyState {
+   int keyCode()
+       const;  // key code for keydown and keyup, character for keypress
+   int charCode() const;  // character code for keypress, 0 for keydown and keyup
++
++  // davidium: what pages see through KeyboardEvent.code, .keyCode, .which,
++  // .shiftKey, .altKey and getModifierState(). Tor Browser (RFPTarget::
++  // KeyboardEvents, dom/events/KeyboardEvent.cpp) answers from an en-US layout
++  // for trusted events, so the layout of the user's keyboard does not show.
++  // They return the real value for script-created events, numpad keys and
++  // frames that are not spoofed. Blink's own code uses the accessors above.
++  const String& codeForBindings() const;
++  int keyCodeForBindings() const;
++  bool shiftKeyForBindings() const;
++  bool altKeyForBindings() const;
++  bool getModifierStateForBindings(const String& key_identifier) const;
+   bool repeat() const { return GetModifiers() & WebInputEvent::kIsAutoRepeat; }
+ 
+   const AtomicString& InterfaceName() const override;
+@@ -113,6 +125,14 @@ class CORE_EXPORT KeyboardEvent final : public UIEventWithKeyState {
+   bool is_composing_ = false;
+   unsigned char_code_ = 0;
+   unsigned key_code_ = 0;
++
++  // davidium: spoofed values, valid when |spoof_layout_| is set (see
++  // KeyboardEvent::KeyboardEvent(const WebKeyboardEvent&, ...)).
++  bool spoof_layout_ = false;
++  String spoofed_code_;
++  unsigned spoofed_key_code_ = 0;
++  bool has_spoofed_shift_ = false;
++  bool spoofed_shift_ = false;
+ };
+ 
+ template <>
+diff --git a/third_party/blink/renderer/core/events/keyboard_event.idl b/third_party/blink/renderer/core/events/keyboard_event.idl
+--- a/third_party/blink/renderer/core/events/keyboard_event.idl
++++ b/third_party/blink/renderer/core/events/keyboard_event.idl
+@@ -23,6 +23,10 @@
+ [
+     Exposed=Window
+ ] interface KeyboardEvent : UIEvent {
++    // davidium: code, shiftKey, altKey, keyCode and getModifierState() go
++    // through the *ForBindings accessors, which report Tor Browser's en-US
++    // keyboard for trusted events (RFPTarget::KeyboardEvents). Blink's own
++    // code keeps reading the real values.
+     [CallWith=ScriptState] constructor(DOMString type, optional KeyboardEventInit eventInitDict = {});
+     // KeyLocationCode
+     const unsigned long DOM_KEY_LOCATION_STANDARD = 0x00;
+@@ -30,15 +34,15 @@
+     const unsigned long DOM_KEY_LOCATION_RIGHT    = 0x02;
+     const unsigned long DOM_KEY_LOCATION_NUMPAD   = 0x03;
+     readonly attribute DOMString        key;
+-    readonly attribute DOMString        code;
++    [ImplementedAs=codeForBindings] readonly attribute DOMString        code;
+     readonly attribute unsigned long    location;
+     readonly attribute boolean          ctrlKey;
+-    readonly attribute boolean          shiftKey;
+-    readonly attribute boolean          altKey;
++    [ImplementedAs=shiftKeyForBindings] readonly attribute boolean          shiftKey;
++    [ImplementedAs=altKeyForBindings] readonly attribute boolean          altKey;
+     readonly attribute boolean          metaKey;
+     readonly attribute boolean          repeat;
+     readonly attribute boolean          isComposing;
+-    boolean getModifierState(DOMString keyArg);
++    [ImplementedAs=getModifierStateForBindings] boolean getModifierState(DOMString keyArg);
+ 
+     // https://w3c.github.io/uievents/#idl-interface-KeyboardEvent-initializers
+     [CallWith=ScriptState, Measure] void initKeyboardEvent(DOMString type,
+@@ -54,5 +58,5 @@
+ 
+     // https://w3c.github.io/uievents/#KeyboardEvent-supplemental-interface
+     readonly attribute long charCode;
+-    readonly attribute long keyCode;
++    [ImplementedAs=keyCodeForBindings] readonly attribute long keyCode;
+ };
+diff --git a/third_party/blink/renderer/core/events/pointer_event.cc b/third_party/blink/renderer/core/events/pointer_event.cc
+--- a/third_party/blink/renderer/core/events/pointer_event.cc
++++ b/third_party/blink/renderer/core/events/pointer_event.cc
+@@ -9,8 +9,11 @@
+ #include "third_party/blink/renderer/core/dom/element.h"
+ #include "third_party/blink/renderer/core/dom/events/event_dispatcher.h"
+ #include "third_party/blink/renderer/core/dom/events/event_path.h"
++#include "third_party/blink/renderer/core/dom/node.h"
+ #include "third_party/blink/renderer/core/events/pointer_event_util.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/pointer_type_names.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+@@ -220,6 +223,21 @@ DispatchEventResult PointerEvent::DispatchEvent(EventDispatcher& dispatcher) {
+     return DispatchEventResult::kNotCanceled;  // Shouldn't happen.
+ 
+   if (isTrusted()) {
++    // davidium: Tor Browser spoofs trusted touch and pen pointer events
++    // (RFPTarget::PointerEvents, dom/events/PointerEvent.cpp). The event is
++    // changed here, at dispatch, because this is the one place that sees every
++    // browser-made pointer event together with the document that receives it;
++    // events a page creates are not trusted and never come through here.
++    if (LocalFrame* frame = dispatcher.GetNode().GetDocument().GetFrame();
++        frame && frame->ShouldSpoofWebExposedValues()) {
++      ResistFingerprinting();
++      for (const auto& coalesced_event : coalesced_events_) {
++        coalesced_event->ResistFingerprinting();
++      }
++      for (const auto& predicted_event : predicted_events_) {
++        predicted_event->ResistFingerprinting();
++      }
++    }
+     if (RuntimeEnabledFeatures::RetargetEventsInPointerEventListsEnabled()) {
+       GetEventPath().AdjustForPointerEvent(*this);
+     } else {
+@@ -244,6 +262,40 @@ DispatchEventResult PointerEvent::DispatchEvent(EventDispatcher& dispatcher) {
+   return dispatcher.Dispatch();
+ }
+ 
++void PointerEvent::ResistFingerprinting() {
++  // Clicks, auxclicks and context menus are PointerEvents too, but they carry
++  // no device values (they were made from a mouse event) and take their
++  // pointerType from the pointer event they follow, which is already spoofed.
++  if (ShouldHaveIntegerCoordinates()) {
++    return;
++  }
++  // Tor Browser: dom/events/PointerEvent.cpp, ShouldResistFingerprinting() is
++  // false for mouse events, ResistantInputSource() (GTK) keeps touch and turns
++  // every other source, i.e. pen, into mouse; Width()/Height() are 1,
++  // Pressure() is 0.5 while a button is down and 0 otherwise (a pointerup keeps
++  // its own value, which is already 0), TangentialPressure() and Twist() are 0,
++  // TiltX/TiltY are 0, AltitudeAngle is pi/2 and AzimuthAngle is 0, and
++  // PersistentDeviceId() is 1 for mouse and 0 for anything else.
++  const bool is_pen = pointer_type_ == pointer_type_names::kPen;
++  if (is_pen) {
++    pointer_type_ = pointer_type_names::kMouse;
++  }
++  if (is_pen || pointer_type_ == pointer_type_names::kTouch) {
++    width_ = 1;
++    height_ = 1;
++    if (type() != event_type_names::kPointerup) {
++      pressure_ = buttons() ? 0.5f : 0.0f;
++    }
++    tilt_x_ = 0;
++    tilt_y_ = 0;
++    azimuth_angle_ = 0;
++    altitude_angle_ = kPiOverTwoDouble;
++    tangential_pressure_ = 0;
++    twist_ = 0;
++  }
++  persistent_device_id_ = pointer_type_ == pointer_type_names::kMouse ? 1 : 0;
++}
++
+ PointerId PointerEvent::pointerIdForBindings() const {
+   if (auto* document = GetDocument())
+     UseCounter::Count(document, WebFeature::kPointerId);
+diff --git a/third_party/blink/renderer/core/events/pointer_event.h b/third_party/blink/renderer/core/events/pointer_event.h
+--- a/third_party/blink/renderer/core/events/pointer_event.h
++++ b/third_party/blink/renderer/core/events/pointer_event.h
+@@ -139,6 +139,10 @@ class CORE_EXPORT PointerEvent : public MouseEvent {
+  private:
+   bool ShouldHaveIntegerCoordinates() const;
+ 
++  // davidium: makes a trusted touch or pen event look like what Tor Browser
++  // reports on Linux, see PointerEvent::DispatchEvent().
++  void ResistFingerprinting();
++
+   PointerId pointer_id_;
+   double width_;
+   double height_;
+diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
+--- a/third_party/blink/renderer/core/frame/local_dom_window.cc
++++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
+@@ -218,6 +218,14 @@ class LocalDOMWindow::NetworkStateObserver final
+     AtomicString event_name =
+         on_line ? event_type_names::kOnline : event_type_names::kOffline;
+     auto* window = To<LocalDOMWindow>(GetExecutionContext());
++    // davidium: no "online" or "offline" event for web content, because
++    // navigator.onLine always says true. Tor Browser: dom/base/
++    // nsGlobalWindowInner.cpp, "We always report online=true when
++    // resistFingerprinting is enabled" (RFPTarget::NetworkConnection).
++    if (const LocalFrame* frame = window->GetFrame();
++        frame && frame->ShouldSpoofWebExposedValues()) {
++      return;
++    }
+     window->DispatchEvent(*Event::Create(event_name));
+   }
+ 
+diff --git a/third_party/blink/renderer/core/frame/navigator_on_line.h b/third_party/blink/renderer/core/frame/navigator_on_line.h
+--- a/third_party/blink/renderer/core/frame/navigator_on_line.h
++++ b/third_party/blink/renderer/core/frame/navigator_on_line.h
+@@ -32,13 +32,23 @@
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_FRAME_NAVIGATOR_ON_LINE_H_
+ 
+ #include "third_party/blink/renderer/core/core_export.h"
++#include "third_party/blink/renderer/core/events/davidium_network_state.h"
+ #include "third_party/blink/renderer/platform/network/network_state_notifier.h"
+ 
+ namespace blink {
+ 
+ class CORE_EXPORT NavigatorOnLine {
+  public:
+-  bool onLine() { return GetNetworkStateNotifier().OnLine(); }
++  bool onLine() {
++    // davidium: Tor Browser always reports online (RFPTarget::
++    // NetworkConnection, dom/base/Navigator.cpp Navigator::OnLine). Workers
++    // share this accessor and Tor Browser does the same there. The real state
++    // still drives Blink's own network handling.
++    if (DavidiumReportsAlwaysOnLine()) {
++      return true;
++    }
++    return GetNetworkStateNotifier().OnLine();
++  }
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
+--- a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
+@@ -223,26 +223,29 @@ TEST_F(PointerEventManagerTest, PointerCancelsOfAllTypes) {
+       CreateTestPointerEvent(WebInputEvent::Type::kPointerCausedUaAction,
+                              WebPointerProperties::PointerType::kPen),
+       {}, {}, ui::LatencyInfo()));
+-  ASSERT_EQ(callback->numTypeMouseReceived(), 0);
++  // davidium: trusted pen events are reported to pages as "mouse" (Tor Browser,
++  // dom/events/PointerEvent.cpp ResistantInputSource), so the pen's cancel is
++  // counted as a mouse event and no page sees pointerType "pen".
++  ASSERT_EQ(callback->numTypeMouseReceived(), 1);
+   ASSERT_EQ(callback->numTypeTouchReceived(), 1);
+-  ASSERT_EQ(callback->numTypePenReceived(), 1);
++  ASSERT_EQ(callback->numTypePenReceived(), 0);
+ 
+   WebView().MainFrameWidget()->HandleInputEvent(WebCoalescedInputEvent(
+       CreateTestPointerEvent(WebInputEvent::Type::kPointerCausedUaAction,
+                              WebPointerProperties::PointerType::kTouch),
+       {}, {}, ui::LatencyInfo()));
+-  ASSERT_EQ(callback->numTypeMouseReceived(), 0);
++  ASSERT_EQ(callback->numTypeMouseReceived(), 1);
+   ASSERT_EQ(callback->numTypeTouchReceived(), 1);
+-  ASSERT_EQ(callback->numTypePenReceived(), 1);
++  ASSERT_EQ(callback->numTypePenReceived(), 0);
+ 
+   GetEventHandler().HandleMouseMoveEvent(
+       CreateTestMouseEvent(WebInputEvent::Type::kMouseMove,
+                            gfx::PointF(200, 200)),
+       Vector<WebMouseEvent>(), Vector<WebMouseEvent>());
+ 
+-  ASSERT_EQ(callback->numTypeMouseReceived(), 1);
++  ASSERT_EQ(callback->numTypeMouseReceived(), 2);
+   ASSERT_EQ(callback->numTypeTouchReceived(), 1);
+-  ASSERT_EQ(callback->numTypePenReceived(), 1);
++  ASSERT_EQ(callback->numTypePenReceived(), 0);
+ }
+ 
+ // Tests that user activation in not triggered if Blink receives a pointerup
+diff --git a/third_party/blink/renderer/core/input/touch.cc b/third_party/blink/renderer/core/input/touch.cc
+--- a/third_party/blink/renderer/core/input/touch.cc
++++ b/third_party/blink/renderer/core/input/touch.cc
+@@ -77,9 +77,15 @@ Touch::Touch(LocalFrame* frame,
+       screen_pos_((frame && frame->ShouldSpoofWebExposedValues()) ? client_pos_
+                                                                   : screen_pos),
+       page_pos_(page_pos),
+-      radius_(radius),
+-      rotation_angle_(rotation_angle),
+-      force_(force),
++      // davidium: Tor Browser's Touch::RadiusX/RadiusY, RotationAngle and
++      // Force return 0 under RFPTarget::TouchEvents (dom/events/Touch.cpp), so
++      // the size and pressure of the user's finger or screen are not exposed.
++      radius_((frame && frame->ShouldSpoofWebExposedValues()) ? gfx::SizeF()
++                                                              : radius),
++      rotation_angle_((frame && frame->ShouldSpoofWebExposedValues())
++                          ? 0.0f
++                          : rotation_angle),
++      force_((frame && frame->ShouldSpoofWebExposedValues()) ? 0.0f : force),
+       absolute_location_(PageToAbsolute(frame, page_pos)) {}
+ 
+ Touch::Touch(EventTarget* target,
+diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
+--- a/third_party/blink/renderer/core/layout/layout_theme.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme.cc
+@@ -170,8 +170,18 @@ bool IsLaidOutAsWidget(const Element& element, AppearanceValue appearance) {
+ }
+ 
+ bool SystemAccentColorAllowed() {
+-  return RuntimeEnabledFeatures::CSSSystemAccentColorEnabled() ||
+-         RuntimeEnabledFeatures::CSSAccentColorKeywordEnabled();
++  // davidium: the operating system's accent color is never used for web
++  // content, whether through "accent-color: auto" on form controls or through
++  // the AccentColor keyword. Both then use Chromium's fixed default accent.
++  // Tor Browser: browser/app/profile/001-base-profile.js,
++  // widget.non-native-theme.use-theme-accent = false ("do not use system accent
++  // color in inputs", tor-browser#43366). Chromium already limits the system
++  // accent to installed web apps in the initial profile; this closes that
++  // path as well. The CSS system colors (Canvas, ButtonFace, Highlight, ...)
++  // do not need a change on Linux: ui::MapNativeColorsToCssSystemColors() is
++  // empty there, so they come from fixed values in
++  // ui/color/color_provider_utils.cc and not from the GTK theme.
++  return false;
+ }
+ 
+ }  // namespace

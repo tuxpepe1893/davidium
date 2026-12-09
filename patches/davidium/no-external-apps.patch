@@ -1,0 +1,1007 @@
+# Blocks every external-application launch, Media Router (Cast), PDF scripting and Widevine, and adds Tor Browser's download warning (Local State dismissal), as Tor Browser 16.0 does.
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -3353,6 +3353,27 @@ are declared in tools/grit/grit_args.gni.
+                desc="For Incognito/Guest mode, text notifying that downloads are visible to others on the device.">
+         Anyone using this device can see downloaded files
+       </message>
++      <!-- davidium: Tor Browser's warning about opening downloads outside Tor.
++           Text: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
++           downloads-tor-warning-message-bar (heading, message),
++           downloads-tor-warning-tails-link and
++           downloads-tor-warning-dismiss-button. -->
++      <message name="IDS_DOWNLOAD_TOR_WARNING_HEADING"
++               desc="Heading of the warning shown in the downloads bubble and on the downloads page about opening downloaded files.">
++        Be careful opening downloads
++      </message>
++      <message name="IDS_DOWNLOAD_TOR_WARNING_MESSAGE"
++               desc="Body of the warning shown in the downloads bubble and on the downloads page. 'Tails' is the name of a portable operating system and stays untranslated or is localized appropriately.">
++        Some files may connect to the internet when opened without using Tor. To be safe, open the files while offline or use a portable operating system like Tails.
++      </message>
++      <message name="IDS_DOWNLOAD_TOR_WARNING_TAILS_LINK"
++               desc="Text of the link in the downloads warning. It opens the website of the Tails portable operating system.">
++        Learn more about Tails
++      </message>
++      <message name="IDS_DOWNLOAD_TOR_WARNING_DISMISS"
++               desc="Button in the downloads warning. It dismisses the warning for good.">
++        Got it
++      </message>
+       <message name="IDS_DOWNLOAD_BUBBLE_RESUME_QUICK_ACTION"
+             desc="Tooltip label for action to resume a download.">
+         Resume
+diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
+--- a/chrome/browser/download/BUILD.gn
++++ b/chrome/browser/download/BUILD.gn
+@@ -40,6 +40,7 @@ source_set("download") {
+     "download_status_updater.h",
+     "download_target_determiner.h",
+     "download_target_determiner_delegate.h",
++    "download_tor_warning.h",
+     "download_ui_controller.h",
+     "download_ui_model.h",
+     "download_ui_safe_browsing_util.h",
+diff --git a/chrome/browser/download/download_tor_warning.h b/chrome/browser/download/download_tor_warning.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/download/download_tor_warning.h
+@@ -0,0 +1,76 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DOWNLOAD_DOWNLOAD_TOR_WARNING_H_
++#define CHROME_BROWSER_DOWNLOAD_DOWNLOAD_TOR_WARNING_H_
++
++#include "base/command_line.h"
++#include "base/values.h"
++#include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/pref_store.h"
++
++// The warning about opening downloads outside Tor, shown in the download
++// bubble and on chrome://downloads until the user presses "Got it".
++//
++// Tor Browser: browser/components/downloads/DownloadsTorWarning.sys.mjs shows
++// a message bar in the downloads panel, about:downloads and the Library
++// window while the preference browser.download.showTorWarning (default true,
++// 000-tor-browser.js) is true, and the "Got it" button sets it to false. The
++// strings are downloads-tor-warning-* in
++// toolkit/locales/en-US/toolkit/global/tor-browser.ftl.
++//
++// davidium keeps the dismissal in Local State, not in the profile: the profile
++// is deleted when the browser exits, so a profile preference would bring the
++// warning back at every start. Header-only on purpose: the preference is
++// registered from ExternalProtocolHandler::RegisterPrefs(), the one Local
++// State registration hook in a directory this change owns. The davidium Local
++// State hook (davidium::RegisterLocalStatePrefs) may call
++// RegisterDownloadTorWarningPrefs() as well.
++namespace davidium {
++
++// Local State, boolean, default false: the warning has not been dismissed.
++inline constexpr char kDownloadTorWarningDismissedPref[] =
++    "davidium.download_tor_warning_dismissed";
++
++// The Tails page the warning links to (DownloadsTorWarning.sys.mjs).
++inline constexpr char kDownloadTorWarningTailsUrl[] = "https://tails.net/";
++
++// Safe to call more than once: it does nothing when the preference is already
++// registered, so it can later move to davidium::RegisterLocalStatePrefs()
++// without a second registration crashing the browser.
++inline void RegisterDownloadTorWarningPrefs(PrefRegistrySimple* registry) {
++  const base::Value* existing = nullptr;
++  if (registry->defaults()->GetValue(kDownloadTorWarningDismissedPref,
++                                     &existing)) {
++    return;
++  }
++  registry->RegisterBooleanPref(kDownloadTorWarningDismissedPref, false);
++}
++
++// True if the warning should be shown. It is not shown in direct (no-Tor)
++// mode: its text is about opening files "without using Tor", which has no
++// meaning there.
++inline bool ShouldShowDownloadTorWarning(PrefService* local_state) {
++  if (!local_state ||
++      !local_state->FindPreference(kDownloadTorWarningDismissedPref)) {
++    return false;
++  }
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return false;
++  }
++  return !local_state->GetBoolean(kDownloadTorWarningDismissedPref);
++}
++
++inline void DismissDownloadTorWarning(PrefService* local_state) {
++  if (local_state &&
++      local_state->FindPreference(kDownloadTorWarningDismissedPref)) {
++    local_state->SetBoolean(kDownloadTorWarningDismissedPref, true);
++  }
++}
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DOWNLOAD_DOWNLOAD_TOR_WARNING_H_
+diff --git a/chrome/browser/external_protocol/DEPS b/chrome/browser/external_protocol/DEPS
+--- a/chrome/browser/external_protocol/DEPS
++++ b/chrome/browser/external_protocol/DEPS
+@@ -1,6 +1,8 @@
+ include_rules = [
+   "-chrome/browser",
+   "+chrome/browser/browser_process.h",
++  "+chrome/browser/davidium/davidium.h",
++  "+chrome/browser/download/download_tor_warning.h",
+   "+chrome/browser/external_protocol",
+   "+chrome/browser/platform_util.h",
+   "+chrome/browser/profiles/profile.h",
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chrome/browser/external_protocol/external_protocol_handler.cc
+--- a/chrome/browser/external_protocol/external_protocol_handler.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler.cc
+@@ -25,6 +25,7 @@
+ #include "base/types/optional_util.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/download/download_tor_warning.h"  // nogncheck
+ #include "chrome/browser/external_protocol/auto_launch_protocols_policy_handler.h"
+ #include "chrome/browser/external_protocol/constants.h"
+ #include "chrome/browser/external_protocol/features.h"
+@@ -68,6 +69,18 @@ bool g_accept_requests = true;
+ ExternalProtocolHandler::Delegate* g_external_protocol_handler_delegate =
+     nullptr;
+ 
++// davidium: Tor Browser never launches an external application for a URL. Its
++// browser/app/profile/001-base-profile.js sets
++// network.protocol-handler.external-default to false and
++// network.protocol-handler.external.{mailto,news,nntp,snews} to false, so no
++// URL, and nothing the page put in it, reaches a program that talks to the
++// network outside Tor. This is the same here, for every scheme, mailto
++// included. Schemes the browser handles itself (http, https, chrome,
++// chrome-extension, blob, data, javascript, about, file, view-source and so
++// on) never reach this class, so they are not affected. Direct (no-Tor) mode
++// keeps the block: it removes the Tor proxy and nothing else.
++bool g_block_all_schemes = true;
++
+ // Prefix for schemes that apps declare must not be launched by web content.
+ // See crbug.com/539667062.
+ constexpr std::string_view kLocalOnlySchemePrefix = "local+";
+@@ -178,6 +191,16 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
+     return;
+   }
+ 
++  // davidium: callers that skip the security check (the URLAllowlist path in
++  // ChromeContentBrowserClient) must not launch anything either. See
++  // g_block_all_schemes.
++  if (g_block_all_schemes) {
++    AddMessageToConsole(
++        initiator_document, blink::mojom::ConsoleMessageLevel::kError,
++        "Not allowed to launch '" + url.possibly_invalid_spec() + "'.");
++    return;
++  }
++
+   // |web_contents| is only passed in to find browser context. Do not assume
+   // that the external protocol request came from the main frame.
+   if (!web_contents)
+@@ -380,6 +403,21 @@ void ExternalProtocolHandler::SetDelegateForTesting(Delegate* delegate) {
+   g_external_protocol_handler_delegate = delegate;
+ }
+ 
++// static
++bool ExternalProtocolHandler::SetBlockAllSchemesForTesting(bool block_all) {
++  return std::exchange(g_block_all_schemes, block_all);
++}
++
++ScopedAllowExternalProtocolsForTesting::
++    ScopedAllowExternalProtocolsForTesting()
++    : previous_block_all_(
++          ExternalProtocolHandler::SetBlockAllSchemesForTesting(false)) {}
++
++ScopedAllowExternalProtocolsForTesting::
++    ~ScopedAllowExternalProtocolsForTesting() {
++  ExternalProtocolHandler::SetBlockAllSchemesForTesting(previous_block_all_);
++}
++
+ bool ExternalProtocolHandler::MayRememberAllowDecisionsForThisOrigin(
+     const url::Origin* initiating_origin) {
+   return initiating_origin &&
+@@ -393,6 +431,12 @@ ExternalProtocolHandler::BlockState ExternalProtocolHandler::GetBlockState(
+     Profile* profile) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
+ 
++  // davidium: see g_block_all_schemes. Before the policy allowlist and the
++  // remembered per-origin decisions below, so neither can allow a launch.
++  if (g_block_all_schemes) {
++    return BLOCK;
++  }
++
+   LogRequestForScheme(scheme);
+ 
+   // If we are being flooded with requests, block the request.
+@@ -660,6 +704,10 @@ void ExternalProtocolHandler::RecordHandleStateMetrics(bool checkbox_selected,
+ 
+ // static
+ void ExternalProtocolHandler::RegisterPrefs(PrefRegistrySimple* registry) {
++  // davidium: Local State preference of the download warning
++  // (download_tor_warning.h). This function is the Local State registration
++  // hook that lives in a directory owned by this change.
++  davidium::RegisterDownloadTorWarningPrefs(registry);
+   registry->RegisterDictionaryPref(
+       prefs::kProtocolHandlerPerOriginAllowedProtocols);
+ 
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.h b/chrome/browser/external_protocol/external_protocol_handler.h
+--- a/chrome/browser/external_protocol/external_protocol_handler.h
++++ b/chrome/browser/external_protocol/external_protocol_handler.h
+@@ -100,6 +100,13 @@ class ExternalProtocolHandler {
+   // ExternalProtocolHandler::Delegate for testing code.
+   static void SetDelegateForTesting(Delegate* delegate);
+ 
++  // davidium: no URL is ever handed to an external application, so
++  // GetBlockState() returns BLOCK for every scheme and nothing launches one.
++  // Tests that exercise the upstream per-scheme logic turn this off; it is
++  // always on in the browser.
++  // Returns the previous value.
++  static bool SetBlockAllSchemesForTesting(bool block_all);
++
+   // True if |initiating_origin| is not nullptr and is considered
+   // potentially trustworthy.
+   static bool MayRememberAllowDecisionsForThisOrigin(
+@@ -206,4 +213,20 @@ class ExternalProtocolHandler {
+   static void ClearData(Profile* profile);
+ };
+ 
++// davidium: tests that exercise the upstream per-scheme logic or the "Open
++// <app>?" dialog create one of these, which turns the block-all off for its
++// lifetime. Never use it outside tests.
++class ScopedAllowExternalProtocolsForTesting {
++ public:
++  ScopedAllowExternalProtocolsForTesting();
++  ScopedAllowExternalProtocolsForTesting(
++      const ScopedAllowExternalProtocolsForTesting&) = delete;
++  ScopedAllowExternalProtocolsForTesting& operator=(
++      const ScopedAllowExternalProtocolsForTesting&) = delete;
++  ~ScopedAllowExternalProtocolsForTesting();
++
++ private:
++  const bool previous_block_all_;
++};
++
+ #endif  // CHROME_BROWSER_EXTERNAL_PROTOCOL_EXTERNAL_PROTOCOL_HANDLER_H_
+diff --git a/chrome/browser/external_protocol/external_protocol_handler_browsertest.cc b/chrome/browser/external_protocol/external_protocol_handler_browsertest.cc
+--- a/chrome/browser/external_protocol/external_protocol_handler_browsertest.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler_browsertest.cc
+@@ -30,6 +30,10 @@
+ 
+ class ExternalProtocolHandlerBrowserTest : public InProcessBrowserTest {
+  public:
++  // davidium blocks every scheme in production; these tests cover the upstream
++  // launch logic.
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
++
+   void SetUpOnMainThread() override {
+     InProcessBrowserTest::SetUpOnMainThread();
+     platform_util::internal::DisableShellOperationsForTesting();
+diff --git a/chrome/browser/external_protocol/external_protocol_handler_unittest.cc b/chrome/browser/external_protocol/external_protocol_handler_unittest.cc
+--- a/chrome/browser/external_protocol/external_protocol_handler_unittest.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler_unittest.cc
+@@ -260,6 +260,11 @@ class ExternalProtocolHandlerTest : public testing::Test {
+     }
+   }
+ 
++  // davidium blocks every scheme in production. These tests are about the
++  // upstream per-scheme logic, so they run with the block off; the tests for
++  // the davidium behaviour turn it back on.
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
++
+   content::BrowserTaskEnvironment task_environment_;
+ 
+   base::RunLoop run_loop_;
+@@ -456,6 +461,53 @@ TEST_F(ExternalProtocolHandlerTest, TestUrlEscapeNoChecks) {
+             delegate_.launch_or_prompt_url());
+ }
+ 
++// davidium: every scheme is blocked (Tor Browser: 001-base-profile.js,
++// network.protocol-handler.external-default and
++// network.protocol-handler.external.mailto are false), whatever the
++// initiating origin, the remembered decisions or the policy say.
++TEST_F(ExternalProtocolHandlerTest, TestGetBlockStateBlocksEverything) {
++  ExternalProtocolHandler::SetBlockAllSchemesForTesting(true);
++
++  const url::Origin test_origin =
++      url::Origin::Create(GURL("https://example.test"));
++  for (const char* scheme :
++       {"mailto", "tel", "news", "snews", "nntp", "irc", "xmpp", "magnet",
++        "steam", "custom", "afp", "file", "x"}) {
++    EXPECT_EQ(
++        ExternalProtocolHandler::BLOCK,
++        ExternalProtocolHandler::GetBlockState(scheme, nullptr, profile_.get()))
++        << scheme;
++    EXPECT_EQ(ExternalProtocolHandler::BLOCK,
++              ExternalProtocolHandler::GetBlockState(scheme, &test_origin,
++                                                     profile_.get()))
++        << scheme;
++  }
++
++  // A remembered "allow" decision does not change it.
++  ExternalProtocolHandler::SetBlockState("custom", test_origin,
++                                         ExternalProtocolHandler::DONT_BLOCK,
++                                         profile_.get());
++  EXPECT_EQ(ExternalProtocolHandler::BLOCK,
++            ExternalProtocolHandler::GetBlockState("custom", &test_origin,
++                                                   profile_.get()));
++
++  // Neither does the enterprise allowlist.
++  base::DictValue protocol_origins_map;
++  protocol_origins_map.Set(policy::external_protocol::kProtocolNameKey,
++                           "custom");
++  base::ListValue origins;
++  origins.Append("*");
++  protocol_origins_map.Set(policy::external_protocol::kOriginListKey,
++                           std::move(origins));
++  base::ListValue protocol_origins_map_list;
++  protocol_origins_map_list.Append(std::move(protocol_origins_map));
++  profile_->GetPrefs()->SetList(prefs::kAutoLaunchProtocolsFromOrigins,
++                                std::move(protocol_origins_map_list));
++  EXPECT_EQ(ExternalProtocolHandler::BLOCK,
++            ExternalProtocolHandler::GetBlockState("custom", &test_origin,
++                                                   profile_.get()));
++}
++
+ TEST_F(ExternalProtocolHandlerTest, TestGetBlockStateUnknown) {
+   base::HistogramTester histogram_tester;
+ 
+diff --git a/chrome/browser/external_protocol/external_protocol_policy_browsertest.cc b/chrome/browser/external_protocol/external_protocol_policy_browsertest.cc
+--- a/chrome/browser/external_protocol/external_protocol_policy_browsertest.cc
++++ b/chrome/browser/external_protocol/external_protocol_policy_browsertest.cc
+@@ -26,7 +26,12 @@ constexpr char kLocalOnlyScheme[] = "local+custom";
+ 
+ }  // namespace
+ 
+-class ExternalProtocolPolicyBrowserTest : public PolicyTest {};
++class ExternalProtocolPolicyBrowserTest : public PolicyTest {
++ protected:
++  // davidium blocks every scheme in production; these tests cover the upstream
++  // policy logic.
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
++};
+ 
+ IN_PROC_BROWSER_TEST_F(ExternalProtocolPolicyBrowserTest,
+                        AutoLaunchProtocolsMalformedPolicy) {
+@@ -486,6 +491,10 @@ class ExternalProtocolLocalOnlyPrefixPolicyBrowserTest : public PolicyTest {
+   }
+ 
+  protected:
++  // davidium blocks every scheme in production; these tests cover the upstream
++  // policy logic.
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
++
+   void SetAutoLaunchPolicy(std::string_view scheme, std::string_view origin) {
+     base::DictValue protocol_origins_map;
+     protocol_origins_map.Set(policy::external_protocol::kProtocolNameKey,
+@@ -556,6 +565,7 @@ class ExternalProtocolLocalOnlyPrefixDisabledPolicyBrowserTest
+   }
+ 
+  private:
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
+   base::test::ScopedFeatureList feature_list_;
+ };
+ 
+diff --git a/chrome/browser/media/router/discovery/access_code/access_code_cast_feature_unittest.cc b/chrome/browser/media/router/discovery/access_code/access_code_cast_feature_unittest.cc
+--- a/chrome/browser/media/router/discovery/access_code/access_code_cast_feature_unittest.cc
++++ b/chrome/browser/media/router/discovery/access_code/access_code_cast_feature_unittest.cc
+@@ -33,6 +33,8 @@ class AccessCodeCastFeatureTest : public ::testing::Test {
+   void TearDown() override { ClearMediaRouterStoredPrefsForTesting(); }
+ 
+  protected:
++  // davidium: MediaRouterEnabled() is always false unless a test allows it.
++  ScopedMediaRouterAllowedForTesting allow_media_router_;
+   content::BrowserTaskEnvironment test_environment_;
+ };
+ 
+diff --git a/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_factory_unittest.cc b/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_factory_unittest.cc
+--- a/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_factory_unittest.cc
++++ b/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_factory_unittest.cc
+@@ -12,6 +12,7 @@
+ #include "chrome/browser/media/router/discovery/access_code/access_code_cast_feature.h"
+ #include "chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service.h"
+ #include "chrome/browser/media/router/discovery/access_code/access_code_test_util.h"
++#include "chrome/browser/media/router/media_router_feature.h"
+ #include "chrome/browser/prefs/browser_prefs.h"
+ #include "chrome/test/base/testing_profile.h"
+ #include "components/media_router/browser/media_router_factory.h"
+@@ -53,6 +54,8 @@ class AccessCodeCastSinkServiceFactoryTest : public testing::Test {
+   Profile* profile() { return profile_.get(); }
+ 
+  protected:
++  // davidium: MediaRouterEnabled() is always false unless a test allows it.
++  ScopedMediaRouterAllowedForTesting allow_media_router_;
+   content::BrowserTaskEnvironment task_environment_;
+ 
+   static std::vector<DiscoveryNetworkInfo> FakeGetNetworkInfo() {
+diff --git a/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_unittest.cc b/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_unittest.cc
+--- a/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_unittest.cc
++++ b/chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_unittest.cc
+@@ -241,6 +241,8 @@ class AccessCodeCastSinkServiceTest : public testing::Test {
+   }
+ 
+  protected:
++  // davidium: MediaRouterEnabled() is always false unless a test allows it.
++  ScopedMediaRouterAllowedForTesting allow_media_router_;
+   content::BrowserTaskEnvironment task_environment_{
+       base::test::SingleThreadTaskEnvironment::TimeSource::MOCK_TIME};
+   std::unique_ptr<media_router::MockMediaRouter> router_;
+diff --git a/chrome/browser/media/router/media_router_feature.cc b/chrome/browser/media/router/media_router_feature.cc
+--- a/chrome/browser/media/router/media_router_feature.cc
++++ b/chrome/browser/media/router/media_router_feature.cc
+@@ -98,13 +98,37 @@ bool IsValidMirroringPlayoutDelayMs(int delay_ms) {
+ }
+ #endif  // !BUILDFLAG(IS_ANDROID) ||
+         // BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
++
++// davidium: set only by ScopedMediaRouterAllowedForTesting.
++bool g_media_router_allowed_for_testing = false;
+ }  // namespace
+ 
+ void ClearMediaRouterStoredPrefsForTesting() {
+   GetStoredPrefValues().clear();
+ }
+ 
++ScopedMediaRouterAllowedForTesting::ScopedMediaRouterAllowedForTesting()
++    : previous_(std::exchange(g_media_router_allowed_for_testing, true)) {}
++
++ScopedMediaRouterAllowedForTesting::~ScopedMediaRouterAllowedForTesting() {
++  g_media_router_allowed_for_testing = previous_;
++}
++
+ bool MediaRouterEnabled(content::BrowserContext* context) {
++  // davidium: Cast and DIAL discovery talk to the local network outside Tor.
++  // Tor Browser has no such feature: it has no Cast or Media Router code, and
++  // every network pref in browser/app/profile/001-base-profile.js and
++  // 000-tor-browser.js keeps traffic on the proxy. Every Cast entry point
++  // (toolbar button, app menu, context menu, global media controls, DevTools,
++  // chrome://media-router-internals) asks this function first, so one answer
++  // here removes them all. Neither the feature flag, a policy nor the
++  // preference can turn Media Router on. Only unit and browser tests of the
++  // Media Router itself can switch it back on, through
++  // ScopedMediaRouterAllowedForTesting.
++  if (!g_media_router_allowed_for_testing) {
++    return false;
++  }
++
+ #if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+   if (!base::FeatureList::IsEnabled(kMediaRouter)) {
+     return false;
+diff --git a/chrome/browser/media/router/media_router_feature.h b/chrome/browser/media/router/media_router_feature.h
+--- a/chrome/browser/media/router/media_router_feature.h
++++ b/chrome/browser/media/router/media_router_feature.h
+@@ -22,8 +22,25 @@ class BrowserContext;
+ namespace media_router {
+ 
+ // Returns true if Media Router is enabled for |context|.
++// davidium: always false outside tests (see media_router_feature.cc).
+ bool MediaRouterEnabled(content::BrowserContext* context);
+ 
++// davidium: tests of the Media Router itself create one of these to let
++// MediaRouterEnabled() fall through to the upstream feature, policy and
++// preference checks. Never use it outside tests.
++class ScopedMediaRouterAllowedForTesting {
++ public:
++  ScopedMediaRouterAllowedForTesting();
++  ScopedMediaRouterAllowedForTesting(
++      const ScopedMediaRouterAllowedForTesting&) = delete;
++  ScopedMediaRouterAllowedForTesting& operator=(
++      const ScopedMediaRouterAllowedForTesting&) = delete;
++  ~ScopedMediaRouterAllowedForTesting();
++
++ private:
++  const bool previous_;
++};
++
+ // Clears stored prefs so they don't leak between tests running in the same
+ // process.
+ void ClearMediaRouterStoredPrefsForTesting();
+diff --git a/chrome/browser/media/router/media_router_feature_unittest.cc b/chrome/browser/media/router/media_router_feature_unittest.cc
+--- a/chrome/browser/media/router/media_router_feature_unittest.cc
++++ b/chrome/browser/media/router/media_router_feature_unittest.cc
+@@ -80,6 +80,9 @@ class MediaRouterEnabledTest : public ::testing::Test {
+   void TearDown() override { ClearMediaRouterStoredPrefsForTesting(); }
+ 
+  protected:
++  // davidium: MediaRouterEnabled() is always false unless a test allows it.
++  // These tests cover the upstream feature, policy and pref logic.
++  ScopedMediaRouterAllowedForTesting allow_media_router_;
+   content::BrowserTaskEnvironment test_environment;
+   TestingProfile enabled_profile;
+   TestingProfile disabled_profile;
+@@ -119,4 +122,22 @@ TEST_F(MediaRouterEnabledTest, TestDisabledByPolicy) {
+   EXPECT_FALSE(MediaRouterEnabled(incognito_profile));
+ }
+ 
++// davidium: Media Router is always off (Tor Browser has no Cast), so neither a
++// policy nor the stored pref turns it on.
++TEST(MediaRouterDisabledByDavidiumTest, PolicyCannotEnable) {
++  ClearMediaRouterStoredPrefsForTesting();
++  content::BrowserTaskEnvironment test_environment;
++  TestingProfile profile;
++  EXPECT_FALSE(MediaRouterEnabled(&profile));
++
++  profile.GetTestingPrefService()->SetManagedPref(
++      ::prefs::kEnableMediaRouter, std::make_unique<base::Value>(true));
++  EXPECT_FALSE(MediaRouterEnabled(&profile));
++
++  TestingProfile* incognito_profile =
++      TestingProfile::Builder().BuildIncognito(&profile);
++  EXPECT_FALSE(MediaRouterEnabled(incognito_profile));
++  ClearMediaRouterStoredPrefsForTesting();
++}
++
+ }  // namespace media_router
+diff --git a/chrome/browser/media/router/mojo/media_router_debugger_impl_unittest.cc b/chrome/browser/media/router/mojo/media_router_debugger_impl_unittest.cc
+--- a/chrome/browser/media/router/mojo/media_router_debugger_impl_unittest.cc
++++ b/chrome/browser/media/router/mojo/media_router_debugger_impl_unittest.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/test/scoped_feature_list.h"
+ #include "chrome/browser/media/router/discovery/access_code/access_code_cast_feature.h"
++#include "chrome/browser/media/router/media_router_feature.h"
+ #include "chrome/test/base/testing_profile.h"
+ #include "components/sync_preferences/testing_pref_service_syncable.h"
+ #include "content/public/test/browser_task_environment.h"
+@@ -41,6 +42,8 @@ class MediaRouterDebuggerImplTest : public ::testing::Test {
+   }
+   void TearDown() override { debugger_->RemoveObserver(observer_); }
+ 
++  // davidium: MediaRouterEnabled() is always false unless a test allows it.
++  ScopedMediaRouterAllowedForTesting allow_media_router_;
+   content::BrowserTaskEnvironment task_environment_;
+   std::unique_ptr<MediaRouterDebuggerImpl> debugger_;
+   testing::NiceMock<MockMirroringStatsObserver> observer_;
+diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
+--- a/chrome/browser/profiles/profile_impl.cc
++++ b/chrome/browser/profiles/profile_impl.cc
+@@ -466,7 +466,9 @@ void ProfileImpl::RegisterProfilePrefs(
+   // DeleteProfileHelper::CleanUpEphemeralProfiles). The default is true and
+   // the places that read the value ignore it, so a policy cannot turn it off.
+   registry->RegisterBooleanPref(prefs::kForceEphemeralProfiles, true);
+-  registry->RegisterBooleanPref(prefs::kEnableMediaRouter, true);
++  // davidium: Media Router is always off, see
++  // media_router::MediaRouterEnabled().
++  registry->RegisterBooleanPref(prefs::kEnableMediaRouter, false);
+ #if !BUILDFLAG(IS_ANDROID)
+   registry->RegisterBooleanPref(prefs::kShowCastIconInToolbar, false);
+ #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/resources/downloads/manager.css b/chrome/browser/resources/downloads/manager.css
+--- a/chrome/browser/resources/downloads/manager.css
++++ b/chrome/browser/resources/downloads/manager.css
+@@ -38,6 +38,7 @@
+ 
+ downloads-item,
+ #downloadsList,
++#torWarning,
+ cr-toast-manager {
+   --downloads-card-margin: 24px;
+   --downloads-card-width: clamp(550px, 80%, 680px);
+@@ -114,3 +115,35 @@ managed-footnote {
+    * is clickable. */
+   z-index: 1;
+ }
++
++/* davidium: warning about opening downloads outside Tor. */
++#torWarning {
++  align-items: center;
++  background: var(--cr-card-background-color);
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 8px;
++  box-sizing: border-box;
++  color: var(--cr-primary-text-color);
++  display: flex;
++  gap: 16px;
++  margin: 16px auto 0;
++  padding: 12px 16px;
++  width: var(--downloads-card-width);
++}
++
++#torWarning[hidden] {
++  display: none;
++}
++
++#torWarningText {
++  flex: 1;
++}
++
++#torWarningHeading {
++  font-weight: 500;
++  margin-bottom: 4px;
++}
++
++#torWarningDismiss {
++  flex-shrink: 0;
++}
+diff --git a/chrome/browser/resources/downloads/manager.html.ts b/chrome/browser/resources/downloads/manager.html.ts
+--- a/chrome/browser/resources/downloads/manager.html.ts
++++ b/chrome/browser/resources/downloads/manager.html.ts
+@@ -24,6 +24,22 @@ export function getHtml(this: DownloadsManagerElement) {
+ <div id="mainContainer" class="cr-scrollable" @scroll="${this.onScroll_}"
+     @save-dangerous-click="${this.onSaveDangerousClick_}">
+   <div class="cr-scrollable-top-shadow"></div>
++  <!-- davidium: Tor Browser's warning about opening downloads outside Tor
++       (toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
++       downloads-tor-warning-*; DownloadsTorWarning.sys.mjs). -->
++  <div id="torWarning" role="alert" ?hidden="${!this.showTorWarning_}">
++    <div id="torWarningText">
++      <div id="torWarningHeading">$i18n{torWarningHeading}</div>
++      <div>$i18n{torWarningMessage}
++        <a href="$i18n{torWarningTailsUrl}" target="_blank"
++            rel="noopener noreferrer">$i18n{torWarningTailsLink}</a>
++      </div>
++    </div>
++    <cr-button id="torWarningDismiss" class="action-button"
++        @click="${this.onTorWarningDismissClick_}">
++      $i18n{torWarningDismiss}
++    </cr-button>
++  </div>
+   <managed-footnote ?hidden="${this.inSearchMode_}"></managed-footnote>
+   <cr-infinite-list id="downloadsList" .items="${this.items_}" role="grid"
+       aria-rowcount="${this.items_.length}" ?hidden="${!this.hasDownloads_}"
+diff --git a/chrome/browser/resources/downloads/manager.ts b/chrome/browser/resources/downloads/manager.ts
+--- a/chrome/browser/resources/downloads/manager.ts
++++ b/chrome/browser/resources/downloads/manager.ts
+@@ -69,6 +69,7 @@ export class DownloadsManagerElement extends DownloadsManagerElementBase {
+       items_: {type: Array},
+       spinnerActive_: {type: Boolean},
+       bypassPromptItemId_: {type: String},
++      showTorWarning_: {type: Boolean},
+ 
+       // <if expr="_google_chrome">
+       firstDangerousItemId_: {type: String},
+@@ -92,6 +93,10 @@ export class DownloadsManagerElement extends DownloadsManagerElementBase {
+   protected accessor inSearchMode_: boolean = false;
+   protected accessor spinnerActive_: boolean = false;
+   protected accessor bypassPromptItemId_: string = '';
++  // davidium: the warning about opening downloads outside Tor, until the user
++  // presses "Got it" (the dismissal is stored in Local State by the browser).
++  protected accessor showTorWarning_: boolean =
++      loadTimeData.getBoolean('showTorWarning');
+   // <if expr="_google_chrome">
+   private accessor firstDangerousItemId_: string = '';
+   private accessor esbDownloadRowPromo_: boolean =
+@@ -185,6 +190,11 @@ export class DownloadsManagerElement extends DownloadsManagerElementBase {
+     this.listScrollTarget_ = this.$.mainContainer;
+   }
+ 
++  protected onTorWarningDismissClick_() {
++    this.showTorWarning_ = false;
++    this.browserProxy_.handler.dismissTorWarning();
++  }
++
+   protected onSaveDangerousClick_(e: SaveDangerousClickEvent) {
+     const bypassItem = this.items_.find(item => item.id === e.detail.id);
+     if (bypassItem) {
+diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+--- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
++++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+@@ -408,7 +408,17 @@ void PrefsTabHelper::RegisterProfilePrefs(
+   registry->RegisterBooleanPref(
+       prefs::kEnableReferrers,
+       !base::FeatureList::IsEnabled(features::kNoReferrers));
+-  registry->RegisterBooleanPref(prefs::kEnableEncryptedMedia, true);
++  // davidium: off. This is the "protected content" switch: with it off, the
++  // renderer rejects every key system except Clear Key
++  // (KeySystemConfigSelector::SelectConfig). Tor Browser does the same: its
++  // 001-base-profile.js sets media.eme.enabled, media.gmp-widevinecdm.enabled
++  // and browser.eme.ui.enabled to false, and
++  // dom/media/eme/MediaKeySystemAccessManager.cpp then rejects every key
++  // system except Clear Key ("EME has been preffed off") while
++  // navigator.requestMediaKeySystemAccess stays exposed
++  // (dom/webidl/Navigator.webidl). The Widevine CDM itself is not built
++  // (enable_widevine=false in flags.gn).
++  registry->RegisterBooleanPref(prefs::kEnableEncryptedMedia, false);
+   registry->RegisterBooleanPref(prefs::kScrollToTextFragmentEnabled, true);
+ #if BUILDFLAG(IS_ANDROID)
+   registry->RegisterDoublePref(browser_ui::prefs::kWebKitFontScaleFactor, 1.0);
+diff --git a/chrome/browser/ui/views/download/bubble/download_bubble_partial_view.cc b/chrome/browser/ui/views/download/bubble/download_bubble_partial_view.cc
+--- a/chrome/browser/ui/views/download/bubble/download_bubble_partial_view.cc
++++ b/chrome/browser/ui/views/download/bubble/download_bubble_partial_view.cc
+@@ -203,6 +203,7 @@ DownloadBubblePartialView::DownloadBubblePartialView(
+     base::OnceClosure on_interacted_closure)
+     : on_interacted_closure_(std::move(on_interacted_closure)) {
+   MaybeAddOtrInfoRow(browser);
++  MaybeAddTorWarningRow(browser);
+ 
+   Profile* profile = browser ? browser->GetProfile() : nullptr;
+   const int impressions =
+diff --git a/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.cc b/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.cc
+--- a/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.cc
++++ b/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.cc
+@@ -6,7 +6,10 @@
+ 
+ #include <string_view>
+ 
++#include "base/functional/bind.h"
+ #include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/download/download_tor_warning.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -18,15 +21,20 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/ui_base_features.h"
++#include "ui/base/window_open_disposition.h"
+ #include "ui/views/background.h"
+ #include "ui/views/border.h"
++#include "ui/views/controls/button/md_text_button.h"
+ #include "ui/views/controls/image_view.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/controls/link.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/layout/layout_types.h"
++#include "ui/views/style/typography.h"
+ #include "ui/views/vector_icons.h"
++#include "url/gurl.h"
+ 
+ namespace {
+ 
+@@ -122,6 +130,77 @@ void DownloadBubblePrimaryView::MaybeAddOtrInfoRow(
+   info_label->SizeToFit(min_label_width);
+ }
+ 
++void DownloadBubblePrimaryView::MaybeAddTorWarningRow(
++    BrowserWindowInterface* browser) {
++  if (!davidium::ShouldShowDownloadTorWarning(
++          g_browser_process ? g_browser_process->local_state() : nullptr)) {
++    return;
++  }
++
++  const int side_margin = GetLayoutInsets(DOWNLOAD_ROW).width();
++  const int spacing = ChromeLayoutProvider::Get()->GetDistanceMetric(
++      views::DISTANCE_RELATED_CONTROL_VERTICAL);
++
++  auto* warning_row = AddChildView(std::make_unique<views::BoxLayoutView>());
++  warning_row->SetOrientation(views::BoxLayout::Orientation::kVertical);
++  warning_row->SetBetweenChildSpacing(spacing);
++  warning_row->SetCrossAxisAlignment(
++      views::BoxLayout::CrossAxisAlignment::kStart);
++  warning_row->SetBorder(
++      views::CreateEmptyBorder(GetLayoutInsets(DOWNLOAD_ROW)));
++  warning_row->SetBackground(views::CreateRoundedRectBackground(
++      kColorDownloadBubbleInfoBackground,
++      ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
++          views::Emphasis::kHigh)));
++
++  // As in MaybeAddOtrInfoRow(), multi-line labels get a fixed width.
++  const int label_width = DefaultPreferredWidth() - side_margin;
++
++  auto* heading = warning_row->AddChildView(std::make_unique<views::Label>(
++      l10n_util::GetStringUTF16(IDS_DOWNLOAD_TOR_WARNING_HEADING),
++      views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_PRIMARY));
++  heading->SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
++  heading->SetFontList(
++      heading->font_list().DeriveWithWeight(gfx::Font::Weight::BOLD));
++  heading->SetMultiLine(true);
++  heading->SizeToFit(label_width);
++
++  auto* message = warning_row->AddChildView(std::make_unique<views::Label>(
++      l10n_util::GetStringUTF16(IDS_DOWNLOAD_TOR_WARNING_MESSAGE),
++      views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_PRIMARY));
++  message->SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
++  message->SetMultiLine(true);
++  message->SizeToFit(label_width);
++
++  auto* tails_link = warning_row->AddChildView(std::make_unique<views::Link>(
++      l10n_util::GetStringUTF16(IDS_DOWNLOAD_TOR_WARNING_TAILS_LINK)));
++  tails_link->SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
++  tails_link->SetCallback(base::BindRepeating(
++      [](base::WeakPtr<BrowserWindowInterface> weak_browser) {
++        if (weak_browser) {
++          // Like DownloadsTorWarning.sys.mjs: the link opens in a new tab.
++          weak_browser->OpenGURL(GURL(davidium::kDownloadTorWarningTailsUrl),
++                                 WindowOpenDisposition::kNewForegroundTab);
++        }
++      },
++      browser ? browser->GetWeakPtr()
++              : base::WeakPtr<BrowserWindowInterface>()));
++
++  warning_row->AddChildView(std::make_unique<views::MdTextButton>(
++      base::BindRepeating(
++          [](DownloadBubblePrimaryView* primary_view,
++             views::View* warning_row) {
++            // The button belongs to `warning_row`, which belongs to
++            // `primary_view`, so both outlive this callback.
++            davidium::DismissDownloadTorWarning(
++                g_browser_process ? g_browser_process->local_state() : nullptr);
++            warning_row->SetVisible(false);
++            primary_view->PreferredSizeChanged();
++          },
++          base::Unretained(this), base::Unretained(warning_row)),
++      l10n_util::GetStringUTF16(IDS_DOWNLOAD_TOR_WARNING_DISMISS)));
++}
++
+ int DownloadBubblePrimaryView::DefaultPreferredWidth() const {
+   return ChromeLayoutProvider::Get()->GetDistanceMetric(
+       views::DISTANCE_BUBBLE_PREFERRED_WIDTH);
+diff --git a/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.h b/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.h
+--- a/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.h
++++ b/chrome/browser/ui/views/download/bubble/download_bubble_primary_view.h
+@@ -70,6 +70,11 @@ class DownloadBubblePrimaryView : public views::FlexLayoutView {
+   // in OTR mode are visible to anyone on the device.
+   void MaybeAddOtrInfoRow(BrowserWindowInterface* browser);
+ 
++  // davidium: adds Tor Browser's warning about opening downloads outside Tor
++  // (tor-browser.ftl, downloads-tor-warning-*), unless the user dismissed it
++  // with "Got it" (stored in Local State, see download_tor_warning.h).
++  void MaybeAddTorWarningRow(BrowserWindowInterface* browser);
++
+  private:
+   // The ScrollView holding the DownloadBubbleRowListView with the download
+   // rows.
+diff --git a/chrome/browser/ui/views/download/bubble/download_dialog_view.cc b/chrome/browser/ui/views/download/bubble/download_dialog_view.cc
+--- a/chrome/browser/ui/views/download/bubble/download_dialog_view.cc
++++ b/chrome/browser/ui/views/download/bubble/download_dialog_view.cc
+@@ -181,6 +181,7 @@ DownloadDialogView::DownloadDialogView(
+     : navigation_handler_(std::move(navigation_handler)), browser_(browser) {
+   AddHeader();
+   MaybeAddOtrInfoRow(browser_);
++  MaybeAddTorWarningRow(browser_);
+   BuildAndAddScrollView(browser_, std::move(bubble_controller),
+                         navigation_handler_, info, DefaultPreferredWidth());
+   AddFooter();
+diff --git a/chrome/browser/ui/views/external_protocol_dialog_test_harness.h b/chrome/browser/ui/views/external_protocol_dialog_test_harness.h
+--- a/chrome/browser/ui/views/external_protocol_dialog_test_harness.h
++++ b/chrome/browser/ui/views/external_protocol_dialog_test_harness.h
+@@ -85,6 +85,9 @@ class ExternalProtocolDialogBrowserTest
+   std::string launch_url_;
+ 
+  private:
++  // davidium blocks every scheme in production; these tests show the dialog.
++  ScopedAllowExternalProtocolsForTesting allow_external_protocols_;
++
+   std::unique_ptr<base::RunLoop> launch_url_run_loop_;
+ };
+ 
+diff --git a/chrome/browser/ui/webui/downloads/downloads.mojom b/chrome/browser/ui/webui/downloads/downloads.mojom
+--- a/chrome/browser/ui/webui/downloads/downloads.mojom
++++ b/chrome/browser/ui/webui/downloads/downloads.mojom
+@@ -185,6 +185,10 @@ interface PageHandler {
+ 
+   // Checks whether an ESB Promotion can be shown on this profile.
+   IsEligibleForEsbPromo() => (bool result);
++
++  // davidium: Called when "Got it" is clicked on the warning about opening
++  // downloads outside Tor. The dismissal is stored in Local State.
++  DismissTorWarning();
+ };
+ 
+ interface Page {
+diff --git a/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc b/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
+--- a/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
++++ b/chrome/browser/ui/webui/downloads/downloads_dom_handler.cc
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/download/download_item_warning_data.h"
+ #include "chrome/browser/download/download_prefs.h"
+ #include "chrome/browser/download/download_query.h"
++#include "chrome/browser/download/download_tor_warning.h"
+ #include "chrome/browser/download/download_ui_safe_browsing_util.h"
+ #include "chrome/browser/download/download_warning_desktop_hats_utils.h"
+ #include "chrome/browser/download/drag_download_item.h"
+@@ -582,6 +583,15 @@ void DownloadsDOMHandler::OpenDownloadsFolderRequiringGesture() {
+   }
+ }
+ 
++void DownloadsDOMHandler::DismissTorWarning() {
++  // davidium: Tor Browser's "Got it" button on the downloads warning
++  // (DownloadsTorWarning.sys.mjs). Local State, not the profile, so that the
++  // dismissal survives the profile being deleted at exit.
++  if (g_browser_process) {
++    davidium::DismissDownloadTorWarning(g_browser_process->local_state());
++  }
++}
++
+ void DownloadsDOMHandler::OpenDuringScanningRequiringGesture(
+     const std::string& id) {
+   if (!GetWebUIWebContents()->HasRecentInteraction()) {
+diff --git a/chrome/browser/ui/webui/downloads/downloads_dom_handler.h b/chrome/browser/ui/webui/downloads/downloads_dom_handler.h
+--- a/chrome/browser/ui/webui/downloads/downloads_dom_handler.h
++++ b/chrome/browser/ui/webui/downloads/downloads_dom_handler.h
+@@ -91,6 +91,7 @@ class DownloadsDOMHandler : public content::WebContentsObserver,
+   void OpenEsbSettings() override;
+   void IsEligibleForEsbPromo(IsEligibleForEsbPromoCallback callback) override;
+   void LogEsbPromotionRowViewed() override;
++  void DismissTorWarning() override;
+ 
+  protected:
+   // These methods are for mocking so that most of this class does not actually
+diff --git a/chrome/browser/ui/webui/downloads/downloads_ui.cc b/chrome/browser/ui/webui/downloads/downloads_ui.cc
+--- a/chrome/browser/ui/webui/downloads/downloads_ui.cc
++++ b/chrome/browser/ui/webui/downloads/downloads_ui.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/download/download_core_service.h"
+ #include "chrome/browser/download/download_core_service_factory.h"
++#include "chrome/browser/download/download_tor_warning.h"
+ #include "chrome/browser/enterprise/connectors/connectors_service.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/safe_browsing/advanced_protection_status_manager.h"
+@@ -195,6 +196,13 @@ content::WebUIDataSource* CreateAndAddDownloadsUIHTMLSource(Profile* profile) {
+       // Format string for showing the "source" of the downloaded file as the
+       // initiator origin of the download request.
+       {"initiatorLine", IDS_DOWNLOADS_PAGE_INITIATOR_LINE},
++
++      // davidium: Tor Browser's warning about opening downloads outside Tor
++      // (tor-browser.ftl, downloads-tor-warning-*).
++      {"torWarningHeading", IDS_DOWNLOAD_TOR_WARNING_HEADING},
++      {"torWarningMessage", IDS_DOWNLOAD_TOR_WARNING_MESSAGE},
++      {"torWarningTailsLink", IDS_DOWNLOAD_TOR_WARNING_TAILS_LINK},
++      {"torWarningDismiss", IDS_DOWNLOAD_TOR_WARNING_DISMISS},
+   };
+   source->AddLocalizedStrings(kStrings);
+ 
+@@ -238,6 +246,14 @@ content::WebUIDataSource* CreateAndAddDownloadsUIHTMLSource(Profile* profile) {
+                         g_browser_process->GetApplicationLocale())
+                         .spec());
+ 
++  // davidium: the "Got it" dismissal lives in Local State, see
++  // download_tor_warning.h. Read when the page loads; the page hides the
++  // warning itself after the button is pressed.
++  source->AddBoolean("showTorWarning", davidium::ShouldShowDownloadTorWarning(
++                                           g_browser_process->local_state()));
++  source->AddString("torWarningTailsUrl",
++                    davidium::kDownloadTorWarningTailsUrl);
++
+   source->AddString("webuiRefresh2026", features::IsWebuiRefresh2026Enabled()
+                                             ? "webui-refresh-2026"
+                                             : "");
+diff --git a/pdf/pdf_view_web_plugin.cc b/pdf/pdf_view_web_plugin.cc
+--- a/pdf/pdf_view_web_plugin.cc
++++ b/pdf/pdf_view_web_plugin.cc
+@@ -590,6 +590,15 @@ bool PdfViewWebPlugin::InitializeCommon() {
+                                           base::debug::CrashKeySize::Size256);
+   base::debug::SetCrashKeyString(subresource_url, params->original_url);
+ 
++  // davidium: PDF scripting never runs, whatever the embedding page, the
++  // content settings or the "allow-xfa-forms" attribute say. The attributes
++  // come from the browser process (components/pdf/browser/
++  // plugin_response_writer.cc); deciding here, in the renderer, means no
++  // other code path can start PDFium's V8 or the XFA engine. Tor Browser:
++  // browser/app/profile/001-base-profile.js sets pdfjs.enableScripting to
++  // false (tor-browser#40424), and pdf.js has no XFA scripting either.
++  params->script_option = PDFiumFormFiller::ScriptOption::kNoJavaScript;
++
+   use_skia_renderer_ = params->use_skia;
+   PerProcessInitializer::GetInstance().Acquire(
+       /*enable_xfa=*/params->script_option ==
+diff --git a/pdf/pdf_view_web_plugin_unittest.cc b/pdf/pdf_view_web_plugin_unittest.cc
+--- a/pdf/pdf_view_web_plugin_unittest.cc
++++ b/pdf/pdf_view_web_plugin_unittest.cc
+@@ -689,6 +689,30 @@ TEST_F(PdfViewWebPluginWithoutInitializeTest, InitializeForPrintPreview) {
+   EXPECT_TRUE(plugin_->InitializeForTesting());
+ }
+ 
++// davidium: the plugin never enables PDF scripting or XFA, even when the
++// plugin attributes ask for both (Tor Browser: pdfjs.enableScripting=false).
++class PdfViewWebPluginScriptingRequestedTest
++    : public PdfViewWebPluginWithoutInitializeTest {
++ protected:
++  void SetUpPluginParams(blink::WebPluginParams& params) override {
++    AddToPluginParams("javascript", "allow", params);
++    AddToPluginParams("allow-xfa-forms", "", params);
++  }
++};
++
++TEST_F(PdfViewWebPluginScriptingRequestedTest, ScriptingStaysOff) {
++  SetUpPluginWithUrl("http://localhost/example.pdf");
++
++  EXPECT_CALL(*client_ptr_, CreateEngine)
++      .WillOnce([](PDFiumEngineClient* client,
++                   PDFiumFormFiller::ScriptOption script_option) {
++        EXPECT_EQ(PDFiumFormFiller::ScriptOption::kNoJavaScript, script_option);
++        return std::make_unique<NiceMock<TestPDFiumEngine>>(client);
++      });
++
++  EXPECT_TRUE(plugin_->InitializeForTesting());
++}
++
+ TEST_F(PdfViewWebPluginWithoutInitializeTest,
+        RecordSchemeIsFileMetricForHttps) {
+   base::HistogramTester histograms;

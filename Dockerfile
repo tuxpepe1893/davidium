@@ -10,6 +10,9 @@
 #              hours and about 60 GB, so it is a run step, not an image layer.
 #   runtime    The finished browser with Tor, noVNC and the MCP server. Needs
 #              the build output in build/work/dist (made by the build service).
+#              Tor is built from source in the tor-build stage (the same version
+#              and options as the Flatpak), and the fonts are the Tor Browser font
+#              set (fonts stage, the list of the Flatpak manifest).
 #
 # The build runs on linux/amd64 hosts. It builds the amd64 browser by default and can
 # cross-compile the Linux arm64 browser (TARGET_CPU=arm64, see docker/build/build.sh).
@@ -66,36 +69,116 @@ WORKDIR /davidium
 ENTRYPOINT ["/davidium/docker/build/build.sh"]
 
 # ---------------------------------------------------------------------------
+# Tor, built from source, the way flatpak/io.github.tuxpepe1893.Davidium.yml builds it:
+# the same libevent and tor versions (the ones of Tor Browser 16.0.4, tor-browser-build
+# tag tbb-16.0.4-build2) and the same configure options. The differences: OpenSSL, zlib,
+# xz and zstd are Ubuntu's (the Flatpak uses the Freedesktop runtime's), and libevent is
+# linked statically so that the image needs no copy of it. Keep the versions and the
+# checksums in step with the manifest. --enable-gpl is what Tor Browser builds with; it
+# makes the tor program GPL (it is a separate program that the browser starts; see NOTICE).
+FROM ${UBUNTU} AS tor-build
+
+ARG LIBEVENT_VERSION=2.1.13-stable
+ARG LIBEVENT_SHA256=f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
+ARG TOR_VERSION=0.4.9.18
+ARG TOR_SHA256=d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl liblzma-dev libssl-dev libzstd-dev \
+      zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL "https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz" \
+      -o /tmp/libevent.tar.gz \
+ && echo "${LIBEVENT_SHA256}  /tmp/libevent.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/libevent && tar -xzf /tmp/libevent.tar.gz -C /tmp/libevent --strip-components=1 \
+ && cd /tmp/libevent \
+ && ./configure --prefix=/opt/libevent --disable-samples --disable-libevent-regress \
+      --disable-openssl \
+ && make -j"$(nproc)" && make install \
+ && rm -rf /tmp/libevent /tmp/libevent.tar.gz
+
+RUN curl -fsSL "https://dist.torproject.org/tor-${TOR_VERSION}.tar.gz" -o /tmp/tor.tar.gz \
+ && echo "${TOR_SHA256}  /tmp/tor.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/tor && tar -xzf /tmp/tor.tar.gz -C /tmp/tor --strip-components=1 \
+ && cd /tmp/tor \
+ && ./configure --enable-gpl --disable-asciidoc --disable-manpage --disable-html-manual \
+      --disable-unittests --disable-system-torrc --disable-systemd --enable-lzma \
+      --enable-zstd --enable-static-libevent --with-libevent-dir=/opt/libevent \
+ && make -j"$(nproc)" \
+ && install -Dm755 -s src/app/tor /out/tor/tor \
+ && install -Dm644 src/config/geoip /out/tor/geoip \
+ && install -Dm644 src/config/geoip6 /out/tor/geoip6 \
+ && install -Dm644 LICENSE /out/licenses/tor-LICENSE.txt \
+ && rm -rf /tmp/tor /tmp/tor.tar.gz
+
+# ---------------------------------------------------------------------------
+# The font set of Tor Browser 16.0 (fonts only; the browser sees nothing else, see
+# fonts.conf below). The list and the checksums are read from the Flatpak manifest, so
+# both builds ship the same fonts; every file is checked against its SHA-256.
+FROM ${UBUNTU} AS fonts
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates python3 python3-yaml \
+ && rm -rf /var/lib/apt/lists/*
+COPY flatpak/io.github.tuxpepe1893.Davidium.yml /src/flatpak/
+COPY flatpak/fonts/ /src/flatpak/fonts/
+COPY docker/runtime/fetch-fonts.py /src/docker/runtime/
+RUN python3 -I /src/docker/runtime/fetch-fonts.py \
+      --manifest /src/flatpak/io.github.tuxpepe1893.Davidium.yml \
+      --fonts-dir /out/fonts --licenses-dir /out/licenses
+
+# ---------------------------------------------------------------------------
 FROM ${UBUNTU} AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
-# tor-geoipdb provides /usr/share/tor/geoip and geoip6. The libraries are what
-# a Chromium build links against dynamically.
+# Tor comes from the tor-build stage, and the fonts from the fonts stage (no fonts-*
+# packages: the browser must see only the Tor Browser set). libssl3t64, libzstd1, liblzma5
+# and zlib1g are what that tor links against. The libraries are what a Chromium build
+# links against dynamically.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl dbus-x11 fonts-liberation fonts-noto-color-emoji \
+      ca-certificates curl dbus-x11 liblzma5 libssl3t64 libzstd1 zlib1g \
       libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
       libcairo2 libcups2t64 libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 \
       libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libpulse0 libudev1 \
       libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 libxext6 \
       libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1 libxss1 libxtst6 \
-      novnc openbox python3 tini tor tor-geoipdb websockify x11vnc xvfb \
+      novnc openbox python3 tini websockify x11vnc xvfb \
  && rm -rf /var/lib/apt/lists/*
 
+# /ram is where docker-compose.yml mounts a tmpfs for the profile (see entrypoint.sh).
 RUN userdel -r ubuntu 2>/dev/null || true \
  && useradd --create-home --uid 1000 --shell /bin/bash davidium \
- && mkdir -p /opt/davidium /data /tmp/.X11-unix \
+ && mkdir -p /opt/davidium /data /ram /tmp/.X11-unix \
  && chmod 1777 /tmp/.X11-unix \
- && chown davidium:davidium /data
+ && chown davidium:davidium /data /ram
 
 # The browser looks for tor/, mcp/ and davidium-extensions/ next to its binary.
+# tor/ is the one built above, never one from the build output.
 COPY build/work/dist/davidium/ /opt/davidium/
-RUN mkdir -p /opt/davidium/tor \
- && ln -s "$(command -v tor)" /opt/davidium/tor/tor \
- && ln -s /usr/share/tor/geoip /opt/davidium/tor/geoip \
- && ln -s /usr/share/tor/geoip6 /opt/davidium/tor/geoip6 \
- && chmod 4755 /opt/davidium/chrome_sandbox 2>/dev/null || true
+RUN rm -rf /opt/davidium/tor
+COPY --from=tor-build /out/tor/ /opt/davidium/tor/
+COPY --from=tor-build /out/licenses/ /usr/share/doc/davidium/
+RUN chmod 4755 /opt/davidium/chrome_sandbox 2>/dev/null || true
+
+# Fonts: only the Tor Browser set (143 files) is visible, through a fontconfig file that
+# does not load the system configuration or any other font directory. It is the file of
+# the Flatpak, with the font directory changed. FONTCONFIG_FILE is set in the image and
+# again in the entrypoint. Licenses (SIL OFL 1.1 for every font) are in
+# /usr/share/doc/davidium-fonts.
+COPY --from=fonts /out/fonts/ /usr/share/fonts/davidium/
+COPY --from=fonts /out/licenses/ /usr/share/doc/davidium-fonts/
+COPY flatpak/fonts/fonts.conf /etc/davidium/fonts.conf
+RUN sed -i 's|/app/share/fonts/davidium|/usr/share/fonts/davidium|g' /etc/davidium/fonts.conf \
+ && grep -q '/usr/share/fonts/davidium' /etc/davidium/fonts.conf
+ENV FONTCONFIG_FILE=/etc/davidium/fonts.conf
+
 COPY docker/runtime/entrypoint.sh /usr/local/bin/davidium-entrypoint
+COPY docker/runtime/ram-profile.sh /usr/local/lib/davidium/ram-profile.sh
 RUN chmod +x /usr/local/bin/davidium-entrypoint
 
 # The browser sandbox needs user namespaces, which Docker's default seccomp profile blocks.

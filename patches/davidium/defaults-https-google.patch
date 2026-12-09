@@ -1,4 +1,4 @@
-# Defaults: HTTPS-Only mode on, Google as the default search engine and home page.
+# Defaults: HTTPS-Only mode on and the home page prefs. It also adds a Google search entry; tor-browser-defaults.patch later makes DuckDuckGo the default and the local new tab page the home page.
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc

@@ -51,6 +51,12 @@ finish-args:
   # file, which lists only the bundled fonts. It must be in the sandbox environment,
   # not only in the launcher, so that the nested sandboxes zypak starts get it as well.
   - --env=FONTCONFIG_FILE=/app/etc/davidium/fonts.conf
+  # The OpenURI portal (org.freedesktop.portal.Desktop, which also serves the file
+  # chooser) stays reachable: no finer permission exists, and --no-talk-name on that
+  # name would break the file chooser too. External applications are blocked in the
+  # browser instead (patches/davidium/no-external-apps.patch): it hands no URL to
+  # xdg-open or the portal, the way Tor Browser sets
+  # network.protocol-handler.external-default to false.
 
 # Files that are only needed to build.
 cleanup:

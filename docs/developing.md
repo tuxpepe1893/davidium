@@ -163,7 +163,7 @@ No workflow compiles Chromium. The C++ unit tests (`davidium_unittests`, for the
 For a Chromium feature flag or a `chrome://flags` entry, follow `docs/how_to_add_your_feature_flag.md` in the Chromium source tree. Updating `tools/metrics/histograms/enums.xml` is not required.
 
 * Switches that ungoogled-chromium added are defined in `components/ungoogled/ungoogled_switches.cc`, which `patches/extra/ungoogled-chromium/add-components-ungoogled.patch` creates. Add a constant there, then use it.
-* davidium's own switches and environment variables (`--davidium-no-tor`, `--davidium-tor-socks-port`, `DAVIDIUM_TOR`, `DAVIDIUM_HOST_COUNTRY`, `DAVIDIUM_ALLOW_HOSTS`) are defined in `chrome/browser/davidium/davidium.h`, which `patches/davidium/tor-core.patch` creates (later patches change it).
+* davidium's own switches and environment variables (`--davidium-no-tor`, `--davidium-tor-socks-port`, `DAVIDIUM_TOR`, `DAVIDIUM_ALLOW_HOSTS`) are defined in `chrome/browser/davidium/davidium.h`, which `patches/davidium/tor-core.patch` creates (later patches change it).
 
 A new feature should be off by default unless it is part of davidium's purpose (privacy, all traffic through Tor). A change must never make the direct (no-Tor) mode the default, turn it on from another setting, or make it easier to turn on by accident. Document a new switch in [flags.md](flags.md).
 

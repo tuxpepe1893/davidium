@@ -1128,6 +1128,8 @@ class BrowserTest(unittest.TestCase):
         # The launcher starts the browser itself. DAVIDIUM_TEST_BROWSER_ARGS adds arguments
         # for the environment, for example --no-sandbox in a container without user namespaces.
         extra = os.environ.get('DAVIDIUM_TEST_BROWSER_ARGS', '').split()
+        # Direct (no-Tor) mode: in Tor mode davidium sends loopback addresses through Tor
+        # too, like Tor Browser, so the test page on 127.0.0.1 would not load.
         cls.server = subprocess.Popen( # pylint: disable=consider-using-with
             [
                 sys.executable, mcp.__file__, '--transport', 'stdio', '--browser',
@@ -1136,6 +1138,7 @@ class BrowserTest(unittest.TestCase):
             ] + extra + ['about:blank'],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            env=dict(os.environ, DAVIDIUM_TOR='0'),
             text=True)
         cls.next_id = 0
 

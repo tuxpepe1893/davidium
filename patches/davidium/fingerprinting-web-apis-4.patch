@@ -1,0 +1,629 @@
+# Disable XSLT, WebCodecs and performance.memory, spoof video playback stats, MediaError.message and MediaCapabilities, and pin the Linux compositor to 60 Hz (Tor Browser parity).
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -49,6 +49,15 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+ //     StorageBuckets, MeasureMemory, ScriptedSpeechRecognition.
+ //   Advertising and measurement APIs: TopicsAPI, Fledge, AdInterestGroupAPI,
+ //     AttributionReporting, PrivateStateTokens.
++//   001-base-profile.js: dom.xslt.enabled=false (tor-browser#45072): XSLT, and
++//     EnableXSLTForCAPAlerts, which would turn XSLT back on for CAP alert
++//     documents (XSLTProcessor::IsXSLTEnabled). The XML viewer
++//     (core/xml/DocumentXMLTreeViewer.js) is plain JavaScript and no chrome://
++//     or extension page ships XSLT, so nothing else needs it.
++//     Known gap: XSLT has a deprecation origin trial, so a page with a valid
++//     token can still turn it on for itself. Not blocked: disabling every
++//     origin-trial feature would also switch off stable features that carry
++//     a trial name.
+ //
+ // APIs that have no runtime feature (Web MIDI, Network Information, Battery,
+ // Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
+@@ -61,7 +70,7 @@ constexpr char kDisabledBlinkFeatures[] =
+     "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
+     "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
+     "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
+-    "AttributionReporting,PrivateStateTokens";
++    "AttributionReporting,PrivateStateTokens,XSLT,EnableXSLTForCAPAlerts";
+ 
+ }  // namespace
+ 
+diff --git a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+--- a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
++++ b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+@@ -397,6 +397,29 @@ void RootCompositorFrameSinkImpl::SetOutputIsSecure(bool secure) {
+ void RootCompositorFrameSinkImpl::SetDisplayVSyncParameters(
+     base::TimeTicks timebase,
+     base::TimeDelta interval) {
++#if BUILDFLAG(IS_LINUX)
++  // Davidium: tick at a fixed 60 Hz whatever the monitor's refresh rate.
++  // BeginFrame is what drives requestAnimationFrame in every renderer, so the
++  // real interval would show 75, 120, 144 or 165 Hz displays to any page.
++  // Tor Browser pins the refresh driver to 60 Hz for the same reason:
++  // RFPTarget::FrameRate, gfx/thebes/gfxPlatform.cpp
++  // (LayoutFrameRateFromPrefs returns 60 under resistFingerprinting) and
++  // 001-base-profile.js widget.wayland.vsync.enabled=false (tor-browser#43236,
++  // "prevent refresh rate leaks"). A display that reports within 2% of 60 Hz
++  // (59.94 Hz and the like) keeps following its real vblank timebase and only
++  // has the interval replaced, so it stays phase-locked. For any other
++  // display the timebase of the first report is kept, so the 60 Hz ticks do
++  // not change phase every time the display reports again.
++  constexpr double kNearSixtyHzTolerance = 0.02;
++  const base::TimeDelta default_interval = BeginFrameArgs::DefaultInterval();
++  const bool near_default_interval =
++      (interval - default_interval).magnitude() <=
++      default_interval * kNearSixtyHzTolerance;
++  interval = default_interval;
++  if (!near_default_interval && !display_frame_timebase_.is_null()) {
++    timebase = display_frame_timebase_;
++  }
++#endif  // BUILDFLAG(IS_LINUX)
+   // If |use_preferred_interval_| is true, we should decide whether
+   // to update the |supported_intervals_| and timebase here.
+   // Otherwise, just update the display parameters (timebase & interval)
+diff --git a/third_party/blink/renderer/core/html/media/html_video_element.cc b/third_party/blink/renderer/core/html/media/html_video_element.cc
+--- a/third_party/blink/renderer/core/html/media/html_video_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_video_element.cc
+@@ -25,6 +25,7 @@
+ 
+ #include "third_party/blink/renderer/core/html/media/html_video_element.h"
+ 
++#include <cmath>
+ #include <memory>
+ 
+ #include "base/feature_list.h"
+@@ -66,6 +67,7 @@
+ #include "third_party/blink/renderer/core/html/media/video_frame_callback_requester.h"
+ #include "third_party/blink/renderer/core/html/media/video_wake_lock.h"
+ #include "third_party/blink/renderer/core/html/parser/html_parser_idioms.h"
++#include "third_party/blink/renderer/core/html/time_ranges.h"
+ #include "third_party/blink/renderer/core/html_names.h"
+ #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
+ #include "third_party/blink/renderer/core/inspector/console_message.h"
+@@ -891,11 +893,63 @@ void HTMLVideoElement::DidMoveToNewDocument(Document& old_document) {
+   }
+ }
+ 
+-unsigned HTMLVideoElement::webkitDecodedFrameCount() const {
+-  if (auto* wmp = GetWebMediaPlayer()) {
+-    return wmp->DecodedFrameCount();
++unsigned HTMLVideoElement::webkitDecodedFrameCount() {
++  // Tor Browser: HTMLVideoElement::MozDecodedFrames reports the spoofed total
++  // under RFPTarget::VideoElementMozFrames.
++  return DavidiumSpoofedTotalVideoFrames();
++}
++
++namespace {
++
++// Tor Browser: toolkit/components/resistfingerprinting/nsRFPService.cpp.
++constexpr double kDavidiumVideoFramesPerSecond = 30;  // kVideoFramesPerSec
++constexpr unsigned kDavidiumVideoDroppedRatio = 1;    // kVideoDroppedRatio, %
++// RFP_TIME_ATOM_MS (16.667 ms, 60 Hz): nsRFPService::TimerResolution returns
++// max(RFP_TIME_ATOM_MS, reduceTimerPrecision.microseconds) for RFP callers,
++// and the pref is 1 ms.
++constexpr double kDavidiumTimeAtomSeconds = 0.016667;
++// CalculateTargetVideoResolution(privacy.resistFingerprinting.target_video_res
++// = 1080 in modules/libpref/init/StaticPrefList.yaml) = 1080 * ceil(1080 *
++// 16 / 9).
++constexpr uint64_t kDavidiumTargetVideoPixels = 1080ull * 1920ull;
++
++// nsRFPService::TotalPlayTime-equivalent, clamped to the time atom as in
++// GetSpoofedTotalFrames. HTMLVideoElement::TotalPlayTime in Gecko sums the
++// "played" ranges, which is what `played` is here too.
++double SpoofedPlayTimeSeconds(HTMLVideoElement& video) {
++  double total = 0;
++  if (TimeRanges* played = video.played()) {
++    for (unsigned i = 0; i < played->length(); ++i) {
++      total += played->end(i, ASSERT_NO_EXCEPTION) -
++               played->start(i, ASSERT_NO_EXCEPTION);
++    }
+   }
+-  return 0;
++  return std::floor(total / kDavidiumTimeAtomSeconds) *
++         kDavidiumTimeAtomSeconds;
++}
++
++}  // namespace
++
++unsigned HTMLVideoElement::DavidiumSpoofedTotalVideoFrames() {
++  if (!GetWebMediaPlayer()) {
++    return 0;
++  }
++  return static_cast<unsigned>(std::floor(SpoofedPlayTimeSeconds(*this) *
++                                          kDavidiumVideoFramesPerSecond));
++}
++
++unsigned HTMLVideoElement::DavidiumSpoofedDroppedVideoFrames() {
++  if (!GetWebMediaPlayer()) {
++    return 0;
++  }
++  // Videos that fit in the target resolution report no dropped frames.
++  if (kDavidiumTargetVideoPixels >=
++      static_cast<uint64_t>(videoWidth()) * videoHeight()) {
++    return 0;
++  }
++  return static_cast<unsigned>(std::floor(SpoofedPlayTimeSeconds(*this) *
++                                          kDavidiumVideoFramesPerSecond *
++                                          (kDavidiumVideoDroppedRatio / 100.0)));
+ }
+ 
+ void HTMLVideoElement::DidChangeIsInCanvasSubtree(
+@@ -909,11 +963,9 @@ void HTMLVideoElement::DidChangeIsInCanvasSubtree(
+   }
+ }
+ 
+-unsigned HTMLVideoElement::webkitDroppedFrameCount() const {
+-  if (auto* wmp = GetWebMediaPlayer()) {
+-    return wmp->DroppedFrameCount();
+-  }
+-  return 0;
++unsigned HTMLVideoElement::webkitDroppedFrameCount() {
++  // Tor Browser: nsRFPService::GetSpoofedDroppedFrames, see above.
++  return DavidiumSpoofedDroppedVideoFrames();
+ }
+ 
+ KURL HTMLVideoElement::PosterImageURL() const {
+diff --git a/third_party/blink/renderer/core/html/media/html_video_element.h b/third_party/blink/renderer/core/html/media/html_video_element.h
+--- a/third_party/blink/renderer/core/html/media/html_video_element.h
++++ b/third_party/blink/renderer/core/html/media/html_video_element.h
+@@ -94,8 +94,16 @@ class CORE_EXPORT HTMLVideoElement final
+   void DidExitFullscreen();
+ 
+   // Statistics
+-  unsigned webkitDecodedFrameCount() const;
+-  unsigned webkitDroppedFrameCount() const;
++  unsigned webkitDecodedFrameCount();
++  unsigned webkitDroppedFrameCount();
++
++  // Davidium: the playback statistics script sees (webkitDecodedFrameCount,
++  // webkitDroppedFrameCount, VideoPlaybackQuality). They are computed from the
++  // time spent playing and never from the decoder, as Tor Browser does under
++  // RFPTarget::VideoElementPlaybackQuality (nsRFPService.cpp
++  // GetSpoofedTotalFrames / GetSpoofedDroppedFrames).
++  unsigned DavidiumSpoofedTotalVideoFrames();
++  unsigned DavidiumSpoofedDroppedVideoFrames();
+ 
+   // Used by canvas to gain raw pixel access.
+   void PaintCurrentFrame(cc::PaintCanvas*,
+diff --git a/third_party/blink/renderer/core/html/media/media_error.h b/third_party/blink/renderer/core/html/media/media_error.h
+--- a/third_party/blink/renderer/core/html/media/media_error.h
++++ b/third_party/blink/renderer/core/html/media/media_error.h
+@@ -52,6 +52,16 @@ class CORE_EXPORT MediaError final : public ScriptWrappable {
+   // additional error detail.
+   String message() const { return message_; }
+ 
++  // What script sees as MediaError.message. The detail in `message_` can name
++  // demuxer and decoder internals, so Davidium returns an empty string.
++  // Tor Browser blanks every message under RFPTarget::MediaError except the
++  // whitelisted "404: Not Found", and only for non-chrome callers
++  // (RFPTargets.inc, dom/media/mediaelement/MediaError.cpp GetMessage).
++  // Blink never produces "404: Not Found", so the visible result is the same:
++  // always empty. The empty string is also returned to chrome:// and
++  // extension pages, which Tor Browser exempts.
++  String scriptMessage() const { return g_empty_string; }
++
+  private:
+   ErrorCode code_;
+   String message_;
+diff --git a/third_party/blink/renderer/core/html/media/media_error.idl b/third_party/blink/renderer/core/html/media/media_error.idl
+--- a/third_party/blink/renderer/core/html/media/media_error.idl
++++ b/third_party/blink/renderer/core/html/media/media_error.idl
+@@ -32,5 +32,7 @@ interface MediaError {
+     const unsigned short MEDIA_ERR_DECODE = 3;
+     const unsigned short MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+     readonly attribute unsigned short code;
+-    readonly attribute DOMString message;
++    // Davidium: always empty, as in Tor Browser (RFPTargets.inc MediaError,
++    // dom/media/mediaelement/MediaError.cpp GetMessage).
++    [ImplementedAs=scriptMessage] readonly attribute DOMString message;
+ };
+diff --git a/third_party/blink/renderer/core/timing/performance.idl b/third_party/blink/renderer/core/timing/performance.idl
+--- a/third_party/blink/renderer/core/timing/performance.idl
++++ b/third_party/blink/renderer/core/timing/performance.idl
+@@ -67,7 +67,9 @@ interface Performance : EventTarget {
+ 
+     // TODO(foolip): There is no spec for the Memory Info API, see blink-dev:
+     // https://groups.google.com/a/chromium.org/d/msg/blink-dev/g5YRCGpC9vs/b4OJz71NmPwJ
+-    [Exposed=Window, Measure, CallWith=ScriptState] readonly attribute MemoryInfo memory;
++    // Davidium: Firefox, and so Tor Browser, has no performance.memory. Hidden
++    // unless DavidiumExposePerformanceMemory is on.
++    [Exposed=Window, Measure, CallWith=ScriptState, RuntimeEnabled=DavidiumExposePerformanceMemory] readonly attribute MemoryInfo memory;
+ 
+     // The API is not exposed to DedicatedWorker because the memory usage of
+     // a dedicated worker is included in the result of the API call in Window.
+diff --git a/third_party/blink/renderer/modules/breakout_box/media_stream_track_generator.idl b/third_party/blink/renderer/modules/breakout_box/media_stream_track_generator.idl
+--- a/third_party/blink/renderer/modules/breakout_box/media_stream_track_generator.idl
++++ b/third_party/blink/renderer/modules/breakout_box/media_stream_track_generator.idl
+@@ -4,8 +4,12 @@
+ 
+ // See spec in developement at
+ // https://w3c.github.io/mediacapture-insertable-streams/
++// Davidium: these hand out VideoFrame and AudioData objects from a live
++// track, so they are hidden with the rest of WebCodecs (Tor Browser has no
++// WebCodecs: nsRFPService.cpp ExposeWebCodecsAPI).
+ [
+-    Exposed=Window
++    Exposed=Window,
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ]
+ interface MediaStreamTrackGenerator : MediaStreamTrack {
+   [CallWith=ScriptState, RaisesException, MeasureAs=MediaStreamTrackGenerator]
+diff --git a/third_party/blink/renderer/modules/breakout_box/media_stream_track_processor.idl b/third_party/blink/renderer/modules/breakout_box/media_stream_track_processor.idl
+--- a/third_party/blink/renderer/modules/breakout_box/media_stream_track_processor.idl
++++ b/third_party/blink/renderer/modules/breakout_box/media_stream_track_processor.idl
+@@ -4,8 +4,12 @@
+ 
+ // See spec in developement at
+ // https://w3c.github.io/mediacapture-insertable-streams/
++// Davidium: these hand out VideoFrame and AudioData objects from a live
++// track, so they are hidden with the rest of WebCodecs (Tor Browser has no
++// WebCodecs: nsRFPService.cpp ExposeWebCodecsAPI).
+ [
+-    Exposed=Window
++    Exposed=Window,
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ]
+ interface MediaStreamTrackProcessor {
+   [CallWith=ScriptState, RaisesException, MeasureAs=MediaStreamTrackProcessor]
+diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
+--- a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
++++ b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
+@@ -164,6 +164,20 @@ MediaCapabilitiesDecodingInfo* CreateEncryptedDecodingInfoWith(
+   return info;
+ }
+ 
++// Davidium: the smoothness and power efficiency of a video decode query come
++// from the host's decoders and the local decode statistics database, so they
++// tell sites about the hardware. Tor Browser answers every supported video
++// configuration with smooth=true and powerEfficient=false under
++// RFPTarget::MediaCapabilities (dom/media/mediacapabilities/
++// MediaCapabilities.cpp, CreateVideoDecodingInfo). `supported` is left alone:
++// like canPlayType() it only depends on the codecs of the build. Audio-only
++// queries are not touched, Tor Browser does not either.
++void ApplyDavidiumVideoDecodingPolicy(MediaCapabilitiesDecodingInfo* info) {
++  const bool supported = info->supported();
++  info->setSmooth(supported);
++  info->setPowerEfficient(false);
++}
++
+ class MediaCapabilitiesKeySystemAccessInitializer final
+     : public MediaKeySystemAccessInitializerBase {
+  public:
+@@ -1439,6 +1453,7 @@ void MediaCapabilities::GetPerfInfo(
+ 
+   if (!EnsurePerfHistoryService(execution_context)) {
+     MediaCapabilitiesDecodingInfo* info = CreateDecodingInfoWith(true);
++    ApplyDavidiumVideoDecodingPolicy(info);
+     resolver->Resolve(WrapPersistent(info));
+     return;
+   }
+@@ -1601,6 +1616,7 @@ void MediaCapabilities::ResolveCallbackIfReady(int callback_id) {
+ 
+   RecordTimedOut(pending_cb->query_type, false);
+ 
++  ApplyDavidiumVideoDecodingPolicy(info);
+   pending_cb->resolver->DowncastTo<MediaCapabilitiesDecodingInfo>()->Resolve(
+       std::move(info));
+   pending_cb_map_.erase(callback_id);
+@@ -1781,6 +1797,7 @@ void MediaCapabilities::OnCallbackTimeout(int callback_id) {
+   info->setSupported(supported);
+   info->setSmooth(pending_cb->db_is_smooth.value_or(false));
+ 
++  ApplyDavidiumVideoDecodingPolicy(info);
+   pending_cb->resolver->DowncastTo<MediaCapabilitiesDecodingInfo>()->Resolve(
+       info);
+ 
+diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabilities_test.cc b/third_party/blink/renderer/modules/media_capabilities/media_capabilities_test.cc
+--- a/third_party/blink/renderer/modules/media_capabilities/media_capabilities_test.cc
++++ b/third_party/blink/renderer/modules/media_capabilities/media_capabilities_test.cc
+@@ -608,9 +608,11 @@ TEST(MediaCapabilitiesTests, NonIntegerFramerate) {
+         std::move(got_info_cb).Run(/*smooth*/ true, /*power_efficient*/ true);
+       });
+ 
++  // Davidium: video smooth/powerEfficient do not follow the DB: smooth equals
++  // supported and powerEfficient is false (Tor Browser, MediaCapabilities.cpp).
+   MediaCapabilitiesInfo* info = DecodingInfo(kDecodingConfig, &context);
+-  EXPECT_TRUE(info->smooth());
+-  EXPECT_TRUE(info->powerEfficient());
++  EXPECT_EQ(info->smooth(), info->supported());
++  EXPECT_FALSE(info->powerEfficient());
+ }
+ 
+ // Test smoothness predictions from DB (PerfHistoryService).
+@@ -628,11 +630,11 @@ TEST(MediaCapabilitiesTests, PredictWithJustDB) {
+   const media::mojom::blink::PredictionFeatures kFeatures = CreateFeatures();
+ 
+   // DB alone (PerfHistoryService) should be called. Signal smooth=true and
+-  // power_efficient = false.
++  // power_efficient = false. Davidium: the answer ignores the DB values.
+   EXPECT_CALL(*context.GetPerfHistoryService(), GetPerfInfo(_, _))
+       .WillOnce(DbCallback(kFeatures, /*smooth*/ true, /*power_eff*/ false));
+   MediaCapabilitiesInfo* info = DecodingInfo(kDecodingConfig, &context);
+-  EXPECT_TRUE(info->smooth());
++  EXPECT_EQ(info->smooth(), info->supported());
+   EXPECT_FALSE(info->powerEfficient());
+ 
+   // Verify DB call was made.
+@@ -641,9 +643,10 @@ TEST(MediaCapabilitiesTests, PredictWithJustDB) {
+   // Repeat test with inverted smooth and power_efficient results.
+   EXPECT_CALL(*context.GetPerfHistoryService(), GetPerfInfo(_, _))
+       .WillOnce(DbCallback(kFeatures, /*smooth*/ false, /*power_eff*/ true));
++  // Davidium: still smooth == supported and powerEfficient == false.
+   info = DecodingInfo(kDecodingConfig, &context);
+-  EXPECT_FALSE(info->smooth());
+-  EXPECT_TRUE(info->powerEfficient());
++  EXPECT_EQ(info->smooth(), info->supported());
++  EXPECT_FALSE(info->powerEfficient());
+ }
+ 
+ TEST(MediaCapabilitiesTests, PredictPowerEfficientWithGpuFactories) {
+@@ -693,11 +696,11 @@ TEST(MediaCapabilitiesTests, PredictPowerEfficientWithGpuFactories) {
+ 
+   base::HistogramTester histogram_tester;
+ 
+-  // Info should be powerEfficient, preferring response of GpuFactories over
+-  // the DB.
++  // Davidium: GpuFactories and the DB no longer reach powerEfficient or
++  // smooth: powerEfficient is false and smooth equals supported.
+   MediaCapabilitiesInfo* info = DecodingInfo(kDecodingConfig, &context);
+-  EXPECT_TRUE(info->powerEfficient());
+-  EXPECT_FALSE(info->smooth());
++  EXPECT_FALSE(info->powerEfficient());
++  EXPECT_EQ(info->smooth(), info->supported());
+   histogram_tester.ExpectBucketCount("Media.Capabilities.TimedOut.Decoding",
+                                      /*sample=*/false, /*expected_count=*/1);
+   context.VerifyAndClearMockExpectations();
+@@ -715,11 +718,10 @@ TEST(MediaCapabilitiesTests, PredictPowerEfficientWithGpuFactories) {
+       .WillRepeatedly(
+           Return(media::GpuVideoAcceleratorFactories::Supported::kFalse));
+ 
+-  // Info should be NOT powerEfficient, preferring response of GpuFactories over
+-  // the DB.
++  // Davidium: same answer as above, whatever GpuFactories and the DB say.
+   info = DecodingInfo(kDecodingConfig, &context);
+   EXPECT_FALSE(info->powerEfficient());
+-  EXPECT_FALSE(info->smooth());
++  EXPECT_EQ(info->smooth(), info->supported());
+   context.VerifyAndClearMockExpectations();
+   testing::Mock::VerifyAndClearExpectations(mock_gpu_factories.get());
+ }
+@@ -806,8 +808,8 @@ void RunCallbackPermutationTest(std::vector<PredictionType> callback_order) {
+           context.GetIsolate(), tester.Value().V8Value(),
+           context.GetExceptionState());
+ 
+-  EXPECT_TRUE(info->smooth());
+-  // DB predicted power_efficient = true, but GpuFactories overrides w/ false.
++  // Davidium: smooth equals supported, powerEfficient is always false.
++  EXPECT_EQ(info->smooth(), info->supported());
+   EXPECT_FALSE(info->powerEfficient());
+ }
+ 
+@@ -1346,8 +1348,8 @@ TEST(MediaCapabilitiesTests, VideoDecodingInfoGpuFactoryTimeoutTest) {
+ 
+   EXPECT_TRUE(tester.IsFulfilled());
+   auto* info = GetDecodingInfo(tester, context);
+-  // When GPU factory times out, supported falls back to true for built-in VP9,
+-  // smooth comes from the DB, and powerEfficient is false.
++  // When GPU factory times out, supported falls back to true for built-in VP9.
++  // Davidium: smooth equals supported and powerEfficient is false.
+   EXPECT_TRUE(info->supported());
+   EXPECT_TRUE(info->smooth());
+   EXPECT_FALSE(info->powerEfficient());
+@@ -1402,10 +1404,11 @@ TEST(MediaCapabilitiesTests,
+   EXPECT_TRUE(tester.IsFulfilled());
+   auto* info = GetDecodingInfo(tester, context);
+   // Software decoder fallback ensures supported remains true for built-in VP9
+-  // even though GPU factory returned false and DB timed out.
++  // even though GPU factory returned false and DB timed out. Davidium: smooth
++  // equals supported and powerEfficient is false.
+   EXPECT_TRUE(info->supported());
+   EXPECT_FALSE(info->powerEfficient());
+-  EXPECT_FALSE(info->smooth());
++  EXPECT_TRUE(info->smooth());
+ 
+   // Run the saved DB callback to verify late callback handling.
+   ASSERT_TRUE(cb_saver.perf_history_cb());
+@@ -1441,8 +1444,9 @@ TEST(MediaCapabilitiesTests, VideoDecodingInfoMojoDisconnectTest) {
+   EXPECT_TRUE(tester.IsFulfilled());
+   auto* info = GetDecodingInfo(tester, context);
+   // With GpuFactories disabled and DB disconnected, supported defaults to true.
++  // Davidium: smooth equals supported and powerEfficient is false.
+   EXPECT_TRUE(info->supported());
+-  EXPECT_FALSE(info->smooth());
++  EXPECT_TRUE(info->smooth());
+   EXPECT_FALSE(info->powerEfficient());
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/mediasource/html_video_element_media_source.cc b/third_party/blink/renderer/modules/mediasource/html_video_element_media_source.cc
+--- a/third_party/blink/renderer/modules/mediasource/html_video_element_media_source.cc
++++ b/third_party/blink/renderer/modules/mediasource/html_video_element_media_source.cc
+@@ -37,15 +37,14 @@ namespace blink {
+ 
+ VideoPlaybackQuality* HTMLVideoElementMediaSource::getVideoPlaybackQuality(
+     HTMLVideoElement& video_element) {
+-  unsigned total = 0;
+-  unsigned dropped = 0;
++  // Davidium: Tor Browser reports frame counts computed from the play time
++  // and never the decoder's (RFPTarget::VideoElementPlaybackQuality,
++  // dom/media/mediaelement/HTMLVideoElement.cpp GetVideoPlaybackQuality,
++  // nsRFPService::GetSpoofedTotalFrames / GetSpoofedDroppedFrames). Its
++  // VideoPlaybackQuality has no corruptedVideoFrames (Blink's is 0).
++  unsigned total = video_element.DavidiumSpoofedTotalVideoFrames();
++  unsigned dropped = video_element.DavidiumSpoofedDroppedVideoFrames();
+   unsigned corrupted = 0;
+-  WebMediaPlayer* web_media_player = video_element.GetWebMediaPlayer();
+-  if (web_media_player) {
+-    total = web_media_player->DecodedFrameCount();
+-    dropped = web_media_player->DroppedFrameCount();
+-    corrupted = web_media_player->CorruptedFrameCount();
+-  }
+ 
+   return MakeGarbageCollected<VideoPlaybackQuality>(video_element.GetDocument(),
+                                                     total, dropped, corrupted);
+diff --git a/third_party/blink/renderer/modules/webcodecs/audio_data.idl b/third_party/blink/renderer/modules/webcodecs/audio_data.idl
+--- a/third_party/blink/renderer/modules/webcodecs/audio_data.idl
++++ b/third_party/blink/renderer/modules/webcodecs/audio_data.idl
+@@ -5,6 +5,7 @@
+ // https://github.com/WICG/web-codecs
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     Serializable
+ ] interface AudioData {
+    [CallWith=ScriptState, RaisesException]
+diff --git a/third_party/blink/renderer/modules/webcodecs/audio_decoder.idl b/third_party/blink/renderer/modules/webcodecs/audio_decoder.idl
+--- a/third_party/blink/renderer/modules/webcodecs/audio_decoder.idl
++++ b/third_party/blink/renderer/modules/webcodecs/audio_decoder.idl
+@@ -6,6 +6,7 @@
+ 
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     SecureContext,
+     ActiveScriptWrappable
+ ] interface AudioDecoder : EventTarget {
+diff --git a/third_party/blink/renderer/modules/webcodecs/audio_encoder.idl b/third_party/blink/renderer/modules/webcodecs/audio_encoder.idl
+--- a/third_party/blink/renderer/modules/webcodecs/audio_encoder.idl
++++ b/third_party/blink/renderer/modules/webcodecs/audio_encoder.idl
+@@ -6,6 +6,7 @@
+ 
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     SecureContext,
+     ActiveScriptWrappable
+ ] interface AudioEncoder : EventTarget {
+diff --git a/third_party/blink/renderer/modules/webcodecs/encoded_audio_chunk.idl b/third_party/blink/renderer/modules/webcodecs/encoded_audio_chunk.idl
+--- a/third_party/blink/renderer/modules/webcodecs/encoded_audio_chunk.idl
++++ b/third_party/blink/renderer/modules/webcodecs/encoded_audio_chunk.idl
+@@ -8,7 +8,8 @@ enum EncodedAudioChunkType {
+ };
+ 
+ [
+-    Exposed=(Window,DedicatedWorker)
++    Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ] interface EncodedAudioChunk {
+   [CallWith=ScriptState, RaisesException]
+   constructor(EncodedAudioChunkInit init);
+diff --git a/third_party/blink/renderer/modules/webcodecs/encoded_video_chunk.idl b/third_party/blink/renderer/modules/webcodecs/encoded_video_chunk.idl
+--- a/third_party/blink/renderer/modules/webcodecs/encoded_video_chunk.idl
++++ b/third_party/blink/renderer/modules/webcodecs/encoded_video_chunk.idl
+@@ -8,7 +8,8 @@ enum EncodedVideoChunkType {
+ };
+ 
+ [
+-    Exposed=(Window,DedicatedWorker)
++    Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ] interface EncodedVideoChunk {
+   [CallWith=ScriptState, RaisesException]
+   constructor(EncodedVideoChunkInit init);
+diff --git a/third_party/blink/renderer/modules/webcodecs/image_decoder.idl b/third_party/blink/renderer/modules/webcodecs/image_decoder.idl
+--- a/third_party/blink/renderer/modules/webcodecs/image_decoder.idl
++++ b/third_party/blink/renderer/modules/webcodecs/image_decoder.idl
+@@ -7,6 +7,7 @@
+ // An ImageDecoder decodes images.
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     SecureContext,
+     ImplementedAs=ImageDecoderExternal,
+     ActiveScriptWrappable
+diff --git a/third_party/blink/renderer/modules/webcodecs/image_track.idl b/third_party/blink/renderer/modules/webcodecs/image_track.idl
+--- a/third_party/blink/renderer/modules/webcodecs/image_track.idl
++++ b/third_party/blink/renderer/modules/webcodecs/image_track.idl
+@@ -6,7 +6,8 @@
+ 
+ [
+     SecureContext,
+-    Exposed=(Window,DedicatedWorker)
++    Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ] interface ImageTrack {
+   // The number of frames in the image.
+   //
+diff --git a/third_party/blink/renderer/modules/webcodecs/image_track_list.idl b/third_party/blink/renderer/modules/webcodecs/image_track_list.idl
+--- a/third_party/blink/renderer/modules/webcodecs/image_track_list.idl
++++ b/third_party/blink/renderer/modules/webcodecs/image_track_list.idl
+@@ -6,7 +6,8 @@
+ 
+ [
+     SecureContext,
+-    Exposed=(Window,DedicatedWorker)
++    Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ] interface ImageTrackList {
+   getter ImageTrack([EnforceRange] unsigned long index);
+   readonly attribute unsigned long length;
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_color_space.idl b/third_party/blink/renderer/modules/webcodecs/video_color_space.idl
+--- a/third_party/blink/renderer/modules/webcodecs/video_color_space.idl
++++ b/third_party/blink/renderer/modules/webcodecs/video_color_space.idl
+@@ -5,7 +5,8 @@
+ // https://github.com/WICG/web-codecs
+ 
+ [
+-    Exposed=(Window,DedicatedWorker)
++    Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs
+ ] interface VideoColorSpace {
+   constructor(optional VideoColorSpaceInit init = {});
+ 
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.idl b/third_party/blink/renderer/modules/webcodecs/video_decoder.idl
+--- a/third_party/blink/renderer/modules/webcodecs/video_decoder.idl
++++ b/third_party/blink/renderer/modules/webcodecs/video_decoder.idl
+@@ -9,6 +9,7 @@
+ // concurrently.
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     SecureContext,
+     ActiveScriptWrappable
+ ] interface VideoDecoder : EventTarget {
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_encoder.idl b/third_party/blink/renderer/modules/webcodecs/video_encoder.idl
+--- a/third_party/blink/renderer/modules/webcodecs/video_encoder.idl
++++ b/third_party/blink/renderer/modules/webcodecs/video_encoder.idl
+@@ -6,6 +6,7 @@
+ 
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     SecureContext,
+     ActiveScriptWrappable
+ ] interface VideoEncoder : EventTarget {
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_frame.idl b/third_party/blink/renderer/modules/webcodecs/video_frame.idl
+--- a/third_party/blink/renderer/modules/webcodecs/video_frame.idl
++++ b/third_party/blink/renderer/modules/webcodecs/video_frame.idl
+@@ -8,6 +8,7 @@ typedef ([AllowShared] ArrayBuffer or [AllowShared] ArrayBufferView) AllowShared
+ 
+ [
+     Exposed=(Window,DedicatedWorker),
++    RuntimeEnabled=DavidiumExposeWebCodecs,
+     Serializable
+ ] interface VideoFrame {
+   [CallWith=ScriptState, RaisesException, MeasureAs=WebCodecsVideoFrameFromImage]
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3441,6 +3441,22 @@
+       // Firefox, and so Tor Browser, has no CSS Paint API (CSS.paintWorklet).
+       name: "DavidiumExposeCSSPaintAPI",
+     },
++    {
++      // Tor Browser RFPTargets.inc WebCodecs, nsRFPService.cpp
++      // ExposeWebCodecsAPI / IsWebCodecsRFPTargetEnabled: with the target on,
++      // every WebCodecs interface is hidden: VideoDecoder, VideoEncoder,
++      // AudioDecoder, AudioEncoder, AudioData, EncodedAudioChunk,
++      // EncodedVideoChunk, ImageDecoder, ImageTrack, ImageTrackList (WebIDL
++      // Func=nsRFPService::ExposeWebCodecsAPI[ImageDecoder]) and VideoFrame and
++      // VideoColorSpace (VideoFrame::PrefEnabled). Used by the matching
++      // interfaces in modules/webcodecs/*.idl. Enable to expose WebCodecs.
++      name: "DavidiumExposeWebCodecs",
++    },
++    {
++      // Firefox, and so Tor Browser, has no performance.memory (MemoryInfo).
++      // Used by core/timing/performance.idl.
++      name: "DavidiumExposePerformanceMemory",
++    },
+     {
+       name: "Fledge",
+       public: true,

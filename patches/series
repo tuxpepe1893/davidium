@@ -142,3 +142,9 @@ davidium/security-level-strings.patch
 davidium/fingerprinting-renderer-2.patch
 davidium/fingerprinting-web-apis-3.patch
 davidium/canvas-permission.patch
+davidium/tor-network-leaks.patch
+davidium/no-external-apps.patch
+davidium/onion-and-navigation.patch
+davidium/fingerprinting-renderer-3.patch
+davidium/fingerprinting-web-apis-4.patch
+davidium/ephemeral-runtime.patch

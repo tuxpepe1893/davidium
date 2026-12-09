@@ -75,10 +75,14 @@ services:
       - "127.0.0.1:9251:9251"   # MCP server (bearer token required)
     volumes:
       - davidium-data:/data
+    # The profile (History, Cookies, IndexedDB, Local Storage, caches, Sessions) is kept in
+    # memory, like Tor Browser's permanent private browsing, and is gone when the container
+    # stops. It uses RAM only for what it holds, up to this size. Only the Tor data directory,
+    # the security level, the MCP token and two small browser state files stay on the
+    # davidium-data volume (see docker/runtime/entrypoint.sh).
+    tmpfs:
+      - /ram:uid=1000,gid=1000,mode=0700,size=2g,nosuid,nodev
     environment:
-      # Optional two-letter country of this computer, for the default Tor exit. Nothing
-      # looks it up; if it is empty, Tor chooses the exit country.
-      DAVIDIUM_HOST_COUNTRY: ${DAVIDIUM_HOST_COUNTRY:-}
       # Tor is the default. Set DAVIDIUM_TOR=0 ONLY to opt in to direct mode:
       # no Tor, no proxy (see README). Any other value keeps Tor.
       DAVIDIUM_TOR: ${DAVIDIUM_TOR:-1}

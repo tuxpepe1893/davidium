@@ -65,7 +65,10 @@ call davidium_status '{}' | python3 -c "import sys,json;sys.exit(json.load(sys.s
 args=$(chrome_args)
 echo "$args" | grep -qx -e '--remote-debugging-pipe' && ok "browser uses --remote-debugging-pipe" || bad "browser has no --remote-debugging-pipe"
 echo "$args" | grep -q -e '^--remote-debugging-port\|^--remote-debugging-address' && bad "browser has a DevTools port" || ok "browser has no DevTools port"
-docker exec "$C" test ! -e /data/profile/DevToolsActivePort && ok "no DevToolsActivePort file" || bad "DevToolsActivePort exists"
+# The profile is the browser's own --user-data-dir (a tmpfs directory, not /data/profile).
+profile_dir=$(echo "$args" | sed -n 's/^--user-data-dir=//p')
+[ -n "$profile_dir" ] && docker exec "$C" test ! -e "$profile_dir/DevToolsActivePort" \
+  && ok "no DevToolsActivePort file in $profile_dir" || bad "DevToolsActivePort exists, or the browser has no --user-data-dir"
 
 # 1e. The Chromium sandbox is on, unless the container was started with an explicit
 # DAVIDIUM_SANDBOX=0 (a deliberate opt-out; then this is only a note).
@@ -79,6 +82,15 @@ else
   ok "browser sandbox is on (no --no-sandbox)"
 fi
 
+# 1f. The profile is in memory (a tmpfs), and only the Tor Browser font set is visible.
+if [ "$(docker exec "$C" stat -f -c %T "$profile_dir" 2>/dev/null)" = tmpfs ]; then
+  ok "the profile ($profile_dir) is on a tmpfs"
+else
+  bad "the profile ($profile_dir) is not on a tmpfs: start the container with docker compose"
+fi
+docker exec "$C" sh -c 'tr "\0" "\n" < /proc/$(pgrep -xo chrome)/environ' | grep -qx 'FONTCONFIG_FILE=/etc/davidium/fonts.conf' \
+  && ok "the browser uses the Tor Browser font set only (FONTCONFIG_FILE)" || bad "the browser has no FONTCONFIG_FILE for the font set"
+
 # 2. A page loaded through the browser comes out of Tor (or, in direct mode, does
 # not). A fresh Tor container needs a couple of minutes to download Tor's first
 # consensus.
@@ -91,23 +103,17 @@ else
   echo "$text" | grep -q '"IsTor":false' && ok "direct mode: traffic does not exit through Tor ($text)" || bad "direct mode, but the page was not loaded directly: $text"
 fi
 
-# 2b. The browser opens Google at start-up (home page and new tab page).
-call browser_list_tabs '{}' | grep -qi -E 'google\.com|"title": "Google"' && ok "the start-up tab is Google" || bad "no Google tab at start-up"
+# 2b. The start-up tab is the local new tab page (as in Tor Browser, nothing is loaded from Google).
+tabs=$(call browser_list_tabs '{}')
+if echo "$tabs" | grep -qi 'google\.'; then bad "a Google tab is open at start-up: $tabs"
+elif echo "$tabs" | grep -qi -E 'chrome://newtab|chrome://new-tab-page|"title": "New Tab"'; then ok "the start-up tab is the local new tab page"
+else bad "no new tab page at start-up: $tabs"; fi
 
 # 3. HTTPS-Only mode upgrades plain http.
 call browser_navigate "{\"tab_id\":\"$tab\",\"url\":\"http://example.com/\",\"timeout\":90}" | grep -q 'https://example.com' \
   && ok "HTTPS-Only mode upgrades http:// to https://" || bad "http:// was not upgraded"
 
-# 4. If DAVIDIUM_HOST_COUNTRY is set, the default Tor exit matches it. Nothing looks the country up.
-if [ "$MODE" = tor ]; then
-  country=$(docker exec "$C" printenv DAVIDIUM_HOST_COUNTRY 2>/dev/null || true)
-  if [ -n "$country" ]; then
-    tor_args | grep -qi "ExitNodes {$country}" && ok "Tor exit is {$country}, the configured host country" \
-      || echo "NOTE  no exit constraint for host country $country (no exit relays there?)"
-  fi
-fi
-
-# 5. Both bundled extensions are installed and uBlock Origin Lite defaults to complete filtering.
+# 4. Both bundled extensions are installed and uBlock Origin Lite defaults to complete filtering.
 # Through the MCP tools only: the browser's DevTools pipe is private to the MCP launcher.
 ext_tab=$(call browser_new_tab '{"url":"chrome://extensions","timeout":60}' | python3 -c "import sys,json;print(json.loads(sys.stdin.read())['tab_id'])")
 sleep 3

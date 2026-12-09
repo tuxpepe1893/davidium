@@ -54,7 +54,7 @@ docker compose up --build browser
 
 Open http://localhost:6080/vnc.html to see the browser. The container publishes its ports on `127.0.0.1` only: `6080` for the noVNC view and `9251` for the MCP server (`http://localhost:9251/mcp`). The MCP bearer token is in the container at `/data/profile/davidium/mcp/token`. The first start on a new data volume can take a few minutes while Tor fetches its network consensus. The runtime image is amd64 only.
 
-Useful variables for `docker compose up browser`: `DAVIDIUM_URL` (page to open), `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`, `DAVIDIUM_MCP=0` (turn the MCP server off), `DAVIDIUM_HOST_COUNTRY` (optional two-letter country, used only by the "auto" exit mode, which you can set with the MCP tool `davidium_set_exit_country`; the Settings drop-down offers only random and countries), `DAVIDIUM_SANDBOX=0` (turns Chromium's sandbox off; do not do this unless you know why) and `DAVIDIUM_TOR=0` (direct mode, see above). `docker/runtime/entrypoint.sh --help` lists them.
+Useful variables for `docker compose up browser`: `DAVIDIUM_URL` (page to open), `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`, `DAVIDIUM_MCP=0` (turn the MCP server off), `DAVIDIUM_SANDBOX=0` (turns Chromium's sandbox off; do not do this unless you know why) and `DAVIDIUM_TOR=0` (direct mode, see above). `docker/runtime/entrypoint.sh --help` lists them.
 
 ## Build from source
 

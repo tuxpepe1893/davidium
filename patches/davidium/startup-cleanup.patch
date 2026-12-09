@@ -317,33 +317,43 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
-@@ -401,19 +316,17 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -401,19 +316,15 @@ void OnBrowserStartup(PrefService* local_state,
      command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
    }
  
 -  // The country of this machine, from the launcher. Remembered so a restart
 -  // that was not started through the launcher still has it.
-+  // Old versions kept the looked-up country of this computer in Local State.
-+  local_state->ClearPref(kLegacyHostCountryPref);
-+  local_state->ClearPref(kLegacyHostCountryCheckedPref);
-+
-+  // Only a country the user gave us is used, and only for the "auto" exit mode.
-+  // davidium never makes a connection outside Tor to find it out.
-   std::string host_country;
-   std::optional<std::string> from_env =
-       base::Environment::Create()->GetVar(kHostCountryEnvVar);
-   if (from_env) {
-     host_country = NormalizeCountryCode(*from_env);
+-  std::string host_country;
+-  std::optional<std::string> from_env =
+-      base::Environment::Create()->GetVar(kHostCountryEnvVar);
+-  if (from_env) {
+-    host_country = NormalizeCountryCode(*from_env);
 -    if (!host_country.empty()) {
 -      local_state->SetString(kHostCountryPref, host_country);
 -    }
 -  }
 -  if (host_country.empty()) {
 -    host_country = NormalizeCountryCode(local_state->GetString(kHostCountryPref));
++  // Old versions kept the looked-up country of this computer in Local State.
++  local_state->ClearPref(kLegacyHostCountryPref);
++  local_state->ClearPref(kLegacyHostCountryCheckedPref);
++
++  // Earlier versions had an "auto" exit mode (the country of this computer).
++  // Tor Browser picks exits at random, and so does davidium unless the user
++  // chose a country.
++  if (local_state->GetString(kExitModePref) == "auto") {
++    local_state->SetString(kExitModePref, kExitModeRandom);
    }
  
    TorService::Config config;
-@@ -431,20 +344,16 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -424,27 +335,22 @@ void OnBrowserStartup(PrefService* local_state,
+   config.work_dir = work_dir.AppendASCII("tor");
+   config.socks_port = GetSocksPort(*command_line);
+   config.exit_mode = local_state->GetString(kExitModePref);
+-  config.host_country = host_country;
+   const bool direct = IsDirectMode(*command_line);
+   if (direct) {
+     // The one line that says so. Logged at WARNING so it is not filtered out.
      LOG(WARNING) << "davidium: DIRECT MODE (--" << kNoTorSwitch << " or "
                   << kTorEnvVar << "=0): Tor is NOT started and traffic does "
                   << "NOT go through Tor";
@@ -392,18 +402,13 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
      "davidium.tor.host_country_checked";
  
  // Security levels, matching Tor Browser's Standard, Safer and Safest.
-@@ -43,48 +46,44 @@ inline constexpr int kDefaultSocksPort = 9250;
+@@ -43,48 +46,37 @@ inline constexpr int kDefaultSocksPort = 9250;
  // Command-line switch to use a different port.
  inline constexpr char kSocksPortSwitch[] = "davidium-tor-socks-port";
  
 -// Environment variable set by the launcher with the two-letter country of this
 -// machine's public IP address. Used to pick the default exit country.
-+// Optional environment variable with a two-letter country code. Only used when
-+// the exit mode is "auto" (see exit_country.h): the exit is then that country,
-+// if Tor has an exit relay there. Without it, "auto" means "random". Tor
-+// Browser picks its exits at random, and so does davidium by default.
-+// davidium never looks the country up itself.
- inline constexpr char kHostCountryEnvVar[] = "DAVIDIUM_HOST_COUNTRY";
+-inline constexpr char kHostCountryEnvVar[] = "DAVIDIUM_HOST_COUNTRY";
 -// Set to 0, or pass --davidium-no-geolookup, to never look the country up. The
 -// exit is then random. The lookup is the one connection made outside Tor: a
 -// single request to Cloudflare's trace page, repeated at most once a day.
@@ -422,7 +427,7 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 -inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
 -inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
 -inline constexpr int kDefaultMcpPort = 9251;
- 
+-
  // Direct (no-Tor) mode. OFF by default: Tor stays the only route unless
  // someone asks for this explicitly, with --davidium-no-tor or DAVIDIUM_TOR=0
  // (exactly "0"; any other value, or none, keeps Tor on). In this mode Tor is
@@ -486,10 +491,26 @@ diff --git a/chrome/browser/davidium/exit_country.cc b/chrome/browser/davidium/e
  bool HasExitInCountry(std::string_view consensus_text,
                        const GeoIpTable& geoip,
                        std::string_view country_code) {
+@@ -253,14 +242,11 @@ std::vector<std::string> ExitCountries(std::string_view consensus_text,
+ }
+ 
+ ExitChoice ChooseExit(std::string_view mode,
+-                      std::string_view host_country,
+                       std::string_view consensus_text,
+                       const GeoIpTable& geoip) {
+   ExitChoice choice;
+   std::string wanted;
+-  if (mode == kExitModeAuto) {
+-    wanted = NormalizeCountryCode(host_country);
+-  } else if (mode != kExitModeRandom) {
++  if (mode != kExitModeRandom) {
+     // An explicit country. Anything unrecognized is treated as "random".
+     wanted = NormalizeCountryCode(mode);
+   }
 diff --git a/chrome/browser/davidium/exit_country.h b/chrome/browser/davidium/exit_country.h
 --- a/chrome/browser/davidium/exit_country.h
 +++ b/chrome/browser/davidium/exit_country.h
-@@ -66,14 +66,12 @@ bool HasExitInCountry(std::string_view consensus_text,
+@@ -66,14 +66,10 @@ bool HasExitInCountry(std::string_view consensus_text,
  std::vector<std::string> ExitCountries(std::string_view consensus_text,
                                         const GeoIpTable& geoip);
  
@@ -498,48 +519,77 @@ diff --git a/chrome/browser/davidium/exit_country.h b/chrome/browser/davidium/ex
 -// string if there is none or it is not a valid country code.
 -std::string ParseTraceCountry(std::string_view trace);
 -
- // Exit-mode values stored in the exit country preference.
+-// Exit-mode values stored in the exit country preference.
 -inline constexpr char kExitModeAuto[] = "auto";      // Match the host country.
 -inline constexpr char kExitModeRandom[] = "random";  // Let Tor choose.
-+// "auto": the country in DAVIDIUM_HOST_COUNTRY (see davidium.h) if the user set
-+// one and Tor has an exit there, otherwise random. davidium never looks the
-+// country up itself. "random": let Tor choose, like Tor Browser (the default).
-+inline constexpr char kExitModeAuto[] = "auto";
++// Exit-mode value stored in the exit country preference: "random" lets Tor
++// choose, like Tor Browser (the default). The other values are two-letter
++// country codes.
 +inline constexpr char kExitModeRandom[] = "random";
  
  struct ExitChoice {
    // Country code to hand to Tor's ExitNodes, or empty to let Tor choose.
-@@ -87,8 +85,8 @@ struct ExitChoice {
+@@ -86,13 +82,11 @@ struct ExitChoice {
+ 
  // Decides which exit country to ask Tor for.
  //
- // `mode` is kExitModeAuto, kExitModeRandom or a two-letter country code.
+-// `mode` is kExitModeAuto, kExitModeRandom or a two-letter country code.
 -// `host_country` is the country of the machine's own IP address, used for
 -// auto mode. A requested country is only returned if it has at least one exit
-+// `host_country` is the country the user gave in DAVIDIUM_HOST_COUNTRY, or
-+// empty. It is only used for auto mode; without it auto means random. A requested country is only returned if it has at least one exit
++// `mode` is kExitModeRandom or a two-letter country code; anything else means
++// random. A requested country is only returned if it has at least one exit
  // relay; otherwise the answer is "let Tor choose", because Tor treats
  // ExitNodes as a hard requirement and would otherwise build no circuits.
  ExitChoice ChooseExit(std::string_view mode,
+-                      std::string_view host_country,
+                       std::string_view consensus_text,
+                       const GeoIpTable& geoip);
+ 
 diff --git a/chrome/browser/davidium/exit_country_unittest.cc b/chrome/browser/davidium/exit_country_unittest.cc
 --- a/chrome/browser/davidium/exit_country_unittest.cc
 +++ b/chrome/browser/davidium/exit_country_unittest.cc
-@@ -104,12 +104,13 @@ TEST(DavidiumExitCountryTest, ExitCountries) {
+@@ -104,41 +104,30 @@ TEST(DavidiumExitCountryTest, ExitCountries) {
  TEST(DavidiumExitCountryTest, ChooseExit) {
    GeoIpTable table = GeoIpTable::Parse(kGeoIp);
  
 -  // Auto follows the host country when it has exits.
-+  // Auto follows the country the user gave (DAVIDIUM_HOST_COUNTRY) when it has
-+  // exits.
-   EXPECT_EQ("AU", ChooseExit("auto", "au", kConsensus, table).country);
-   // Auto falls back to Tor's own choice when the host country has none.
-   EXPECT_EQ("", ChooseExit("auto", "CN", kConsensus, table).country);
-   EXPECT_FALSE(ChooseExit("auto", "CN", kConsensus, table).needs_consensus);
+-  EXPECT_EQ("AU", ChooseExit("auto", "au", kConsensus, table).country);
+-  // Auto falls back to Tor's own choice when the host country has none.
+-  EXPECT_EQ("", ChooseExit("auto", "CN", kConsensus, table).country);
+-  EXPECT_FALSE(ChooseExit("auto", "CN", kConsensus, table).needs_consensus);
 -  // Auto with an unknown host country.
-+  // Auto without a country is random, and never waits for a consensus.
-   EXPECT_EQ("", ChooseExit("auto", "", kConsensus, table).country);
-   EXPECT_FALSE(ChooseExit("auto", "", kConsensus, table).needs_consensus);
-   // Random never restricts.
-@@ -129,16 +130,6 @@ TEST(DavidiumExitCountryTest, ChooseExit) {
+-  EXPECT_EQ("", ChooseExit("auto", "", kConsensus, table).country);
+-  EXPECT_FALSE(ChooseExit("auto", "", kConsensus, table).needs_consensus);
+-  // Random never restricts.
+-  EXPECT_EQ("", ChooseExit("random", "AU", kConsensus, table).country);
+-  // An explicit country wins over the host country, with the same fallback.
+-  EXPECT_EQ("AU", ChooseExit("AU", "DE", kConsensus, table).country);
+-  EXPECT_EQ("", ChooseExit("DE", "DE", kConsensus, table).country);
+-  // Garbage is treated as random.
+-  EXPECT_EQ("", ChooseExit("banana", "AU", kConsensus, table).country);
++  // Random never restricts, and never waits for a consensus.
++  EXPECT_EQ("", ChooseExit("random", kConsensus, table).country);
++  EXPECT_FALSE(ChooseExit("random", "", table).needs_consensus);
++  // An explicit country is used when it has exits (any case).
++  EXPECT_EQ("AU", ChooseExit("AU", kConsensus, table).country);
++  EXPECT_EQ("AU", ChooseExit("au", kConsensus, table).country);
++  // A country without a usable exit falls back to Tor's own choice.
++  EXPECT_EQ("", ChooseExit("DE", kConsensus, table).country);
++  EXPECT_EQ("", ChooseExit("CN", kConsensus, table).country);
++  EXPECT_FALSE(ChooseExit("CN", kConsensus, table).needs_consensus);
++  // Garbage, and the "auto" of older versions, are treated as random.
++  EXPECT_EQ("", ChooseExit("banana", kConsensus, table).country);
++  EXPECT_EQ("", ChooseExit("auto", kConsensus, table).country);
++  EXPECT_FALSE(ChooseExit("auto", "", table).needs_consensus);
+   // No consensus yet: ask again later instead of guessing.
+-  ExitChoice pending = ChooseExit("auto", "AU", "", table);
++  ExitChoice pending = ChooseExit("AU", "", table);
+   EXPECT_EQ("", pending.country);
+   EXPECT_TRUE(pending.needs_consensus);
+   // No geoip database: never constrain, never wait.
+-  ExitChoice no_geoip = ChooseExit("auto", "AU", kConsensus, GeoIpTable());
++  ExitChoice no_geoip = ChooseExit("AU", kConsensus, GeoIpTable());
+   EXPECT_EQ("", no_geoip.country);
    EXPECT_FALSE(no_geoip.needs_consensus);
  }
  

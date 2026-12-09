@@ -10,9 +10,6 @@
 # browser is started directly. Tor is started by the browser.
 #
 # Environment (all optional):
-#   DAVIDIUM_HOST_COUNTRY   Two-letter country of this machine, for the default
-#                           Tor exit. Nothing looks it up: if you do not set it,
-#                           Tor chooses the exit country.
 #   DAVIDIUM_TOR=0          EXPLICIT direct mode: no Tor, no proxy, traffic leaves
 #                           this machine straight to the sites. Off by default;
 #                           only exactly "0" turns it on, anything else (or
@@ -29,6 +26,19 @@
 #   DAVIDIUM_MCP=0          Turn the MCP server off (the browser then starts
 #                           without the launcher).
 #   DAVIDIUM_URL            Page to open instead of the home page.
+#
+# The profile is kept in memory. docker-compose.yml mounts a tmpfs at /ram, and the
+# browser's user data directory is /ram/profile on it: History, Cookies, IndexedDB,
+# Local Storage, the caches and the rest of the profile never touch a disk, like Tor
+# Browser's permanent private browsing. Only the Tor data directory, the copied
+# extensions, the security level and the MCP token (/data/profile/davidium), and the two
+# files Local State and First Run, are kept on the /data volume (see ram-profile.sh).
+# HOME is on the tmpfs as well. Without a tmpfs at /ram (plain `docker run`), a /dev/shm
+# of at least 1 GiB is used, and without that the profile stays on the volume as it was
+# before, with a warning. The tmpfs uses RAM only for what is stored in it.
+#
+# Fonts: only the font set of Tor Browser (FONTCONFIG_FILE=/etc/davidium/fonts.conf)
+# is visible to the browser, whatever the host has.
 #
 # The sandbox (user namespaces) needs a seccomp profile that allows
 # unshare(CLONE_NEWUSER) and clone() with CLONE_NEWUSER, CLONE_NEWPID and
@@ -53,12 +63,32 @@ if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
   exit 0
 fi
 
+# Only the bundled fonts, the set of Tor Browser. Set here as well as in the image, so
+# that an environment given to `docker run` cannot widen it.
+export FONTCONFIG_FILE=/etc/davidium/fonts.conf
+
 DATA=/data
-PROFILE=$DATA/profile
-export HOME=$DATA/home
-mkdir -p "$PROFILE" "$HOME" "$DATA/run"
-# A hard stop leaves these behind.
-rm -f "$PROFILE"/Singleton*
+# What stays on the volume (Tor data, extensions, security level, MCP token).
+PERSIST=$DATA/profile
+mkdir -p "$PERSIST" "$DATA/run"
+
+# shellcheck source=docker/runtime/ram-profile.sh
+. /usr/local/lib/davidium/ram-profile.sh
+ram_base=$(ram_profile_base || true)
+if [ -n "$ram_base" ]; then
+  ram_profile_init "$PERSIST" "$ram_base"
+  PROFILE=$RAM_PROFILE_DIR
+  export HOME=$RAM_PROFILE_HOME
+  echo "davidium: the profile is in memory ($PROFILE)"
+else
+  echo "davidium: WARNING: no tmpfs at /ram and no /dev/shm of 1 GiB or more: the profile is written to the volume" >&2
+  echo "davidium: start the container with docker compose, or with --tmpfs /ram:uid=1000,gid=1000,mode=700,size=2g" >&2
+  PROFILE=$PERSIST
+  export HOME=$DATA/home
+  mkdir -p "$HOME"
+  # A hard stop leaves these behind.
+  rm -f "$PROFILE"/Singleton*
+fi
 
 # Direct mode is on only for the exact value 0, the same rule the browser uses.
 direct=0
@@ -66,20 +96,6 @@ direct=0
 
 if [ "$direct" = 1 ]; then
   echo "davidium: DIRECT MODE (DAVIDIUM_TOR=0): Tor is NOT started and traffic does NOT go through Tor"
-else
-  # Optional, set by the user. Nothing here makes a connection to find it out.
-  country=${DAVIDIUM_HOST_COUNTRY:-}
-  if [ -n "$country" ] && ! [[ $country =~ ^[A-Za-z]{2}$ ]]; then
-    echo "davidium: DAVIDIUM_HOST_COUNTRY must be a two-letter country code, ignoring '$country'" >&2
-    country=
-  fi
-  if [ -n "$country" ]; then
-    export DAVIDIUM_HOST_COUNTRY=$country
-    echo "davidium: host country $country (default Tor exit)"
-  else
-    unset DAVIDIUM_HOST_COUNTRY
-    echo "davidium: host country not set, Tor will choose the exit"
-  fi
 fi
 
 # The sandbox is the default. Only the exact value 0 turns it off.
@@ -125,15 +141,25 @@ browser_args=(
   --start-maximized
 )
 
+# In memory, the shell stays as the parent: it keeps Local State and First Run on the
+# volume, and removes the tmpfs directories when the browser has exited.
+run() {
+  if [ -n "$ram_base" ]; then
+    ram_profile_run "$@"
+    exit $?
+  fi
+  exec "$@"
+}
+
 if [ "${DAVIDIUM_MCP:-1}" = 0 ]; then
-  exec /opt/davidium/chrome "${browser_args[@]}" ${DAVIDIUM_URL:+"$DAVIDIUM_URL"}
+  run /opt/davidium/chrome "${browser_args[@]}" ${DAVIDIUM_URL:+"$DAVIDIUM_URL"}
 fi
 
 # The launcher starts the browser (it keeps the DevTools pipe to itself), serves MCP, and
 # exits when the browser exits. It listens on all container interfaces so the published port
 # works. It still needs the bearer token, and compose only publishes it on 127.0.0.1 of the
 # host.
-exec python3 /opt/davidium/mcp/davidium_mcp.py \
+run python3 /opt/davidium/mcp/davidium_mcp.py \
   --browser /opt/davidium/chrome \
   --host 0.0.0.0 --port 9251 --allow-host davidium \
   --token-file "$PROFILE/davidium/mcp/token" \
