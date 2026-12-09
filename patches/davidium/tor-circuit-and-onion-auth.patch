@@ -2,7 +2,7 @@
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -706,6 +706,73 @@ are declared in tools/grit/grit_args.gni.
+@@ -702,6 +702,73 @@ are declared in tools/grit/grit_args.gni.
            All windows and tabs will be closed, all browsing data will be deleted and new Tor circuits will be used. Websites will not know that you were here before. Any unsaved work and downloads in progress will be lost.
          </message>
  
@@ -74,12 +74,12 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
 +        </message>
 +
          <message name="IDS_NEW_ISOLATED_WINDOW" desc="The text label of a menu item for opening a new Isolated window">
-           New &amp;isolated window
+           New &amp;Isolated window
          </message>
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -4026,6 +4026,31 @@
+@@ -3991,6 +3991,31 @@
        <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS" desc="Error: the list of allowed ports is empty or has something that is not a port number.">
          Enter port numbers from 1 to 65535, separated by commas.
        </message>
@@ -109,12 +109,12 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +        Tor did not answer. Try again once Tor is running.
 +      </message>
      </if>
-     <if expr="_google_chrome">
-       <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL" desc="Label for the toggle that allows or prevents chrome to download on device GenAI models to local disk.">
+ 
+     <!-- On-device AI Settings Page -->
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1017,6 +1017,14 @@ source_set("core") {
+@@ -1012,6 +1012,14 @@ source_set("core") {
      "davidium/davidium.h",
      "davidium/fingerprinting.cc",
      "davidium/fingerprinting.h",
@@ -129,7 +129,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_control.cc",
      "davidium/tor_control.h",
      "davidium/tor_service.cc",
-@@ -1059,7 +1067,9 @@ source_set("core") {
+@@ -1054,7 +1062,9 @@ source_set("core") {
  
    deps = [
      "//chrome/browser/davidium:exit_country",
@@ -142,7 +142,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -60,6 +60,7 @@
+@@ -62,6 +62,7 @@
  #include "chrome/browser/accessibility/caption_settings_dialog.h"
  #include "chrome/browser/davidium/davidium.h"
  #include "chrome/browser/davidium/fingerprinting.h"
@@ -150,7 +150,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -5817,6 +5818,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+@@ -5843,6 +5844,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
  void ChromeContentBrowserClient::CreateThrottlesForNavigation(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
@@ -3777,7 +3777,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +  ` : ''}
    <div class="hr"></div>
  <if expr="not is_macosx">
-   <settings-toggle-button
+   <settings-toggle-button pref-key="background_mode.enabled"
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
@@ -3810,7 +3810,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  private davidiumOnionKeysLoading_: boolean = false;
    private davidiumRefreshTimer_: number|null = null;
  
-   protected accessor hardwareAccelerationModeEnabledPref_:
+   private accessor hardwareAccelerationModeEnabledPref_:
 @@ -121,6 +128,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
          connection => {
            this.davidiumConnection_ = connection;
@@ -4178,7 +4178,7 @@ new file mode 100644
 diff --git a/chrome/browser/ui/views/page_info/BUILD.gn b/chrome/browser/ui/views/page_info/BUILD.gn
 --- a/chrome/browser/ui/views/page_info/BUILD.gn
 +++ b/chrome/browser/ui/views/page_info/BUILD.gn
-@@ -83,6 +83,7 @@ source_set("impl") {
+@@ -84,6 +84,7 @@ source_set("impl") {
    deps = [
      ":page_info",
      "//base",
@@ -4186,7 +4186,7 @@ diff --git a/chrome/browser/ui/views/page_info/BUILD.gn b/chrome/browser/ui/view
      "//chrome/browser:primitives",
      "//chrome/browser/file_system_access",
      "//chrome/browser/page_info",
-@@ -92,6 +93,7 @@ source_set("impl") {
+@@ -93,6 +94,7 @@ source_set("impl") {
      "//chrome/browser/ui:ui_features",
      "//chrome/browser/ui/browser_web_contents_delegate",
      "//chrome/browser/ui/browser_window",
@@ -4231,7 +4231,7 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.cc b/chrome/b
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/base/models/image_model.h"
-@@ -202,6 +208,39 @@ PageInfoMainView::PageInfoMainView(
+@@ -204,6 +210,39 @@ PageInfoMainView::PageInfoMainView(
          views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
    }
  
@@ -4286,7 +4286,7 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.h b/chrome/br
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4401,6 +4401,14 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4430,6 +4430,14 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumConnectionErrorProxyPort", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_PORT},
        {"davidiumConnectionErrorProxyCredentials", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_PROXY_CREDENTIALS},
        {"davidiumConnectionErrorFirewallPorts", IDS_SETTINGS_DAVIDIUM_CONNECTION_ERROR_FIREWALL_PORTS},

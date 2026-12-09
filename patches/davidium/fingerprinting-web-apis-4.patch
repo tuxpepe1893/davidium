@@ -79,7 +79,7 @@ diff --git a/third_party/blink/renderer/core/html/media/html_video_element.cc b/
  #include "third_party/blink/renderer/core/html_names.h"
  #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
  #include "third_party/blink/renderer/core/inspector/console_message.h"
-@@ -891,11 +893,63 @@ void HTMLVideoElement::DidMoveToNewDocument(Document& old_document) {
+@@ -890,11 +892,63 @@ void HTMLVideoElement::DidMoveToNewDocument(Document& old_document) {
    }
  }
  
@@ -147,7 +147,7 @@ diff --git a/third_party/blink/renderer/core/html/media/html_video_element.cc b/
  }
  
  void HTMLVideoElement::DidChangeIsInCanvasSubtree(
-@@ -909,11 +963,9 @@ void HTMLVideoElement::DidChangeIsInCanvasSubtree(
+@@ -908,11 +962,9 @@ void HTMLVideoElement::DidChangeIsInCanvasSubtree(
    }
  }
  
@@ -288,7 +288,7 @@ diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabil
  class MediaCapabilitiesKeySystemAccessInitializer final
      : public MediaKeySystemAccessInitializerBase {
   public:
-@@ -1439,6 +1453,7 @@ void MediaCapabilities::GetPerfInfo(
+@@ -1440,6 +1454,7 @@ void MediaCapabilities::GetPerfInfo(
  
    if (!EnsurePerfHistoryService(execution_context)) {
      MediaCapabilitiesDecodingInfo* info = CreateDecodingInfoWith(true);
@@ -296,7 +296,7 @@ diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabil
      resolver->Resolve(WrapPersistent(info));
      return;
    }
-@@ -1601,6 +1616,7 @@ void MediaCapabilities::ResolveCallbackIfReady(int callback_id) {
+@@ -1602,6 +1617,7 @@ void MediaCapabilities::ResolveCallbackIfReady(int callback_id) {
  
    RecordTimedOut(pending_cb->query_type, false);
  
@@ -304,7 +304,7 @@ diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabil
    pending_cb->resolver->DowncastTo<MediaCapabilitiesDecodingInfo>()->Resolve(
        std::move(info));
    pending_cb_map_.erase(callback_id);
-@@ -1781,6 +1797,7 @@ void MediaCapabilities::OnCallbackTimeout(int callback_id) {
+@@ -1782,6 +1798,7 @@ void MediaCapabilities::OnCallbackTimeout(int callback_id) {
    info->setSupported(supported);
    info->setSmooth(pending_cb->db_is_smooth.value_or(false));
  
@@ -605,8 +605,8 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 @@ -3441,6 +3441,22 @@
-       // Firefox, and so Tor Browser, has no CSS Paint API (CSS.paintWorklet).
-       name: "DavidiumExposeCSSPaintAPI",
+       // WorkerNavigator include.
+       name: "DavidiumExposeDeviceMemory",
      },
 +    {
 +      // Tor Browser RFPTargets.inc WebCodecs, nsRFPService.cpp
@@ -625,5 +625,5 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 +      name: "DavidiumExposePerformanceMemory",
 +    },
      {
-       name: "Fledge",
-       public: true,
+       // Firefox, and so Tor Browser, has no navigator.userAgentData
+       // (NavigatorUAData). Used by core/frame/navigator_ua.idl and

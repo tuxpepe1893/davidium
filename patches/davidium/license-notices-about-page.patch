@@ -22,7 +22,7 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
-@@ -113,6 +113,10 @@ export function getHtml(this: SettingsAboutPageElement) {
+@@ -111,6 +111,10 @@ export function getHtml(this: SettingsAboutPageElement) {
      <div class="info-section">
        <div class="secondary">$i18nRaw{aboutProductLicense}</div>
      </div>
@@ -36,7 +36,7 @@ diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/c
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -381,6 +381,22 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
+@@ -377,6 +377,22 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
        l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB));
    html_source->AddString("aboutProductLicense", license);
  

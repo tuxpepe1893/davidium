@@ -2,7 +2,7 @@
 diff --git a/net/url_request/url_request.cc b/net/url_request/url_request.cc
 --- a/net/url_request/url_request.cc
 +++ b/net/url_request/url_request.cc
-@@ -760,6 +760,20 @@ void URLRequest::StartJob(std::unique_ptr<URLRequestJob> job) {
+@@ -774,6 +774,20 @@ void URLRequest::StartJob(std::unique_ptr<URLRequestJob> job) {
    GURL referrer_url(referrer_);
    bool same_origin_for_metrics;
  
@@ -26,7 +26,7 @@ diff --git a/net/url_request/url_request.cc b/net/url_request/url_request.cc
 diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_request_http_job.cc
 --- a/net/url_request/url_request_http_job.cc
 +++ b/net/url_request/url_request_http_job.cc
-@@ -106,6 +106,7 @@
+@@ -107,6 +107,7 @@
  #include "url/gurl.h"
  #include "url/origin.h"
  #include "url/url_constants.h"
@@ -34,7 +34,7 @@ diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_reque
  
  #if BUILDFLAG(IS_ANDROID)
  #include "net/android/network_library.h"
-@@ -485,6 +486,8 @@ void URLRequestHttpJob::Start() {
+@@ -496,6 +497,8 @@ void URLRequestHttpJob::Start() {
        http_user_agent_settings_ ? http_user_agent_settings_->GetUserAgent()
                                  : std::string());
  
@@ -43,7 +43,7 @@ diff --git a/net/url_request/url_request_http_job.cc b/net/url_request/url_reque
    AddExtraHeaders();
  
    if (ShouldAddCookieHeader()) {
-@@ -740,6 +743,47 @@ void URLRequestHttpJob::StartTransactionInternal() {
+@@ -760,6 +763,47 @@ void URLRequestHttpJob::StartTransactionInternal() {
                                  weak_factory_.GetWeakPtr(), rv));
  }
  
@@ -116,7 +116,7 @@ diff --git a/net/url_request/url_request_http_job.h b/net/url_request/url_reques
    URLRequestHttpJob(const URLRequestHttpJob&) = delete;
    URLRequestHttpJob& operator=(const URLRequestHttpJob&) = delete;
  
-@@ -133,6 +141,9 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
+@@ -119,6 +127,9 @@ class NET_EXPORT_PRIVATE URLRequestHttpJob : public URLRequestJob {
    PrivacyMode DeterminePrivacyMode() const;
  
    void AddExtraHeaders();
@@ -129,7 +129,7 @@ diff --git a/net/url_request/url_request_http_job.h b/net/url_request/url_reques
 diff --git a/net/url_request/url_request_job.cc b/net/url_request/url_request_job.cc
 --- a/net/url_request/url_request_job.cc
 +++ b/net/url_request/url_request_job.cc
-@@ -312,6 +312,13 @@ GURL MaybeStripToOrigin(GURL url, bool should_strip_to_origin) {
+@@ -313,6 +313,13 @@ GURL MaybeStripToOrigin(GURL url, bool should_strip_to_origin) {
  
  }  // namespace
  
@@ -143,7 +143,7 @@ diff --git a/net/url_request/url_request_job.cc b/net/url_request/url_request_jo
  // static
  GURL URLRequestJob::ComputeReferrerForPolicy(
      ReferrerPolicy policy,
-@@ -330,9 +337,7 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
+@@ -331,9 +338,7 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
    // the Origin of an onion page's POST navigation to another host becomes
    // "null". Tor Browser does the same under the same pref: nsHttpChannel.cpp,
    // HasNullRequestOrigin.
@@ -175,7 +175,7 @@ diff --git a/net/url_request/url_request_job.h b/net/url_request/url_request_job
 diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_request_unittest.cc
 --- a/net/url_request/url_request_unittest.cc
 +++ b/net/url_request/url_request_unittest.cc
-@@ -832,7 +832,11 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostIsCleared) {
+@@ -833,7 +833,11 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostIsCleared) {
    EXPECT_TRUE(req->referrer().empty());
  }
  
@@ -188,7 +188,7 @@ diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_reque
    default_network_delegate().set_cancel_request_with_policy_violating_referrer(
        true);
    TestDelegate d;
-@@ -842,6 +846,24 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostCancelledByDelegate) {
+@@ -843,6 +847,24 @@ TEST_F(URLRequestTest, OnionReferrerToOtherHostCancelledByDelegate) {
    req->set_referrer_policy(ReferrerPolicy::NEVER_CLEAR);
    req->SetReferrer("http://abcdefgh.onion/page");
  

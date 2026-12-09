@@ -58,7 +58,7 @@ new file mode 100644
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -292,6 +292,9 @@ are declared in tools/grit/grit_args.gni.
+@@ -297,6 +297,9 @@ are declared in tools/grit/grit_args.gni.
        <!-- davidium home page strings -->
        <part file="davidium_home_strings.grdp" />
  
@@ -71,7 +71,7 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
 diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_resources.grd.gritdeps
 --- a/chrome/app/generated_resources.grd.gritdeps
 +++ b/chrome/app/generated_resources.grd.gritdeps
-@@ -8,6 +8,7 @@ chrome/app/certificate_manager.grdp
+@@ -9,6 +9,7 @@ chrome/app/certificate_manager.grdp
  chrome/app/chromeos_shared_strings.grdp
  chrome/app/chromeos_strings.grdp
  chrome/app/davidium_home_strings.grdp
@@ -82,7 +82,7 @@ diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_
 diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
 --- a/chrome/app/vector_icons/BUILD.gn
 +++ b/chrome/app/vector_icons/BUILD.gn
-@@ -102,6 +102,10 @@ aggregate_vector_icons("chrome_vector_icons") {
+@@ -101,6 +101,10 @@ aggregate_vector_icons("chrome_vector_icons") {
      "credit_card_old.icon",
      "cursor_spark.icon",
      "cut_menu_old.icon",
@@ -209,7 +209,7 @@ new file mode 100644
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1023,6 +1023,8 @@ source_set("core") {
+@@ -1018,6 +1018,8 @@ source_set("core") {
      "davidium/onion_auth_prompt.h",
      "davidium/onion_auth_throttle.cc",
      "davidium/onion_auth_throttle.h",
@@ -218,7 +218,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_circuits.cc",
      "davidium/tor_circuits.h",
      "davidium/tor_control.cc",
-@@ -1066,7 +1068,9 @@ source_set("core") {
+@@ -1061,7 +1063,9 @@ source_set("core") {
    }
  
    deps = [
@@ -231,7 +231,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -210,6 +210,9 @@
+@@ -214,6 +214,9 @@
  #include "chrome/browser/ui/blocked_content/blocked_window_params.h"
  #include "chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.h"
  #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -241,9 +241,9 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/ui/login/http_auth_coordinator.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-@@ -8366,6 +8369,12 @@ void ChromeContentBrowserClient::IsClipboardCopyAllowedByPolicy(
-     IsClipboardCopyAllowedCallback callback) {
-   glic::OnBeforeClipboardCopy(source);
+@@ -8471,6 +8474,12 @@ void ChromeContentBrowserClient::IsClipboardCopyAllowedByPolicy(
+   callback =
+       glic::WrapClipboardCopyAllowedCallback(source, data, std::move(callback));
  
 +  // davidium: Tor Browser's warning about a cryptocurrency address copied from
 +  // a page that is not encrypted. It only looks; the copy goes on.
@@ -1636,15 +1636,15 @@ new file mode 100644
 diff --git a/chrome/browser/ui/tabs/tab_features.cc b/chrome/browser/ui/tabs/tab_features.cc
 --- a/chrome/browser/ui/tabs/tab_features.cc
 +++ b/chrome/browser/ui/tabs/tab_features.cc
-@@ -36,6 +36,7 @@
- #include "chrome/browser/contextual_cueing/features.h"
+@@ -39,6 +39,7 @@
  #include "chrome/browser/contextual_search/contextual_search_cue_tab_state.h"
  #include "chrome/browser/contextual_search/contextual_search_cue_target.h"
+ #include "chrome/browser/contextual_tasks/aba_search_journey_cue_target.h"
 +#include "chrome/browser/davidium/onion_location_tab_helper.h"  // nogncheck
  #include "chrome/browser/dictation/features.h"
  #include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
  #include "chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.h"
-@@ -463,6 +464,10 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
+@@ -466,6 +467,10 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
      HistoryTabHelper::GetOrCreateForWebContents(tab.GetContents());
    }
  
@@ -1857,9 +1857,9 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 +#include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
  #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
- #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
  #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
-@@ -472,6 +473,10 @@ void LocationBarView::Init() {
+ #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+@@ -514,6 +515,10 @@ void LocationBarView::Init() {
      content_setting_views_.push_back(AddChildView(std::move(image_view)));
    }
  
@@ -1870,7 +1870,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
    std::vector<actions::ActionItem*> page_action_items = {};
    if (browser_) {
      page_action_items = page_actions::GetActivePageActionItems(*browser_);
-@@ -928,6 +933,8 @@ void LocationBarView::Layout(PassKey) {
+@@ -965,6 +970,8 @@ void LocationBarView::Layout(PassKey) {
      add_trailing_decoration(view, intra_item_padding,
                              /*edge_padding=*/trailing_decorations_edge_padding);
    }
@@ -1879,7 +1879,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  
    add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
                            /*edge_padding=*/trailing_decorations_edge_padding);
-@@ -1384,6 +1391,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+@@ -1499,6 +1506,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
    for (ContentSettingImageView* content_setting_view : content_setting_views_) {
      trailing_width += IncrementalMinimumWidth(content_setting_view);
    }
@@ -1887,7 +1887,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  
    return trailing_width;
  }
-@@ -1549,6 +1557,12 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
+@@ -1664,6 +1672,12 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
    if (page_action_controller) {
      page_action_controller->SetShouldHidePageActions(should_hide_page_actions);
    }
@@ -1900,7 +1900,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  }
  
  void LocationBarView::RefreshClearAllButtonIcon() {
-@@ -2202,6 +2216,7 @@ void LocationBarView::OnTouchUiChanged() {
+@@ -2372,6 +2386,7 @@ void LocationBarView::OnTouchUiChanged() {
    for (ContentSettingImageView* view : content_setting_views_) {
      view->SetFontList(font_list);
    }
@@ -1919,7 +1919,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/b
  class OmniboxController;
  class OmniboxContextMenu;
  enum class OmniboxPart;
-@@ -600,6 +601,9 @@ class LocationBarView
+@@ -628,6 +629,9 @@ class LocationBarView
    // The content setting views.
    ContentSettingViews content_setting_views_;
  
@@ -1932,7 +1932,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/b
 diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
 --- a/chrome/browser/ui/views/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/views/toolbar/BUILD.gn
-@@ -176,6 +176,8 @@ source_set("impl") {
+@@ -177,6 +177,8 @@ source_set("impl") {
      "chrome_labs/chrome_labs_coordinator.cc",
      "chrome_labs/chrome_labs_item_view.cc",
      "chrome_labs/chrome_labs_view_controller.cc",
@@ -1941,7 +1941,7 @@ diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/
      "download_button_views.cc",
      "download_button_views.h",
      "home_button.cc",
-@@ -287,6 +289,7 @@ source_set("impl") {
+@@ -289,6 +291,7 @@ source_set("impl") {
      "//chrome/browser/ui/browser_window",
      "//chrome/browser/ui/color:mixers",
      "//chrome/browser/ui/customize_chrome",
@@ -2169,7 +2169,7 @@ new file mode 100644
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-@@ -104,6 +104,7 @@
+@@ -100,6 +100,7 @@
  #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
  #include "chrome/browser/ui/views/toolbar/back_forward_button.h"
  #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
@@ -2177,7 +2177,7 @@ diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui
  #include "chrome/browser/ui/views/toolbar/chrome_labs/chrome_labs_coordinator.h"
  #include "chrome/browser/ui/views/toolbar/home_button.h"
  #include "chrome/browser/ui/views/toolbar/overflow_menu.h"
-@@ -483,6 +484,10 @@ void ToolbarView::Init() {
+@@ -477,6 +478,10 @@ void ToolbarView::Init() {
      location_bar_ = toolbar_webview_->GetLocationBar();
    }
  

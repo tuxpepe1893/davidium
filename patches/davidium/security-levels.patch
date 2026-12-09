@@ -43,9 +43,9 @@ diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink
  #include "third_party/blink/renderer/core/speculation_rules/document_speculation_rules.h"
 +#include "third_party/blink/renderer/core/svg/davidium_policy.h"
  #include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
+ #include "third_party/blink/renderer/core/svg/svg_foreign_object_element.h"
  #include "third_party/blink/renderer/core/svg/svg_script_element.h"
- #include "third_party/blink/renderer/core/svg/svg_svg_element.h"
-@@ -1398,12 +1399,20 @@ Element* Document::CreateRawElement(const QualifiedName& qname,
+@@ -1402,12 +1403,20 @@ Element* Document::CreateRawElement(const QualifiedName& qname,
          element = MakeGarbageCollected<HTMLUnknownElement>(qname, *this);
      }
      saw_elements_in_known_namespaces_ = true;
@@ -68,7 +68,7 @@ diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink
      element = MathMLElementFactory::Create(qname.LocalName(), *this, flags);
      // An unknown MathML element is treated like an <mrow> element.
      // TODO(crbug.com/1021837): Determine if we need to introduce a
-@@ -1595,14 +1604,18 @@ Element* Document::createElementNS(const AtomicString& namespace_uri,
+@@ -1599,14 +1608,18 @@ Element* Document::createElementNS(const AtomicString& namespace_uri,
    // Any qualified name containing a prefix with a colon will miss in the
    // factory map (which only contains prefix-less local names) and fall through
    // to the general path.
@@ -399,7 +399,7 @@ diff --git a/third_party/blink/renderer/core/svg/graphics/svg_image.cc b/third_p
  #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
  
  #include "base/check.h"
-@@ -898,6 +900,19 @@ Image::SizeAvailability SVGImage::DataChanged(bool all_data_received) {
+@@ -916,6 +918,19 @@ Image::SizeAvailability SVGImage::DataChanged(bool all_data_received) {
  
    SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Blink.SVGImage.DataChanged");
  
@@ -422,7 +422,7 @@ diff --git a/third_party/blink/renderer/core/svg/graphics/svg_image.cc b/third_p
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -3312,6 +3312,17 @@
+@@ -3352,6 +3352,17 @@
      {
        name: "FingerprintingCanvasImageDataNoise",
      },
@@ -438,5 +438,5 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 +      name: "DavidiumExposeSensors",
 +    },
      {
-       name: "Fledge",
-       public: true,
+       name: "FirstLetterParagraphOffsets",
+       status: "stable",

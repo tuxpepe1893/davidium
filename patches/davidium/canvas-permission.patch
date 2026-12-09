@@ -2,7 +2,7 @@
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -4238,6 +4238,34 @@ are declared in tools/grit/grit_args.gni.
+@@ -4067,6 +4067,34 @@ are declared in tools/grit/grit_args.gni.
        <message name="IDS_BLOCKED_SOUND_NO_ACTION" desc="Radio button choice to continue blocking a site from playing sound, displayed in bubble when a page tries to play sound.">
          Continue muting sound
        </message>
@@ -40,10 +40,10 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
 diff --git a/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc b/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
 --- a/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
 +++ b/chrome/browser/controlled_frame/controlled_frame_permissions_unittest.cc
-@@ -204,6 +204,7 @@ TEST_F(ControlledFramePermissionsTest, Verify) {
-       case ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS:
+@@ -198,6 +198,7 @@ TEST_F(ControlledFramePermissionsTest, Verify) {
        case ContentSettingsType::INLINE_CUE_MENU:
        case ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA:
+       case ContentSettingsType::WEBAUTHN_AMBIENT_SIGNIN_DATA:
 +      case ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION:
          break;
  
@@ -59,13 +59,13 @@ diff --git a/chrome/browser/resources/webui_toolbar/content_setting_icon.ts b/ch
 +        // davidium: canvas image extraction (Tor Browser's canvas permission).
 +        iconName = blocked ? 'hide_image' : 'photo';
 +        break;
-       // <if expr="is_chromeos">
+       // <if expr="enable_smart_card">
        case ContentSettingImageType.kSmartCard:
          // Indicator shows only when at least one connection is active, hence no
 diff --git a/chrome/browser/ui/content_settings/BUILD.gn b/chrome/browser/ui/content_settings/BUILD.gn
 --- a/chrome/browser/ui/content_settings/BUILD.gn
 +++ b/chrome/browser/ui/content_settings/BUILD.gn
-@@ -29,6 +29,7 @@ source_set("content_settings") {
+@@ -31,6 +31,7 @@ source_set("content_settings") {
        "content_setting_image_model.h",
        "content_setting_image_model_states.h",
        "content_setting_image_view_delegate.h",
@@ -73,7 +73,7 @@ diff --git a/chrome/browser/ui/content_settings/BUILD.gn b/chrome/browser/ui/con
        "primary_page_deactivation_helper.h",
      ]
      public_deps += [ "//chrome/app/vector_icons" ]
-@@ -44,6 +45,7 @@ source_set("impl") {
+@@ -46,6 +47,7 @@ source_set("impl") {
        "content_setting_bubble_model.cc",
        "content_setting_image_model.cc",
        "content_setting_image_model_states.cc",
@@ -81,43 +81,43 @@ diff --git a/chrome/browser/ui/content_settings/BUILD.gn b/chrome/browser/ui/con
        "primary_page_deactivation_helper.cc",
      ]
      deps += [
-@@ -77,6 +79,7 @@ source_set("impl") {
+@@ -79,6 +81,7 @@ source_set("impl") {
      "//components/no_state_prefetch/browser",
      "//components/subresource_filter/content/browser",
      "//components/subresource_filter/core/browser",
 +    "//components/url_formatter",
      "//services/device/public/cpp:device_features",
    ]
- }
+ 
 diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.cc b/chrome/browser/ui/content_settings/content_setting_image_model.cc
 --- a/chrome/browser/ui/content_settings/content_setting_image_model.cc
 +++ b/chrome/browser/ui/content_settings/content_setting_image_model.cc
 @@ -29,6 +29,7 @@
- #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/content_settings/content_setting_bubble_model.h"
  #include "chrome/browser/ui/content_settings/content_setting_image_model_states.h"
 +#include "chrome/browser/ui/content_settings/davidium_canvas_content_setting.h"
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
-@@ -104,6 +105,8 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
+@@ -106,6 +107,8 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
                                        kClipboardRWElementId);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
                                        kStorageAccessElementId);
 +DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
 +                                      kCanvasExtractionElementId);
- #if BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(ENABLE_SMART_CARD)
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(ContentSettingImageModel,
                                        kSmartCardIconElementId);
-@@ -137,6 +140,7 @@ constexpr auto kContentSettingImageOrder = std::to_array<ImageType>({
+@@ -139,6 +142,7 @@ constexpr auto kContentSettingImageOrder = std::to_array<ImageType>({
      ImageType::kClipboardReadWrite,
      ImageType::kNotifications,
      ImageType::kStorageAccess,
 +    ImageType::kCanvasExtraction,
- #if BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(ENABLE_SMART_CARD)
      ImageType::kSmartCard,
  #endif
-@@ -180,6 +184,8 @@ constexpr ui::ElementIdentifier GetElementIdentifierForType(
+@@ -182,6 +186,8 @@ constexpr ui::ElementIdentifier GetElementIdentifierForType(
        return ContentSettingImageModel::kClipboardRWElementId;
      case ImageType::kStorageAccess:
        return ContentSettingImageModel::kStorageAccessElementId;
@@ -125,8 +125,8 @@ diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.cc b
 +      return ContentSettingImageModel::kCanvasExtractionElementId;
      case ImageType::kNotifications:
        return kNotificationContentSettingImageView;
- #if BUILDFLAG(IS_CHROMEOS)
-@@ -603,6 +609,14 @@ void GetIconChromeRefresh(ContentSettingsType type,
+ #if BUILDFLAG(ENABLE_SMART_CARD)
+@@ -605,6 +611,14 @@ void GetIconChromeRefresh(ContentSettingsType type,
                                ? vector_icons::kVr180Create2dIcon
                                : vector_icons::kStorageAccessOldIcon);
        return;
@@ -141,7 +141,7 @@ diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.cc b
      case ContentSettingsType::POPUPS:
        *icon = blocked ? &(features::IsRoundedIconsEnabled()
                                ? vector_icons::kIframeOffIcon
-@@ -710,6 +724,8 @@ ContentSettingImageModel::CreateForContentType(ImageType image_type) {
+@@ -712,6 +726,8 @@ ContentSettingImageModel::CreateForContentType(ImageType image_type) {
        return std::make_unique<ContentSettingSensorsImageModel>();
      case ImageType::kStorageAccess:
        return std::make_unique<ContentSettingStorageAccessImageModel>();
@@ -149,17 +149,17 @@ diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.cc b
 +      return std::make_unique<DavidiumCanvasImageModel>();
      case ImageType::kNotifications:
        return std::make_unique<ContentSettingNotificationsImageModel>();
- #if BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(ENABLE_SMART_CARD)
 diff --git a/chrome/browser/ui/content_settings/content_setting_image_model.h b/chrome/browser/ui/content_settings/content_setting_image_model.h
 --- a/chrome/browser/ui/content_settings/content_setting_image_model.h
 +++ b/chrome/browser/ui/content_settings/content_setting_image_model.h
-@@ -52,6 +52,7 @@ class ContentSettingImageModel {
+@@ -55,6 +55,7 @@ class ContentSettingImageModel {
    DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSensorsElementId);
    DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kClipboardRWElementId);
    DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kStorageAccessElementId);
 +  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kCanvasExtractionElementId);
    // Notifications has global ID kNotificationContentSettingImageView.
- #if BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(ENABLE_SMART_CARD)
    DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSmartCardIconElementId);
 diff --git a/chrome/browser/ui/content_settings/davidium_canvas_content_setting.cc b/chrome/browser/ui/content_settings/davidium_canvas_content_setting.cc
 new file mode 100644
@@ -372,21 +372,21 @@ new file mode 100644
 diff --git a/chrome/browser/ui/views/location_bar/content_setting_image_view.cc b/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
 --- a/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
 +++ b/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
-@@ -70,6 +70,7 @@ std::optional<ViewID> GetViewID(
+@@ -71,6 +71,7 @@ std::optional<ViewID> GetViewID(
      case ImageType::kSensors:
      case ImageType::kNotifications:
      case ImageType::kStorageAccess:
 +    case ImageType::kCanvasExtraction:
- #if BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(ENABLE_SMART_CARD)
      case ImageType::kSmartCard:
  #endif
 diff --git a/chrome/browser/ui/webui/settings/site_settings_helper.cc b/chrome/browser/ui/webui/settings/site_settings_helper.cc
 --- a/chrome/browser/ui/webui/settings/site_settings_helper.cc
 +++ b/chrome/browser/ui/webui/settings/site_settings_helper.cc
-@@ -262,6 +262,7 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
-     {ContentSettingsType::LOCAL_NETWORK_ACCESS, nullptr},
+@@ -255,6 +255,7 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
      {ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS, nullptr},
      {ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA, nullptr},
+     {ContentSettingsType::WEBAUTHN_AMBIENT_SIGNIN_DATA, nullptr},
 +    {ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, nullptr},
  });
  
@@ -459,8 +459,8 @@ diff --git a/chrome/renderer/worker_content_settings_client.h b/chrome/renderer/
 diff --git a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
 --- a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
 +++ b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
-@@ -454,6 +454,9 @@ enum ContentSettingImageType {
-   [EnableIf=is_chromeos] kSmartCard = 22,
+@@ -470,6 +470,9 @@ enum ContentSettingImageType {
+   [EnableIf=enable_smart_card] kSmartCard = 22,
  
    [EnableIf=is_win] kProtectedMediaIdentifier = 23,
 +
@@ -516,7 +516,7 @@ diff --git a/components/content_settings/browser/content_settings_manager_impl.h
 diff --git a/components/content_settings/browser/page_specific_content_settings.cc b/components/content_settings/browser/page_specific_content_settings.cc
 --- a/components/content_settings/browser/page_specific_content_settings.cc
 +++ b/components/content_settings/browser/page_specific_content_settings.cc
-@@ -246,6 +246,28 @@ bool IsThirdPartyCookieDetails(const content::CookieAccessDetails& details) {
+@@ -247,6 +247,28 @@ bool IsThirdPartyCookieDetails(const content::CookieAccessDetails& details) {
           !details.site_for_cookies.IsFirstParty(details.url);
  }
  
@@ -545,7 +545,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
  }  // namespace
  
  InflightNavigationContentSettings::InflightNavigationContentSettings(
-@@ -445,9 +467,6 @@ void WebContentsHandler::ReadyToCommitNavigation(
+@@ -446,9 +468,6 @@ void WebContentsHandler::ReadyToCommitNavigation(
      content::NavigationHandle* navigation_handle) {
    content::RenderFrameHost* rfh = navigation_handle->GetRenderFrameHost();
  
@@ -555,7 +555,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
    const GURL& primary_url =
        navigation_handle->GetParentFrameOrOuterDocument()
            ? navigation_handle->GetParentFrameOrOuterDocument()
-@@ -455,15 +474,7 @@ void WebContentsHandler::ReadyToCommitNavigation(
+@@ -456,15 +475,7 @@ void WebContentsHandler::ReadyToCommitNavigation(
                  ->GetLastCommittedURL()
            : navigation_handle->GetURL();
  
@@ -572,7 +572,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
  
    const GURL& secondary_url = navigation_handle->GetURL();
  
-@@ -828,6 +839,22 @@ void PageSpecificContentSettings::ContentBlocked(
+@@ -829,6 +840,22 @@ void PageSpecificContentSettings::ContentBlocked(
    }
  }
  
@@ -595,7 +595,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
  // static
  void PageSpecificContentSettings::SharedWorkerAccessed(
      int render_process_id,
-@@ -1000,6 +1027,27 @@ void PageSpecificContentSettings::OnContentBlocked(ContentSettingsType type) {
+@@ -1001,6 +1028,27 @@ void PageSpecificContentSettings::OnContentBlocked(ContentSettingsType type) {
    }
  }
  
@@ -623,7 +623,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
  void PageSpecificContentSettings::OnContentAllowed(ContentSettingsType type) {
    DCHECK(type != ContentSettingsType::MEDIASTREAM_MIC &&
           type != ContentSettingsType::MEDIASTREAM_CAMERA)
-@@ -1401,6 +1449,12 @@ void PageSpecificContentSettings::OnContentSettingChanged(
+@@ -1402,6 +1450,12 @@ void PageSpecificContentSettings::OnContentSettingChanged(
    ContentSettingsStatus& status = content_settings_status_[content_type];
    auto* info = PermissionSettingsRegistry::GetInstance()->Get(content_type);
  
@@ -636,7 +636,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
    switch (content_type) {
      case ContentSettingsType::MEDIASTREAM_MIC:
      case ContentSettingsType::MEDIASTREAM_CAMERA: {
-@@ -1453,6 +1507,7 @@ void PageSpecificContentSettings::OnContentSettingChanged(
+@@ -1454,6 +1508,7 @@ void PageSpecificContentSettings::OnContentSettingChanged(
  #if BUILDFLAG(IS_WIN)
      case ContentSettingsType::PROTECTED_MEDIA_IDENTIFIER:
  #endif
@@ -647,7 +647,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
 diff --git a/components/content_settings/browser/page_specific_content_settings.h b/components/content_settings/browser/page_specific_content_settings.h
 --- a/components/content_settings/browser/page_specific_content_settings.h
 +++ b/components/content_settings/browser/page_specific_content_settings.h
-@@ -284,6 +284,11 @@ class PageSpecificContentSettings
+@@ -285,6 +285,11 @@ class PageSpecificContentSettings
        const content::GlobalRenderFrameHostToken& frame_token,
        ContentSettingsType type);
  
@@ -659,7 +659,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
    // Called when a specific Shared Worker was accessed.
    static void SharedWorkerAccessed(
        int render_process_id,
-@@ -358,6 +363,12 @@ class PageSpecificContentSettings
+@@ -359,6 +364,12 @@ class PageSpecificContentSettings
      return geolocation_was_just_granted_on_site_level_;
    }
  
@@ -672,7 +672,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
    // Called when notifications are blocked because the system level permission
    // for a PWA is denied, to auto-open the blocked-on-system-level indicator's
    // bubble. This is currently only possible/used on macOS.
-@@ -398,6 +409,11 @@ class PageSpecificContentSettings
+@@ -399,6 +410,11 @@ class PageSpecificContentSettings
  
    void OnContentBlocked(ContentSettingsType type);
    void OnContentAllowed(ContentSettingsType type);
@@ -684,7 +684,7 @@ diff --git a/components/content_settings/browser/page_specific_content_settings.
  
    // Call when a two-site permission was prompted or modified in order to
    // display a ContentSettingsImageModel icon.
-@@ -679,6 +695,9 @@ class PageSpecificContentSettings
+@@ -680,6 +696,9 @@ class PageSpecificContentSettings
    bool mic_was_just_granted_on_site_level_ = false;
    bool geolocation_was_just_granted_on_site_level_ = false;
  
@@ -713,7 +713,7 @@ diff --git a/components/content_settings/common/content_settings_manager.mojom b
 diff --git a/components/content_settings/core/browser/content_settings_registry.cc b/components/content_settings/core/browser/content_settings_registry.cc
 --- a/components/content_settings/core/browser/content_settings_registry.cc
 +++ b/components/content_settings/core/browser/content_settings_registry.cc
-@@ -837,6 +837,22 @@ void ContentSettingsRegistry::Init() {
+@@ -826,6 +826,22 @@ void ContentSettingsRegistry::Init() {
             WebsiteSettingsRegistry::DESKTOP,
             ContentSettingsInfo::INHERIT_IN_INCOGNITO,
             PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
@@ -901,11 +901,10 @@ diff --git a/components/content_settings/core/common/content_settings_mojom_trai
 diff --git a/components/content_settings/core/common/content_settings_types.mojom b/components/content_settings/core/common/content_settings_types.mojom
 --- a/components/content_settings/core/common/content_settings_types.mojom
 +++ b/components/content_settings/core/common/content_settings_types.mojom
-@@ -483,5 +483,15 @@ enum ContentSettingsType {
- 
-   // Stores allowlist decisions for Suspicious Site Warnings.
-   SUSPICIOUS_SITE_WARNING_DATA,
-+
+@@ -461,5 +461,14 @@ enum ContentSettingsType {
+   // Website setting which stores per-site dismissal metadata for the WebAuthn
+   // ambient sign-in prompt.
+   WEBAUTHN_AMBIENT_SIGNIN_DATA,
 +  // davidium: whether a site may read back canvas pixels (toDataURL, toBlob,
 +  // convertToBlob, getImageData, WebGL readPixels). Possible values:
 +  // - ASK: read-backs return random placeholder data and the location bar
@@ -920,11 +919,11 @@ diff --git a/components/content_settings/core/common/content_settings_types.mojo
 diff --git a/components/content_settings/core/common/content_settings_uma_constants.h b/components/content_settings/core/common/content_settings_uma_constants.h
 --- a/components/content_settings/core/common/content_settings_uma_constants.h
 +++ b/components/content_settings/core/common/content_settings_uma_constants.h
-@@ -171,6 +171,7 @@ inline constexpr auto kContentSettingsTypeToHistogramValue =
-         {ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS, 145},
+@@ -168,6 +168,7 @@ inline constexpr auto kContentSettingsTypeToHistogramValue =
          {ContentSettingsType::INLINE_CUE_MENU, 146},
          {ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA, 147},
-+        {ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, 148},
+         {ContentSettingsType::WEBAUTHN_AMBIENT_SIGNIN_DATA, 148},
++        {ContentSettingsType::DAVIDIUM_CANVAS_EXTRACTION, 149},
  
          // As mentioned at the top, please don't forget to update ContentType in
          // enums.xml when you add entries here!
@@ -947,7 +946,7 @@ diff --git a/components/content_settings/renderer/content_settings_agent_impl.cc
    }
  }
  
-@@ -375,6 +384,36 @@ bool ContentSettingsAgentImpl::ShouldAutoupgradeMixedContent() {
+@@ -377,6 +386,36 @@ bool ContentSettingsAgentImpl::ShouldAutoupgradeMixedContent() {
    return true;
  }
  
@@ -984,10 +983,10 @@ diff --git a/components/content_settings/renderer/content_settings_agent_impl.cc
  RendererContentSettingRules*
  ContentSettingsAgentImpl::GetRendererContentSettingRules() {
    return content_setting_rules_.get();
-@@ -395,6 +434,7 @@ void ContentSettingsAgentImpl::DidNotAllowImage() {
+@@ -397,6 +436,7 @@ void ContentSettingsAgentImpl::DidNotAllowImage() {
  
  void ContentSettingsAgentImpl::ClearBlockedContentSettings() {
-   content_blocked_.clear();
+   content_blocked_.Clear();
 +  canvas_extraction_prompt_requested_ = false;
    cached_storage_permissions_.clear();
  }
@@ -995,7 +994,7 @@ diff --git a/components/content_settings/renderer/content_settings_agent_impl.cc
 diff --git a/components/content_settings/renderer/content_settings_agent_impl.h b/components/content_settings/renderer/content_settings_agent_impl.h
 --- a/components/content_settings/renderer/content_settings_agent_impl.h
 +++ b/components/content_settings/renderer/content_settings_agent_impl.h
-@@ -83,6 +83,8 @@ class ContentSettingsAgentImpl
+@@ -84,6 +84,8 @@ class ContentSettingsAgentImpl
    bool AllowRunningInsecureContent(bool allowed_per_settings,
                                     const blink::WebURL& url) override;
    bool ShouldAutoupgradeMixedContent() override;
@@ -1004,9 +1003,9 @@ diff --git a/components/content_settings/renderer/content_settings_agent_impl.h 
  
    bool allow_running_insecure_content() const {
      return allow_running_insecure_content_;
-@@ -136,6 +138,10 @@ class ContentSettingsAgentImpl
+@@ -137,6 +139,10 @@ class ContentSettingsAgentImpl
    // Stores if images, scripts, and plugins have actually been blocked.
-   base::flat_set<ContentSettingsType> content_blocked_;
+   base::EnumSet<ContentSettingsType> content_blocked_;
  
 +  // davidium: whether the browser was already asked to open the canvas bubble
 +  // for the current document.
@@ -1229,11 +1228,11 @@ diff --git a/third_party/blink/renderer/core/svg/davidium_policy.h b/third_party
 diff --git a/tools/metrics/histograms/enums.xml b/tools/metrics/histograms/enums.xml
 --- a/tools/metrics/histograms/enums.xml
 +++ b/tools/metrics/histograms/enums.xml
-@@ -2379,6 +2379,7 @@ Called by update_net_error_codes.py.-->
-   <int value="145" label="Add Sub Apps without prompts"/>
+@@ -2409,6 +2409,7 @@ Called by update_net_error_codes.py.-->
    <int value="146" label="Inline cue menu"/>
    <int value="147" label="Suspicious site warning data"/>
-+  <int value="148" label="Davidium canvas extraction"/>
+   <int value="148" label="WebAuthn ambient sign-in data"/>
++  <int value="149" label="Davidium canvas extraction"/>
  </enum>
  
  <!-- LINT.ThenChange(//components/content_settings/core/common/content_settings_uma_constants.h:kContentSettingsTypeToHistogramValue) -->

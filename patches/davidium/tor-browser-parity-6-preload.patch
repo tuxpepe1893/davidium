@@ -152,7 +152,7 @@ diff --git a/chrome/browser/preloading/preloading_prefs_unittest.cc b/chrome/bro
 diff --git a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
 --- a/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
 +++ b/chrome/browser/resources/settings/performance_page/performance_page_index.html.ts
-@@ -18,7 +18,12 @@ export function getHtml(this: PerformancePageIndexElement) {
+@@ -24,7 +24,12 @@ export function getHtml(this: PerformancePageIndexElement) {
        ?hidden="${!this.showBatterySettings_}">
    </settings-battery-page>
  
@@ -169,43 +169,37 @@ diff --git a/chrome/browser/resources/settings/performance_page/performance_page
 diff --git a/chrome/browser/resources/settings/performance_page/performance_page_index.ts b/chrome/browser/resources/settings/performance_page/performance_page_index.ts
 --- a/chrome/browser/resources/settings/performance_page/performance_page_index.ts
 +++ b/chrome/browser/resources/settings/performance_page/performance_page_index.ts
-@@ -12,6 +12,7 @@ import type {CrViewManagerElement} from 'chrome://resources/cr_elements/cr_view_
- import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
- import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
- 
-+import {loadTimeData} from '../i18n_setup.js';
- import {PerformanceBrowserProxyImpl} from '../performance_page/performance_browser_proxy.js';
- import {routes} from '../route.js';
- import {RouteObserverMixinLit} from '../router.js';
-@@ -50,10 +51,14 @@ export class SettingsPerformancePageIndexElement extends
-   static override get properties() {
+@@ -53,12 +53,16 @@ export class SettingsPerformancePageIndexElement extends
      return {
        showBatterySettings_: {type: Boolean},
+       settingsRefresh2026Enabled_: {type: Boolean},
 +      showSpeedSettings_: {type: Boolean},
      };
    }
  
    protected accessor showBatterySettings_: boolean = false;
+   protected accessor settingsRefresh2026Enabled_: boolean =
+       loadTimeData.getString('settingsRefresh2026') !== '';
 +  // davidium: the Speed section is only shown when it has content.
 +  protected accessor showSpeedSettings_: boolean =
 +      loadTimeData.getBoolean('cpuPerformanceEnabled');
  
    private showDefaultViews_() {
-     this.$.viewManager.switchViews(
+     const defaultViews: string[] = [
 diff --git a/chrome/browser/resources/settings/performance_page/speed_page.html.ts b/chrome/browser/resources/settings/performance_page/speed_page.html.ts
 --- a/chrome/browser/resources/settings/performance_page/speed_page.html.ts
 +++ b/chrome/browser/resources/settings/performance_page/speed_page.html.ts
 @@ -4,7 +4,6 @@
  
  import {html} from '//resources/lit/v3_0/lit.rollup.js';
- import type {SpeedPageElement} from './speed_page.js';
--import {NetworkPredictionOptions} from './constants.js';
  
- export function getHtml(this: SpeedPageElement) {
-   return html`<!--_html_template_start_-->
-@@ -13,98 +12,13 @@ export function getHtml(this: SpeedPageElement) {
-     @send-feedback="${this.onSendFeedback_}"
-     page-title="$i18n{speedPageTitle}">
+-import {NetworkPredictionOptions} from './constants.js';
+ import type {SpeedPageElement} from './speed_page.js';
+ import {getHtml as getCpuPerformanceHtml} from './speed_page_cpu_performance.html.js';
+ 
+@@ -13,105 +12,14 @@ export function getHtml(this: SpeedPageElement) {
+ <settings-section ?show-send-feedback-button="${this.showSendFeedbackButton_()}"
+     @send-feedback="${this.onSendFeedback_}" page-title="$i18n{speedPageTitle}">
  
 -  <settings-toggle-button id="preloadingToggle"
 -      pref-key="net.network_prediction_options"
@@ -297,25 +291,39 @@ diff --git a/chrome/browser/resources/settings/performance_page/speed_page.html.
 -    </div>
 -  </cr-collapse>
 -
+-  ${this.cpuPerformanceEnabled_ && !this.settingsRefresh2026Enabled_ ? html`
+-    <div class="hr"></div>
+-    ${getCpuPerformanceHtml.bind(this)()}
+-  ` : ''}
+-</settings-section>
+-
+-${this.cpuPerformanceEnabled_ && this.settingsRefresh2026Enabled_ ? html`
+-  <settings-section>
+-    ${getCpuPerformanceHtml.bind(this)()}
+-  </settings-section>
+-` : ''}<!--_html_template_end_-->`;
 +  <!-- davidium: the "Preload pages" toggle and its Standard/Extended radio
 +       group are removed. Tor Browser disables every kind of speculative
 +       network prediction and has no UI for it (001-base-profile.js:
 +       network.http.speculative-parallel-limit = 0, network.prefetch-next =
 +       false, network.dns.disablePrefetch = true), see
-+       chrome/browser/preloading/preloading_prefs.cc. -->
-   ${this.cpuPerformanceEnabled_ ? html`
--    <div class="hr"></div>
-     <div class="cr-row">
-       <div class="cpu-performance-override-header cr-padded-text">
-         <div>$i18n{cpuPerformanceOverrideTitle}</div>
++       chrome/browser/preloading/preloading_prefs.cc. The CPU performance
++       override is all that is left, so it always sits in this section (the
++       page is hidden without it, see performance_page_index.ts). -->
++  ${this.cpuPerformanceEnabled_ ? getCpuPerformanceHtml.bind(this)() : ''}
++</settings-section><!--_html_template_end_-->`;
+ }
 diff --git a/chrome/browser/resources/settings/performance_page/speed_page.ts b/chrome/browser/resources/settings/performance_page/speed_page.ts
 --- a/chrome/browser/resources/settings/performance_page/speed_page.ts
 +++ b/chrome/browser/resources/settings/performance_page/speed_page.ts
-@@ -2,46 +2,23 @@
+@@ -2,46 +2,26 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
 -import '../controls/collapse_radio_button.js';
++// davidium: the "Preload pages" setting is removed from this page, see
++// speed_page.html.ts.
++
  import '../controls/settings_dropdown_menu.js';
 -import '../controls/settings_radio_group.js';
 -import '../controls/settings_toggle_button.js';
@@ -359,7 +367,7 @@ diff --git a/chrome/browser/resources/settings/performance_page/speed_page.ts b/
    static get is() {
      return 'settings-speed-page';
    }
-@@ -56,12 +33,10 @@ export class SpeedPageElement extends SpeedPageElementBase {
+@@ -56,13 +36,10 @@ export class SpeedPageElement extends SpeedPageElementBase {
  
    static override get properties() {
      return {
@@ -368,11 +376,21 @@ diff --git a/chrome/browser/resources/settings/performance_page/speed_page.ts b/
        cpuPerformanceModelLabel_: {type: String},
        cpuPerformanceEnabled_: {type: Boolean},
        cpuPerformanceTierOptions_: {type: Array},
+-      settingsRefresh2026Enabled_: {type: Boolean},
 -      preloadingStatePref_: {type: Object},
      };
    }
  
-@@ -95,30 +70,9 @@ export class SpeedPageElement extends SpeedPageElementBase {
+@@ -70,8 +47,6 @@ export class SpeedPageElement extends SpeedPageElementBase {
+   protected accessor cpuPerformanceModelLabel_: string = '';
+   protected accessor cpuPerformanceEnabled_: boolean =
+       loadTimeData.getBoolean('cpuPerformanceEnabled');
+-  protected accessor settingsRefresh2026Enabled_: boolean =
+-      loadTimeData.getString('settingsRefresh2026') !== '';
+   protected accessor cpuPerformanceTierOptions_: DropdownMenuOptionList = [
+     {
+       value: -1,
+@@ -98,30 +73,9 @@ export class SpeedPageElement extends SpeedPageElementBase {
        name: loadTimeData.getString('cpuPerformanceTierUltra'),
      },
    ];
@@ -403,11 +421,10 @@ diff --git a/chrome/browser/resources/settings/performance_page/speed_page.ts b/
      PerformanceBrowserProxyImpl.getInstance().getCpuPerformanceInfo().then(
          async info => {
            this.cpuPerformanceInfo_ = info;
-@@ -130,32 +84,6 @@ export class SpeedPageElement extends SpeedPageElementBase {
-         });
+@@ -134,31 +88,6 @@ export class SpeedPageElement extends SpeedPageElementBase {
    }
  
--
+ 
 -  protected isPreloadingEnabled_(): boolean {
 -    if (!this.preloadingStatePref_) {
 -      return false;

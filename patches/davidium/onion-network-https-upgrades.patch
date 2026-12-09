@@ -29,7 +29,7 @@ diff --git a/chrome/browser/ssl/https_upgrades_browsertest.cc b/chrome/browser/s
 diff --git a/chrome/browser/ssl/https_upgrades_interceptor.cc b/chrome/browser/ssl/https_upgrades_interceptor.cc
 --- a/chrome/browser/ssl/https_upgrades_interceptor.cc
 +++ b/chrome/browser/ssl/https_upgrades_interceptor.cc
-@@ -326,12 +326,12 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
+@@ -372,12 +372,12 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
    // tor-browser#19850), read by nsHTTPSOnlyUtils::OnionException
    // (dom/security/nsHTTPSOnlyUtils.cpp). This runs before the strict-mode
    // checks below, so strict HTTPS-Only does not show its interstitial either.

@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -59,6 +59,7 @@
+@@ -61,6 +61,7 @@
  #include "build/config/chromebox_for_meetings/buildflags.h"  // PLATFORM_CFM
  #include "chrome/browser/accessibility/caption_settings_dialog.h"
  #include "chrome/browser/davidium/davidium.h"
@@ -10,8 +10,8 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -3434,6 +3435,14 @@ ChromeContentBrowserClient::AllowServiceWorker(
-   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+@@ -3450,6 +3451,14 @@ ChromeContentBrowserClient::AllowServiceWorker(
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
    GURL first_party_url = top_frame_origin ? top_frame_origin->GetURL() : GURL();
  
 +  // davidium: Tor Browser has dom.serviceWorkers.enabled=false
@@ -170,7 +170,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_b
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -331,6 +331,33 @@ bool CopyVideoFrameTexturesToGLTextureViaIntermediateSI(
+@@ -365,6 +365,33 @@ bool CopyVideoFrameTexturesToGLTextureViaIntermediateSI(
  constexpr base::TimeDelta kDurationBetweenRestoreAttempts = base::Seconds(1);
  const int kMaxGLErrorsAllowedToConsole = 256;
  
@@ -204,7 +204,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
  base::Lock& WebGLContextLimitLock() {
    DEFINE_THREAD_SAFE_STATIC_LOCAL(base::Lock, lock, ());
    return lock;
-@@ -1526,20 +1553,44 @@ void WebGLRenderingContextBase::InitializeNewContext() {
+@@ -1590,20 +1617,44 @@ void WebGLRenderingContextBase::InitializeNewContext() {
    GLint num_combined_texture_image_units = 0;
    ContextGL()->GetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
                             &num_combined_texture_image_units);
@@ -249,7 +249,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    max3d_texture_size_ = 0;
    max3d_texture_level_ = 0;
    max_array_texture_layers_ = 0;
-@@ -1554,6 +1605,12 @@ void WebGLRenderingContextBase::InitializeNewContext() {
+@@ -1618,6 +1669,12 @@ void WebGLRenderingContextBase::InitializeNewContext() {
        max_cube_map_texture_size_, max_cube_map_texture_size_, 1);
    max_renderbuffer_size_ = 0;
    ContextGL()->GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer_size_);
@@ -262,7 +262,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
  
    // These two values from EXT_draw_buffers are lazily queried.
    max_draw_buffers_ = 0;
-@@ -2499,6 +2556,21 @@ void WebGLRenderingContextBase::Reshape(gfx::Size old_size,
+@@ -2567,6 +2624,21 @@ void WebGLRenderingContextBase::Reshape(gfx::Size old_size,
    // This is an approximation because at WebGLRenderingContextBase level we
    // don't know if the underlying FBO uses textures or renderbuffers.
    GLint max_size = std::min(max_texture_size_, max_renderbuffer_size_);
@@ -284,7 +284,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    GLint max_width = std::min(max_size, max_viewport_dims_[0]);
    GLint max_height = std::min(max_size, max_viewport_dims_[1]);
    width = Clamp(width, 1, max_width);
-@@ -7772,6 +7844,18 @@ void WebGLRenderingContextBase::viewport(GLint x,
+@@ -7840,6 +7912,18 @@ void WebGLRenderingContextBase::viewport(GLint x,
                                           GLsizei height) {
    if (isContextLost())
      return;
@@ -303,7 +303,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    ContextGL()->Viewport(x, y, width, height);
  }
  
-@@ -8091,30 +8175,44 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
+@@ -8179,30 +8263,44 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
    GLint value = 0;
    if (!isContextLost()) {
      ContextGL()->GetIntegerv(pname, &value);
@@ -356,7 +356,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
            break;
          default:
            break;
-@@ -8160,9 +8258,10 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+@@ -8248,9 +8346,10 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
    std::array<GLfloat, 4> value = {0};
    if (!isContextLost())
      ContextGL()->GetFloatv(pname, value.data());
@@ -369,7 +369,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
      if (pname == GL_ALIASED_POINT_SIZE_RANGE) {
        value[0] = value[0] <= 1.0f ? 1.0f : value[0];
        value[1] = std::min(value[1], 63.0f);
-@@ -8195,11 +8294,11 @@ ScriptValue WebGLRenderingContextBase::GetWebGLIntArrayParameter(
+@@ -8283,11 +8382,11 @@ ScriptValue WebGLRenderingContextBase::GetWebGLIntArrayParameter(
    std::array<GLint, 4> value = {0};
    if (!isContextLost())
      ContextGL()->GetIntegerv(pname, value.data());
@@ -829,7 +829,7 @@ diff --git a/third_party/blink/renderer/modules/webgpu/wgsl_language_features.id
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -3331,7 +3331,15 @@
+@@ -3371,7 +3371,15 @@
        name: "DavidiumExposeWebGL2",
      },
      {
@@ -846,7 +846,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
        name: "DavidiumExposeWebGPU",
      },
      {
-@@ -3400,6 +3408,13 @@
+@@ -3426,6 +3434,13 @@
        // Used by core/geolocation/navigator_geolocation.idl.
        name: "DavidiumExposeGeolocation",
      },

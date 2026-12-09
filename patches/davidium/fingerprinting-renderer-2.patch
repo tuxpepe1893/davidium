@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -4141,6 +4141,23 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
+@@ -4156,6 +4156,23 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
        preferred_color_scheme = ToBlinkPreferredColorScheme(
            effective_page_colors.preferred_color_scheme);
      }
@@ -368,7 +368,7 @@ diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-@@ -111,6 +111,7 @@
+@@ -114,6 +114,7 @@
  #include "third_party/blink/renderer/core/exported/web_settings_impl.h"
  #include "third_party/blink/renderer/core/exported/web_view_impl.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
@@ -376,11 +376,11 @@ diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/th
  #include "third_party/blink/renderer/core/frame/local_frame_metrics_aggregator.h"
  #include "third_party/blink/renderer/core/frame/local_frame_view.h"
  #include "third_party/blink/renderer/core/frame/remote_frame_client.h"
-@@ -5619,8 +5620,17 @@ void WebFrameWidgetImpl::DidUpdateSurfaceAndScreen(
-         screen->UpdateDisplayId(original_screen_infos.current().display_id);
+@@ -5881,7 +5882,15 @@ void WebFrameWidgetImpl::DidUpdateSurfaceAndScreen(
+         screen->UpdateDisplayId(effective_screen_infos.current().display_id);
          CoreInitializer::GetInstance().DidUpdateScreens(
-             *local_frame->GetFrame(), original_screen_infos);
--        if (window_screen_has_changed)
+             *local_frame->GetFrame(), effective_screen_infos);
+-        if (window_screen_has_changed) {
 +        // davidium: the screen properties a page can read are spoofed (see
 +        // LocalFrame::ShouldSpoofWebExposedValues()), so a change of the real
 +        // display (another monitor, resolution or scale factor) must not be
@@ -391,10 +391,8 @@ diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/th
 +        if (window_screen_has_changed &&
 +            !local_frame->GetFrame()->ShouldSpoofWebExposedValues()) {
            screen->DispatchEvent(*Event::Create(event_type_names::kChange));
-+        }
+         }
          if (color_gamut_changed) {
-           local_frame->GetFrame()
-               ->GetDocument()
 diff --git a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
 --- a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
 +++ b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc

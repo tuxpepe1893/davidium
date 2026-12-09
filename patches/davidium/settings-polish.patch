@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3875,6 +3875,64 @@
+@@ -3840,6 +3840,64 @@
        <message name="IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_MULTIPLE_SOURCES_LABEL" desc="Non-interactive label that describes when Chrome's proxy settings are overwritten by multiple sources. This is used in place of the above IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL or IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL labels in cases where both an enterprise policy or extension are applying settings at the same time.">
          Browser proxy settings are controlled by multiple sources
        </message>
@@ -65,12 +65,12 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +        By default Tor picks the exit node at random. Choosing a country limits exit nodes to that country, which can make connections slower and your traffic easier to recognize. If the country has no exit nodes, a random exit is used instead.
 +      </message>
      </if>
-     <if expr="_google_chrome">
-       <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL" desc="Label for the toggle that allows or prevents chrome to download on device GenAI models to local disk.">
+ 
+     <!-- On-device AI Settings Page -->
 diff --git a/chrome/browser/resources/settings/page_visibility.ts b/chrome/browser/resources/settings/page_visibility.ts
 --- a/chrome/browser/resources/settings/page_visibility.ts
 +++ b/chrome/browser/resources/settings/page_visibility.ts
-@@ -44,7 +44,10 @@ export interface PrivacyPageVisibility {
+@@ -46,7 +46,10 @@ export interface PrivacyPageVisibility {
  
  function createPageVisibility(): PageVisibility|undefined {
    if (!loadTimeData.getBoolean('isGuest')) {
@@ -138,7 +138,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
          $i18n{davidiumExitRandom}
        </option>
        ${this.davidiumExitCountries_().map(code => html`
-@@ -129,80 +125,6 @@ export function getHtml(this: SettingsSystemPageElement) {
+@@ -127,82 +123,6 @@ export function getHtml(this: SettingsSystemPageElement) {
    ` : ''}
  </if>
  
@@ -149,17 +149,15 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 -      <div class="flex cr-row-text" ?hidden="${!this.isProxyDefault_}">
 -        $i18n{proxySettingsLabel}
 -      </div>
--      <div class="flex cr-row-text"
--          ?hidden="${!this.proxyPref_?.extensionId}">
+-      <div class="flex cr-row-text" ?hidden="${!this.proxyPref_?.extensionId}">
 -        $i18n{proxySettingsExtensionLabel}
 -      </div>
--      <div class="flex cr-row-text"
--          ?hidden="${!this.isProxyEnforcedByPolicy_}">
+-      <div class="flex cr-row-text" ?hidden="${!this.isProxyEnforcedByPolicy_}">
 -        $i18n{proxySettingsPolicyLabel}
 -      </div>
--      <cr-icon-button class="icon-external"
--          ?hidden="${!this.isProxyDefault_}"
--          aria-label="$i18n{proxySettingsLabel}"></cr-icon-button>
+-      <cr-icon-button class="icon-external" ?hidden="${!this.isProxyDefault_}"
+-          aria-label="$i18n{proxySettingsLabel}">
+-      </cr-icon-button>
 -      ${this.isProxyEnforcedByPolicy_ ? html`
 -        <cr-policy-pref-indicator .pref="${this.proxyPref_}"
 -            icon-aria-label="$i18n{proxySettingsLabel}">
@@ -179,9 +177,9 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 -      <div class="flex cr-row-text proxy-multisource-padding">
 -        $i18n{proxySettingsYourDevice}
 -      </div>
--      <cr-icon-button class="icon-external"
--          ?hidden="${!this.isProxyDefault_}"
--          aria-label="$i18n{proxySettingsLabel}"></cr-icon-button>
+-      <cr-icon-button class="icon-external" ?hidden="${!this.isProxyDefault_}"
+-          aria-label="$i18n{proxySettingsLabel}">
+-      </cr-icon-button>
 -    </div>
 -    ${!this.proxyOverrideRulesPref_?.extensionId ? html`
 -      <div class="cr-row continuation">
@@ -198,8 +196,10 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 -        <extension-controlled-indicator class="flex proxy-multisource-padding"
 -            extension-id="${this.proxyOverrideRulesPref_.extensionId}"
 -            extension-name="${this.proxyOverrideRulesPref_.controlledByName}"
--            ?extension-name-only-in-label="${this.isProxyEnforcedByMultipleSources_}"
--            ?extension-can-be-disabled="${!!this.proxyOverrideRulesPref_.extensionCanBeDisabled}">
+-            ?extension-name-only-in-label="${
+-                this.isProxyEnforcedByMultipleSources_}"
+-            ?extension-can-be-disabled="${
+-                !!this.proxyOverrideRulesPref_.extensionCanBeDisabled}">
 -        </extension-controlled-indicator>
 -      </div>
 -    ` : ''}
@@ -209,8 +209,10 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 -      <extension-controlled-indicator class="flex"
 -          extension-id="${this.proxyPref_.extensionId}"
 -          extension-name="${this.proxyPref_.controlledByName}"
--          ?extension-name-only-in-label="${this.isProxyEnforcedByMultipleSources_}"
--          ?extension-can-be-disabled="${!!this.proxyPref_.extensionCanBeDisabled}"
+-          ?extension-name-only-in-label="${
+-              this.isProxyEnforcedByMultipleSources_}"
+-          ?extension-can-be-disabled="${
+-              !!this.proxyPref_.extensionCanBeDisabled}"
 -          @disable-extension-click="${this.onDisableExtensionClick_}">
 -      </extension-controlled-indicator>
 -    </div>
@@ -312,7 +314,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 -      undefined;
 -  protected accessor proxyOverrideRulesPref_:
 -      chrome.settingsPrivate.PrefObject<ProxyOverrideRule[]>|undefined;
-   protected accessor hardwareAccelerationModeEnabledPref_:
+   private accessor hardwareAccelerationModeEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
    // <if expr="is_win">
 @@ -133,8 +105,6 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
@@ -491,7 +493,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -2827,8 +2827,10 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
+@@ -2855,8 +2855,10 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
    // TODO(crbug.com/349860796): Add a learn-more link for HTTPS-First Mode for
    // the new Settings UI, which can be used by the settings-toggle-button.
  
@@ -504,7 +506,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  #if BUILDFLAG(IS_CHROMEOS)
    html_source->AddBoolean("showSecureDnsSettingLink", link_secure_dns);
    html_source->AddString(
-@@ -4346,9 +4348,39 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4375,9 +4377,39 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"featureNotificationsLabel",
         IDS_SETTINGS_SYSTEM_FEATURE_NOTIFICATIONS_LABEL},
  #endif  // BUILDFLAG(IS_WIN) && BUILDFLAG(GOOGLE_CHROME_BRANDING)

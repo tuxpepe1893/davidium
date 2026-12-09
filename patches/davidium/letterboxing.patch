@@ -48,7 +48,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -167,6 +167,7 @@
+@@ -169,6 +169,7 @@
  #include "chrome/browser/ui/views/frame/contents_container_view.h"
  #include "chrome/browser/ui/views/frame/contents_separator.h"
  #include "chrome/browser/ui/views/frame/contents_web_view.h"
@@ -64,7 +64,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
  #include "chrome/browser/ui/window_sizer/window_sizer.h"
  #include "chrome/browser/ui/zoom/browser_window_zoom_observer.h"
  #include "chrome/browser/user_education/user_education_service.h"
-@@ -1675,6 +1677,9 @@ void BrowserView::Show() {
+@@ -1691,6 +1693,9 @@ void BrowserView::Show() {
      base::PlatformThread::Sleep(features::kViewsUIDelayDuration.Get());
    }
  
@@ -74,7 +74,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    // Guard against destruction by platform event handlers called during Show().
    auto weak_ptr = weak_ptr_factory_.GetWeakPtr();
    browser_widget_->Show();
-@@ -1703,6 +1708,7 @@ void BrowserView::Show() {
+@@ -1719,6 +1724,7 @@ void BrowserView::Show() {
  
  void BrowserView::ShowInactive() {
    if (!browser_widget_->IsVisible()) {
@@ -82,7 +82,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
      browser_widget_->ShowInactive();
    }
  }
-@@ -2193,7 +2199,54 @@ gfx::Rect BrowserView::GetBounds() const {
+@@ -2225,7 +2231,54 @@ gfx::Rect BrowserView::GetBounds() const {
  
  gfx::Size BrowserView::GetContentsSize() const {
    CHECK(initialized_, base::NotFatalUntil::M162);
@@ -138,7 +138,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
  }
  
  void BrowserView::SetContentsSize(const gfx::Size& size) {
-@@ -4088,6 +4141,29 @@ bool BrowserView::GetSavedWindowPlacement(
+@@ -4138,6 +4191,29 @@ bool BrowserView::GetSavedWindowPlacement(
      // - the size of the content area (inner size).
      // We need to use these values to determine the appropriate size and
      // position of the resulting window.
@@ -171,7 +171,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -1043,6 +1043,11 @@ class BrowserView : public BrowserWindow,
+@@ -1052,6 +1052,11 @@ class BrowserView : public BrowserWindow,
    // Called each time the browser window is shown.
    void OnWindowDidShow();
  
@@ -183,7 +183,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/vi
    // Updates the Window Controls Overlay availability in this window.
    void UpdateWindowControlsOverlayAvailable();
  
-@@ -1266,6 +1271,10 @@ class BrowserView : public BrowserWindow,
+@@ -1275,6 +1280,10 @@ class BrowserView : public BrowserWindow,
    // True if we have already been initialized.
    bool initialized_ = false;
  

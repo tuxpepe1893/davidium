@@ -36,7 +36,7 @@ finish-args:
   # sandbox/policy/features.cc, kNetworkServiceSandbox is off by default), so it is not
   # cut off from the loopback port by zypak's nested sandbox.
   - --share=network
-  # Wayland when there is a Wayland compositor, X11 only as a fallback. Chromium 158 picks
+  # Wayland when there is a Wayland compositor, X11 only as a fallback. Chromium 159 picks
   # the platform itself (ui/linux/display_server_utils.cc): when exactly one of the two
   # is reachable it uses that one. --share=ipc is not needed: without it Flatpak sets
   # QT_X11_NO_MITSHM, and Chromium then does not use X11 shared memory

@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1070,6 +1070,7 @@ source_set("core") {
+@@ -1065,6 +1065,7 @@ source_set("core") {
    deps = [
      "//chrome/browser/davidium:crypto_address_matcher",
      "//chrome/browser/davidium:exit_country",

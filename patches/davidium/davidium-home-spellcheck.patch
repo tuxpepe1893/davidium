@@ -61,7 +61,7 @@ diff --git a/chrome/browser/spellchecker/spellcheck_factory.cc b/chrome/browser/
 diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
 --- a/chrome/common/chrome_paths.cc
 +++ b/chrome/common/chrome_paths.cc
-@@ -304,6 +304,21 @@ bool PathProvider(int key, base::FilePath* result) {
+@@ -307,6 +307,21 @@ bool PathProvider(int key, base::FilePath* result) {
  #endif
        break;
      case chrome::DIR_APP_DICTIONARIES:
@@ -83,7 +83,7 @@ diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
  #if !BUILDFLAG(IS_WIN)
        // On most platforms, we can't write into the directory where
        // binaries are stored, so keep dictionaries in the user data dir.
-@@ -320,6 +335,7 @@ bool PathProvider(int key, base::FilePath* result) {
+@@ -323,6 +338,7 @@ bool PathProvider(int key, base::FilePath* result) {
        cur = cur.Append(FILE_PATH_LITERAL("Dictionaries"));
        create_dir = true;
        break;

@@ -2,7 +2,7 @@
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -189,6 +189,7 @@
+@@ -188,6 +188,7 @@
  #include "chrome/browser/buildflags.h"  // nogncheck
  #include "chrome/browser/chrome_content_browser_client.h"  // nogncheck
  #include "chrome/browser/chrome_resource_bundle_helper.h"  // nogncheck
@@ -10,7 +10,7 @@ diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegat
  #include "chrome/browser/defaults.h"  // nogncheck
  #include "chrome/browser/headless/headless_mode_util.h"  // nogncheck
  #include "chrome/browser/lifetime/browser_shutdown.h"  // nogncheck
-@@ -1194,6 +1195,9 @@ void ChromeMainDelegate::SetupTracing() {
+@@ -1210,6 +1211,9 @@ void ChromeMainDelegate::SetupTracing() {
  std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
    crash_reporter::InitializeCrashKeys();
  
@@ -23,7 +23,7 @@ diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegat
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -33,6 +33,7 @@
+@@ -34,6 +34,7 @@
  #include "chrome/browser/after_startup_task_utils.h"
  #include "chrome/browser/browser_features.h"
  #include "chrome/browser/browser_process.h"
@@ -31,7 +31,7 @@ diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_brows
  #include "chrome/browser/browser_process_impl.h"
  #include "chrome/browser/chrome_browser_main_extra_parts.h"
  #include "chrome/browser/component_updater/registration.h"
-@@ -1799,6 +1800,10 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+@@ -1830,6 +1831,10 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
    // running.
    browser_process_->PreMainMessageLoopRun();
  
@@ -42,7 +42,7 @@ diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_brows
  #if BUILDFLAG(IS_WIN)
    // If the command line specifies 'uninstall' then we need to work here
    // unless we detect another chrome browser running.
-@@ -2216,6 +2221,8 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2247,6 +2252,8 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
    // disconnects DBus services in its PostDestroyThreads.
    UpgradeDetector::GetInstance()->Shutdown();
  
@@ -54,7 +54,7 @@ diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_brows
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -58,6 +58,7 @@
+@@ -60,6 +60,7 @@
  #include "build/build_config.h"
  #include "build/config/chromebox_for_meetings/buildflags.h"  // PLATFORM_CFM
  #include "chrome/browser/accessibility/caption_settings_dialog.h"
@@ -62,7 +62,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -3198,6 +3199,8 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3208,6 +3209,8 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
  
      MaybeCopyDisableWebRtcEncryptionSwitch(command_line, browser_command_line,
                                             chrome::GetChannel());
@@ -74,7 +74,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -19,6 +19,7 @@
+@@ -21,6 +21,7 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/about_flags.h"
@@ -82,7 +82,7 @@ diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browse
  #include "chrome/browser/accessibility/accessibility_labels_service.h"
  #include "chrome/browser/accessibility/invert_bubble_prefs.h"
  #include "chrome/browser/accessibility/page_colors_controller.h"
-@@ -1725,6 +1726,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1791,6 +1792,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    browser_shutdown::RegisterPrefs(registry);
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);

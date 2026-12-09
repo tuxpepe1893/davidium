@@ -1082,7 +1082,7 @@ diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/
 diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
 --- a/chrome/browser/ui/startup/BUILD.gn
 +++ b/chrome/browser/ui/startup/BUILD.gn
-@@ -138,6 +138,7 @@ source_set("impl") {
+@@ -139,6 +139,7 @@ source_set("impl") {
      "//chrome/app:generated_resources",
      "//chrome/browser:browser_features",
      "//chrome/browser:browser_process",
@@ -1093,15 +1093,15 @@ diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUIL
 diff --git a/chrome/browser/ui/startup/bad_flags_prompt.cc b/chrome/browser/ui/startup/bad_flags_prompt.cc
 --- a/chrome/browser/ui/startup/bad_flags_prompt.cc
 +++ b/chrome/browser/ui/startup/bad_flags_prompt.cc
-@@ -19,6 +19,7 @@
+@@ -20,6 +20,7 @@
  #include "build/build_config.h"
  #include "cc/base/switches.h"
  #include "chrome/browser/browser_process.h"
 +#include "chrome/browser/davidium/davidium.h"
  #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/confirm_infobar_creation_allowlist.h"
  #include "chrome/browser/infobars/infobar_features.h"
- #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
-@@ -302,7 +303,12 @@ void ShowBadFlagsPrompt(content::WebContents* web_contents) {
+@@ -306,7 +307,12 @@ void ShowBadFlagsPrompt(content::WebContents* web_contents) {
  // for flags which are not available in about:flags.
  #if !BUILDFLAG(IS_ANDROID)
    for (const char* flag : kBadFlags) {

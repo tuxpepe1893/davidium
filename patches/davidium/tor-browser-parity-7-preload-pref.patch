@@ -44,7 +44,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
  #include "components/autofill/core/common/autofill_prefs.h"
  #include "components/content_settings/core/common/pref_names.h"
  #include "components/prefs/pref_service.h"
-@@ -66,6 +67,19 @@ constexpr char kIncognitoSpecific[] = "incognitoSpecific";
+@@ -69,6 +70,19 @@ constexpr char kIncognitoSpecific[] = "incognitoSpecific";
  constexpr char kLevelOfControl[] = "levelOfControl";
  constexpr char kValue[] = "value";
  
@@ -64,7 +64,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
  bool StringToScope(const std::string& s, ChromeSettingScope& scope) {
    scope = extensions::api::types::ParseChromeSettingScope(s);
    return scope != ChromeSettingScope::kNone;
-@@ -104,6 +118,10 @@ void PreferenceEventRouter::OnPrefChanged(PrefService* pref_service,
+@@ -107,6 +121,10 @@ void PreferenceEventRouter::OnPrefChanged(PrefService* pref_service,
        browser_pref, &event_name, &permission);
    CHECK(rv, base::NotFatalUntil::M161);
  
@@ -75,7 +75,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
    base::ListValue args;
    const PrefService::Preference* pref =
        pref_service->FindPreference(browser_pref);
-@@ -315,6 +333,9 @@ ExtensionFunction::ResponseAction GetPreferenceFunction::Run() {
+@@ -318,6 +336,9 @@ ExtensionFunction::ResponseAction GetPreferenceFunction::Run() {
    std::string level_of_control =
        extensions::preference_helpers::GetLevelOfControl(
            profile, extension_id(), browser_pref, incognito);
@@ -85,7 +85,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
  
    base::DictValue result;
    ProduceGetResult(&result, pref->GetValue(), level_of_control, browser_pref,
-@@ -405,6 +426,10 @@ ExtensionFunction::ResponseAction SetPreferenceFunction::Run() {
+@@ -408,6 +429,10 @@ ExtensionFunction::ResponseAction SetPreferenceFunction::Run() {
      return RespondNow(Error(kPermissionErrorMessage, pref_key));
    }
  
@@ -96,7 +96,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
    // As 3PCs are globally blocked in incognito re-allowing them is not
    // supported, so error out.
    if (incognito && browser_pref == prefs::kCookieControlsMode &&
-@@ -497,6 +522,10 @@ ExtensionFunction::ResponseAction ClearPreferenceFunction::Run() {
+@@ -504,6 +529,10 @@ ExtensionFunction::ResponseAction ClearPreferenceFunction::Run() {
      return RespondNow(Error(kPermissionErrorMessage, pref_key));
    }
  
@@ -110,7 +110,7 @@ diff --git a/chrome/browser/extensions/api/preference/preference_api.cc b/chrome
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -3157,6 +3157,16 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+@@ -3260,6 +3260,16 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
    // Please don't delete the following line. It is used by PRESUBMIT.py.
    // END_MIGRATE_OBSOLETE_PROFILE_PREFS
  

@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
 --- a/chrome/browser/net/profile_network_context_service.cc
 +++ b/chrome/browser/net/profile_network_context_service.cc
-@@ -38,7 +38,6 @@
+@@ -37,7 +37,6 @@
  #include "chrome/browser/content_settings/cookie_settings_factory.h"
  #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
  #include "chrome/browser/domain_reliability/service_factory.h"
@@ -10,7 +10,7 @@ diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/brow
  #include "chrome/browser/net/system_network_context_manager.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/signin/signin_util.h"
-@@ -1383,14 +1382,12 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
+@@ -1380,14 +1379,12 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
    // default behavior (in memory storage, default sizes).
    if (!in_memory) {
      PrefService* local_state = g_browser_process->local_state();
@@ -31,7 +31,7 @@ diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/brow
      const int disk_cache_size = local_state->GetInteger(prefs::kDiskCacheSize);
      network_context_params->http_cache_max_size = disk_cache_size;
      if (disk_cache_size > 0) {
-@@ -1401,8 +1398,6 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
+@@ -1398,8 +1395,6 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
      network_context_params->file_paths =
          ::network::mojom::NetworkContextFilePaths::New();
  
@@ -43,7 +43,7 @@ diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/brow
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc
-@@ -459,7 +459,13 @@ void ProfileImpl::RegisterProfilePrefs(
+@@ -449,7 +449,13 @@ void ProfileImpl::RegisterProfilePrefs(
    registry->RegisterBooleanPref(prefs::kPrintPdfAsImageDefault, false);
  #endif
  
@@ -58,7 +58,7 @@ diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/p
    registry->RegisterBooleanPref(prefs::kEnableMediaRouter, true);
  #if !BUILDFLAG(IS_ANDROID)
    registry->RegisterBooleanPref(prefs::kShowCastIconInToolbar, false);
-@@ -1781,8 +1787,14 @@ void ProfileImpl::UpdateIsEphemeralInStorage() {
+@@ -1784,8 +1790,14 @@ void ProfileImpl::UpdateIsEphemeralInStorage() {
    // based on the pref does not make any sense. Whenever the profile is set as
    // non-omitted, it should also update IsEphemeral to respect this pref.
    if (entry && !entry->IsOmitted()) {
@@ -78,7 +78,7 @@ diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/p
 diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
 --- a/chrome/browser/profiles/profile_manager.cc
 +++ b/chrome/browser/profiles/profile_manager.cc
-@@ -358,7 +358,9 @@ bool IsLoggedIn() {
+@@ -359,7 +359,9 @@ bool IsLoggedIn() {
  #endif
  
  bool IsForceEphemeralProfilesEnabled(Profile* profile) {
@@ -89,7 +89,7 @@ diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profile
  }
  
  int GetTotalRefCount(const std::map<ProfileKeepAliveOrigin, int>& keep_alives) {
-@@ -1800,10 +1802,15 @@ void ProfileManager::UnloadProfile(const base::FilePath& profile_dir) {
+@@ -1802,10 +1804,15 @@ void ProfileManager::UnloadProfile(const base::FilePath& profile_dir) {
    // TODO(crbug.com/40756611): This can also fail if an object is holding a lock
    // to a file in the profile directory. This happens flakily, e.g. with the
    // LevelDB for GCMStore. The locked files don't get deleted properly.
@@ -107,7 +107,7 @@ diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profile
        base::BindOnce(&NukeProfileFromDisk, profile_dir, base::OnceClosure()));
  }
  #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
-@@ -2114,6 +2121,10 @@ void ProfileManager::AddProfileToStorage(Profile* profile) {
+@@ -2116,6 +2123,10 @@ void ProfileManager::AddProfileToStorage(Profile* profile) {
        false;
  
    storage.AddProfile(std::move(init_params));

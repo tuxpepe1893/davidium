@@ -2,7 +2,7 @@
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -3353,6 +3353,27 @@ are declared in tools/grit/grit_args.gni.
+@@ -3205,6 +3205,27 @@ are declared in tools/grit/grit_args.gni.
                 desc="For Incognito/Guest mode, text notifying that downloads are visible to others on the device.">
          Anyone using this device can see downloaded files
        </message>
@@ -164,7 +164,7 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
  // Prefix for schemes that apps declare must not be launched by web content.
  // See crbug.com/539667062.
  constexpr std::string_view kLocalOnlySchemePrefix = "local+";
-@@ -178,6 +191,16 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
+@@ -184,6 +197,16 @@ void LaunchUrlWithoutSecurityCheckWithDelegate(
      return;
    }
  
@@ -181,7 +181,7 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
    // |web_contents| is only passed in to find browser context. Do not assume
    // that the external protocol request came from the main frame.
    if (!web_contents)
-@@ -380,6 +403,21 @@ void ExternalProtocolHandler::SetDelegateForTesting(Delegate* delegate) {
+@@ -386,6 +409,21 @@ void ExternalProtocolHandler::SetDelegateForTesting(Delegate* delegate) {
    g_external_protocol_handler_delegate = delegate;
  }
  
@@ -203,7 +203,7 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
  bool ExternalProtocolHandler::MayRememberAllowDecisionsForThisOrigin(
      const url::Origin* initiating_origin) {
    return initiating_origin &&
-@@ -393,6 +431,12 @@ ExternalProtocolHandler::BlockState ExternalProtocolHandler::GetBlockState(
+@@ -399,6 +437,12 @@ ExternalProtocolHandler::BlockState ExternalProtocolHandler::GetBlockState(
      Profile* profile) {
    CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
  
@@ -216,7 +216,7 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
    LogRequestForScheme(scheme);
  
    // If we are being flooded with requests, block the request.
-@@ -660,6 +704,10 @@ void ExternalProtocolHandler::RecordHandleStateMetrics(bool checkbox_selected,
+@@ -666,6 +710,10 @@ void ExternalProtocolHandler::RecordHandleStateMetrics(bool checkbox_selected,
  
  // static
  void ExternalProtocolHandler::RegisterPrefs(PrefRegistrySimple* registry) {
@@ -431,7 +431,7 @@ diff --git a/chrome/browser/media/router/discovery/access_code/access_code_cast_
 diff --git a/chrome/browser/media/router/media_router_feature.cc b/chrome/browser/media/router/media_router_feature.cc
 --- a/chrome/browser/media/router/media_router_feature.cc
 +++ b/chrome/browser/media/router/media_router_feature.cc
-@@ -98,13 +98,37 @@ bool IsValidMirroringPlayoutDelayMs(int delay_ms) {
+@@ -91,13 +91,37 @@ bool IsValidMirroringPlayoutDelayMs(int delay_ms) {
  }
  #endif  // !BUILDFLAG(IS_ANDROID) ||
          // BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
@@ -557,7 +557,7 @@ diff --git a/chrome/browser/media/router/mojo/media_router_debugger_impl_unittes
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc
-@@ -466,7 +466,9 @@ void ProfileImpl::RegisterProfilePrefs(
+@@ -456,7 +456,9 @@ void ProfileImpl::RegisterProfilePrefs(
    // DeleteProfileHelper::CleanUpEphemeralProfiles). The default is true and
    // the places that read the value ignore it, so a policy cannot turn it off.
    registry->RegisterBooleanPref(prefs::kForceEphemeralProfiles, true);
@@ -678,7 +678,7 @@ diff --git a/chrome/browser/resources/downloads/manager.ts b/chrome/browser/reso
 diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
 --- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
 +++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
-@@ -408,7 +408,17 @@ void PrefsTabHelper::RegisterProfilePrefs(
+@@ -421,7 +421,17 @@ void PrefsTabHelper::RegisterProfilePrefs(
    registry->RegisterBooleanPref(
        prefs::kEnableReferrers,
        !base::FeatureList::IsEnabled(features::kNoReferrers));
@@ -922,7 +922,7 @@ diff --git a/chrome/browser/ui/webui/downloads/downloads_ui.cc b/chrome/browser/
 +#include "chrome/browser/download/download_tor_warning.h"
  #include "chrome/browser/enterprise/connectors/connectors_service.h"
  #include "chrome/browser/profiles/profile.h"
- #include "chrome/browser/safe_browsing/advanced_protection_status_manager.h"
+ #include "chrome/browser/safe_browsing/advanced_protection/advanced_protection_status_manager.h"
 @@ -195,6 +196,13 @@ content::WebUIDataSource* CreateAndAddDownloadsUIHTMLSource(Profile* profile) {
        // Format string for showing the "source" of the downloaded file as the
        // initiator origin of the download request.
@@ -955,7 +955,7 @@ diff --git a/chrome/browser/ui/webui/downloads/downloads_ui.cc b/chrome/browser/
 diff --git a/pdf/pdf_view_web_plugin.cc b/pdf/pdf_view_web_plugin.cc
 --- a/pdf/pdf_view_web_plugin.cc
 +++ b/pdf/pdf_view_web_plugin.cc
-@@ -590,6 +590,15 @@ bool PdfViewWebPlugin::InitializeCommon() {
+@@ -573,6 +573,15 @@ bool PdfViewWebPlugin::InitializeCommon() {
                                            base::debug::CrashKeySize::Size256);
    base::debug::SetCrashKeyString(subresource_url, params->original_url);
  

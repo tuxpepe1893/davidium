@@ -2,7 +2,7 @@
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
-@@ -228,7 +228,21 @@ bool IsAudioCodecProprietary(AudioCodec codec) {
+@@ -229,7 +229,21 @@ bool IsAudioCodecProprietary(AudioCodec codec) {
  }
  #endif  // !BUILDFLAG(USE_PROPRIETARY_CODECS)
  
@@ -24,7 +24,7 @@ diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
    if (!IsColorSpaceSupported(type.color_space)) {
      return false;
    }
-@@ -558,8 +572,10 @@ bool IsEncoderOptionalVideoType(const media::VideoType& type) {
+@@ -588,8 +602,10 @@ bool IsEncoderOptionalVideoType(const media::VideoType& type) {
    }
    switch (type.codec) {
      case media::VideoCodec::kHEVC:
@@ -40,7 +40,7 @@ diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
 diff --git a/media/base/supported_types_unittest.cc b/media/base/supported_types_unittest.cc
 --- a/media/base/supported_types_unittest.cc
 +++ b/media/base/supported_types_unittest.cc
-@@ -60,16 +60,11 @@ TEST(SupportedTypesTest, IsDecoderSupportedVideoTypeBasics) {
+@@ -61,16 +61,11 @@ TEST(SupportedTypesTest, IsDecoderSupportedVideoTypeBasics) {
                                              VIDEO_CODEC_PROFILE_UNKNOWN,
                                              kUnspecifiedLevel, kColorSpace}));
  
@@ -59,7 +59,7 @@ diff --git a/media/base/supported_types_unittest.cc b/media/base/supported_types
  }
  
  #if defined(ENABLE_LIBVPX)
-@@ -472,8 +467,9 @@ TEST(SupportedTypesTest, IsEncoderOptionalVideoType) {
+@@ -518,8 +513,9 @@ TEST(SupportedTypesTest, IsEncoderOptionalVideoType) {
        IsEncoderOptionalVideoType({VideoCodec::kAV1, AV1PROFILE_PROFILE_MAIN}),
        !BUILDFLAG(ENABLE_LIBAOM));
  
@@ -71,7 +71,7 @@ diff --git a/media/base/supported_types_unittest.cc b/media/base/supported_types
  
    EXPECT_EQ(IsEncoderOptionalVideoType({VideoCodec::kVP9, VP9PROFILE_PROFILE0}),
              !BUILDFLAG(ENABLE_LIBVPX));
-@@ -683,7 +679,8 @@ TEST(SupportedTypesTest, ColorSpaceSupport_H264_BypassesColorSpaceCheck) {
+@@ -729,7 +725,8 @@ TEST(SupportedTypesTest, ColorSpaceSupport_H264_BypassesColorSpaceCheck) {
  
  // HEVC calls IsColorSpaceSupported() when HEVC decoding is unconditionally
  // enabled, so it rejects invalid color spaces unlike H264.
@@ -81,7 +81,7 @@ diff --git a/media/base/supported_types_unittest.cc b/media/base/supported_types
      !BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
  TEST(SupportedTypesTest, ColorSpaceSupport_UnusualButValid_HEVC) {
    constexpr int kLevel = 0;
-@@ -1049,7 +1046,8 @@ TEST(SupportedTypesTest, HdrMetadata_UnspecifiedTransfer) {
+@@ -1095,7 +1092,8 @@ TEST(SupportedTypesTest, HdrMetadata_UnspecifiedTransfer) {
                         gfx::ColorSpace::RangeID::LIMITED)}));
  }
  

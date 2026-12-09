@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3875,7 +3875,12 @@
+@@ -3840,7 +3840,12 @@
        <message name="IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_MULTIPLE_SOURCES_LABEL" desc="Non-interactive label that describes when Chrome's proxy settings are overwritten by multiple sources. This is used in place of the above IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL or IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL labels in cases where both an enterprise policy or extension are applying settings at the same time.">
          Browser proxy settings are controlled by multiple sources
        </message>
@@ -16,7 +16,7 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
        <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_LABEL" desc="Label for the drop-down that selects the security level (Standard, Safer or Safest).">
          Security level
        </message>
-@@ -3889,13 +3894,13 @@
+@@ -3854,13 +3859,13 @@
          Safest
        </message>
        <message name="IDS_SETTINGS_DAVIDIUM_SECURITY_LEVEL_STANDARD_DESC" desc="Explains what the Standard security level does.">

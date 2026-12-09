@@ -43,7 +43,7 @@ diff --git a/chrome/browser/history/history_service_factory.cc b/chrome/browser/
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc
-@@ -413,6 +413,10 @@ std::unique_ptr<Profile> Profile::CreateProfile(const base::FilePath& path,
+@@ -403,6 +403,10 @@ std::unique_ptr<Profile> Profile::CreateProfile(const base::FilePath& path,
  void ProfileImpl::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, false);
@@ -54,7 +54,7 @@ diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/p
    registry->RegisterBooleanPref(prefs::kAllowDeletingBrowserHistory, true);
    registry->RegisterBooleanPref(policy::policy_prefs::kForceGoogleSafeSearch,
                                  false);
-@@ -1266,6 +1270,17 @@ void ProfileImpl::OnPrefsLoaded(CreateMode create_mode, bool success) {
+@@ -1268,6 +1272,17 @@ void ProfileImpl::OnPrefsLoaded(CreateMode create_mode, bool success) {
      return;
    }
  

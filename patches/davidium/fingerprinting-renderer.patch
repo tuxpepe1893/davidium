@@ -348,7 +348,7 @@ diff --git a/third_party/blink/renderer/core/css/media_values_dynamic.h b/third_
 diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
 --- a/third_party/blink/renderer/core/frame/local_dom_window.cc
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
-@@ -1705,6 +1705,13 @@ int LocalDOMWindow::outerHeight() const {
+@@ -1704,6 +1704,13 @@ int LocalDOMWindow::outerHeight() const {
      return innerHeight();
    }
  
@@ -362,7 +362,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_p
    Page* page = frame->GetPage();
    if (!page) {
      return 0;
-@@ -1737,6 +1744,11 @@ int LocalDOMWindow::outerWidth() const {
+@@ -1736,6 +1743,11 @@ int LocalDOMWindow::outerWidth() const {
      return innerWidth();
    }
  
@@ -374,7 +374,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_p
    Page* page = frame->GetPage();
    if (!page) {
      return 0;
-@@ -1813,6 +1825,13 @@ int LocalDOMWindow::screenX() const {
+@@ -1812,6 +1824,13 @@ int LocalDOMWindow::screenX() const {
      return 0;
    }
  
@@ -388,7 +388,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_p
    Page* page = frame->GetPage();
    if (!page) {
      return 0;
-@@ -1838,6 +1857,11 @@ int LocalDOMWindow::screenY() const {
+@@ -1837,6 +1856,11 @@ int LocalDOMWindow::screenY() const {
      return 0;
    }
  
@@ -400,7 +400,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_p
    Page* page = frame->GetPage();
    if (!page) {
      return 0;
-@@ -1964,7 +1988,11 @@ double LocalDOMWindow::devicePixelRatio() const {
+@@ -1963,7 +1987,11 @@ double LocalDOMWindow::devicePixelRatio() const {
      return 0.0;
    }
  
@@ -442,7 +442,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_frame.cc b/third_party/
  #include "ui/gfx/geometry/transform.h"
  
  #if BUILDFLAG(IS_MAC)
-@@ -1944,6 +1948,87 @@ double LocalFrame::DevicePixelRatio() const {
+@@ -1938,6 +1942,87 @@ double LocalFrame::DevicePixelRatio() const {
    return ratio;
  }
  
@@ -533,7 +533,7 @@ diff --git a/third_party/blink/renderer/core/frame/local_frame.cc b/third_party/
 diff --git a/third_party/blink/renderer/core/frame/local_frame.h b/third_party/blink/renderer/core/frame/local_frame.h
 --- a/third_party/blink/renderer/core/frame/local_frame.h
 +++ b/third_party/blink/renderer/core/frame/local_frame.h
-@@ -457,6 +457,21 @@ class CORE_EXPORT LocalFrame final
+@@ -465,6 +465,21 @@ class CORE_EXPORT LocalFrame final
  
    double DevicePixelRatio() const;
  
@@ -645,17 +645,11 @@ diff --git a/third_party/blink/renderer/core/frame/navigator_id.cc b/third_party
 diff --git a/third_party/blink/renderer/core/frame/navigator_language.cc b/third_party/blink/renderer/core/frame/navigator_language.cc
 --- a/third_party/blink/renderer/core/frame/navigator_language.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_language.cc
-@@ -81,13 +81,16 @@ void NavigatorLanguage::EnsureUpdatedLanguage() {
+@@ -76,7 +76,16 @@ void NavigatorLanguage::EnsureUpdatedLanguage() {
    }
  
    if (languages_dirty_) {
 -    languages_ = ParseAndSanitize(GetAcceptLanguages());
--    // Reduce the Accept-Language if the feature flag ReduceAcceptLanguage is
--    // enabled.
--    if (base::FeatureList::IsEnabled(
--            network::features::kReduceAcceptLanguage)) {
--      languages_ = Vector<String>({languages_.front()});
--    }
 +    // davidium: every user reports the same languages, whatever the browser
 +    // language setting. Tor Browser (en-US build) reports
 +    // navigator.language "en-US" and navigator.languages ["en-US", "en"]:

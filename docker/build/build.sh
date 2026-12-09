@@ -401,8 +401,8 @@ TSC_SHA256=848c8198d586273d0cd6f21c66d52510c27bdecd03954d9acc5a0c95894a0a71
 
 # libclang with Python bindings, used by V8's code generators
 # (third_party/llvm-libclang in DEPS).
-LIBCLANG_OBJECT='Linux_x64/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz'
-LIBCLANG_SHA256=505dfa0b8c6c7abb332437c83e1ba169595e53aa8eef8f0aa1ea7adce4576835
+LIBCLANG_OBJECT='Linux_x64/rust-libclang-96a18bf5ffa2b24f9cf3d1c731a9eb121c1acad9-4-llvmorg-24-init-17044-gc3223914.tar.xz'
+LIBCLANG_SHA256=a111564c0a12e67af48bfb093377671cc453a8d6a4308fc4822a37b44556c51a
 
 # esbuild comes from the version in devtools-frontend's package.json. This is only used if
 # that cannot be read, and devutils/check_build_pins.py checks it against the package.json.

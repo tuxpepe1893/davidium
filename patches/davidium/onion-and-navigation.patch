@@ -10,7 +10,7 @@ diff --git a/chrome/browser/ssl/https_upgrades_interceptor.cc b/chrome/browser/s
  #include "net/base/url_util.h"
  #include "net/http/http_status_code.h"
  #include "net/http/http_util.h"
-@@ -318,6 +319,23 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
+@@ -364,6 +365,23 @@ void HttpsUpgradesInterceptor::MaybeCreateLoader(
      return;
    }
  
@@ -255,7 +255,7 @@ diff --git a/net/url_request/url_request_job.cc b/net/url_request/url_request_jo
  #include "net/cert/x509_certificate.h"
  #include "net/cookies/cookie_setting_override.h"
  #include "net/cookies/cookie_util.h"
-@@ -317,6 +318,28 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
+@@ -318,6 +319,28 @@ GURL URLRequestJob::ComputeReferrerForPolicy(
      const GURL& original_referrer,
      const GURL& destination,
      bool* same_origin_out_for_metrics) {
@@ -338,7 +338,7 @@ diff --git a/net/url_request/url_request_job_unittest.cc b/net/url_request/url_r
 diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_request_unittest.cc
 --- a/net/url_request/url_request_unittest.cc
 +++ b/net/url_request/url_request_unittest.cc
-@@ -813,6 +813,41 @@ TEST_F(URLRequestTest, InvalidReferrerTest) {
+@@ -814,6 +814,41 @@ TEST_F(URLRequestTest, InvalidReferrerTest) {
    EXPECT_TRUE(d.request_failed());
  }
  
@@ -383,7 +383,7 @@ diff --git a/net/url_request/url_request_unittest.cc b/net/url_request/url_reque
 diff --git a/third_party/blink/renderer/platform/weborigin/security_policy.cc b/third_party/blink/renderer/platform/weborigin/security_policy.cc
 --- a/third_party/blink/renderer/platform/weborigin/security_policy.cc
 +++ b/third_party/blink/renderer/platform/weborigin/security_policy.cc
-@@ -114,6 +114,18 @@ Referrer SecurityPolicy::GenerateReferrer(
+@@ -113,6 +113,18 @@ Referrer SecurityPolicy::GenerateReferrer(
    if (!referrer_url.IsValid())
      return Referrer(Referrer::NoReferrer(), referrer_policy_no_default);
  

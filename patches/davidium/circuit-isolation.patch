@@ -55,19 +55,19 @@ diff --git a/chrome/browser/davidium/circuit_isolation.cc b/chrome/browser/david
 diff --git a/net/BUILD.gn b/net/BUILD.gn
 --- a/net/BUILD.gn
 +++ b/net/BUILD.gn
-@@ -1035,6 +1035,8 @@ component("net") {
+@@ -1033,6 +1033,8 @@ component("net") {
      "socket/datagram_client_socket.h",
      "socket/datagram_server_socket.h",
      "socket/datagram_socket.h",
 +    "socket/davidium_socks_auth.cc",
 +    "socket/davidium_socks_auth.h",
+     "socket/delayed_client_socket_factory.cc",
+     "socket/delayed_client_socket_factory.h",
      "socket/delayed_datagram_socket.cc",
-     "socket/delayed_datagram_socket.h",
-     "socket/delayed_socket_config.h",
 diff --git a/net/base/features.cc b/net/base/features.cc
 --- a/net/base/features.cc
 +++ b/net/base/features.cc
-@@ -224,8 +224,12 @@ BASE_FEATURE(kSplitCacheByNetworkIsolationKey,
+@@ -235,8 +235,12 @@ BASE_FEATURE(kSplitCacheByNetworkIsolationKey,
  BASE_FEATURE(kSplitCodeCacheByNetworkIsolationKey,
               base::FEATURE_DISABLED_BY_DEFAULT);
  
@@ -753,7 +753,7 @@ diff --git a/net/socket/socks_connect_job.cc b/net/socket/socks_connect_job.cc
 diff --git a/net/spdy/spdy_session_pool.cc b/net/spdy/spdy_session_pool.cc
 --- a/net/spdy/spdy_session_pool.cc
 +++ b/net/spdy/spdy_session_pool.cc
-@@ -439,6 +439,22 @@ void SpdySessionPool::MakeCurrentSessionsGoingAway(Error error) {
+@@ -519,6 +519,22 @@ void SpdySessionPool::MakeCurrentSessionsGoingAway(Error error) {
    }
  }
  
@@ -779,15 +779,15 @@ diff --git a/net/spdy/spdy_session_pool.cc b/net/spdy/spdy_session_pool.cc
 diff --git a/net/spdy/spdy_session_pool.h b/net/spdy/spdy_session_pool.h
 --- a/net/spdy/spdy_session_pool.h
 +++ b/net/spdy/spdy_session_pool.h
-@@ -16,6 +16,7 @@
- #include <vector>
+@@ -17,6 +17,7 @@
  
+ #include "base/containers/flat_set.h"
  #include "base/containers/span.h"
 +#include "base/functional/function_ref.h"
  #include "base/memory/raw_ptr.h"
  #include "base/memory/weak_ptr.h"
  #include "base/types/expected.h"
-@@ -333,6 +334,13 @@ class NET_EXPORT SpdySessionPool
+@@ -334,6 +335,13 @@ class NET_EXPORT SpdySessionPool
    // Mark all current sessions as going away.
    void MakeCurrentSessionsGoingAway(Error error);
  
@@ -804,17 +804,18 @@ diff --git a/net/spdy/spdy_session_pool.h b/net/spdy/spdy_session_pool.h
 diff --git a/services/network/network_context.cc b/services/network/network_context.cc
 --- a/services/network/network_context.cc
 +++ b/services/network/network_context.cc
-@@ -110,6 +110,9 @@
- #include "net/proxy_resolution/configured_proxy_resolution_service.h"
+@@ -116,7 +116,10 @@
  #include "net/proxy_resolution/proxy_config.h"
  #include "net/shared_dictionary/shared_dictionary_isolation_key.h"
+ #include "net/shared_dictionary/shared_dictionary_network_transaction_factory.h"
 +#include "net/socket/davidium_socks_auth.h"
+ #include "net/socket/delayed_client_socket_factory.h"
 +#include "net/spdy/spdy_session_key.h"
 +#include "net/spdy/spdy_session_pool.h"
  #include "net/ssl/ech_mode_getter.h"
  #include "net/ssl/ssl_config_service.h"
  #include "net/storage_access_api/status.h"
-@@ -1982,6 +1985,37 @@ void NetworkContext::CloseIdleConnections(
+@@ -2129,6 +2132,37 @@ void NetworkContext::CloseIdleConnections(
    std::move(callback).Run();
  }
  
@@ -855,7 +856,7 @@ diff --git a/services/network/network_context.cc b/services/network/network_cont
 diff --git a/services/network/network_context.h b/services/network/network_context.h
 --- a/services/network/network_context.h
 +++ b/services/network/network_context.h
-@@ -356,6 +356,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+@@ -363,6 +363,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
                                ClearDomainReliabilityCallback callback) override;
    void CloseAllConnections(CloseAllConnectionsCallback callback) override;
    void CloseIdleConnections(CloseIdleConnectionsCallback callback) override;
@@ -867,7 +868,7 @@ diff --git a/services/network/network_context.h b/services/network/network_conte
 diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
 --- a/services/network/public/mojom/network_context.mojom
 +++ b/services/network/public/mojom/network_context.mojom
-@@ -1444,6 +1444,20 @@ interface NetworkContext {
+@@ -1440,6 +1440,20 @@ interface NetworkContext {
    // this context.
    CloseIdleConnections() => ();
  

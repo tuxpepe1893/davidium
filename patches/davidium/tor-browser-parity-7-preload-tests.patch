@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/offline_pages/background_loader_offliner_unittest.cc b/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
 --- a/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
 +++ b/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
-@@ -290,6 +290,9 @@ class BackgroundLoaderOfflinerTest : public testing::Test {
+@@ -291,6 +291,9 @@ class BackgroundLoaderOfflinerTest : public testing::Test {
    void OnCancel(const SavePageRequest& request);
    void OnCanDownload(bool allowed);
    content::BrowserTaskEnvironment task_environment_;
@@ -12,7 +12,7 @@ diff --git a/chrome/browser/offline_pages/background_loader_offliner_unittest.cc
    content::RenderViewHostTestEnabler rvhte_;
    TestingProfile profile_;
    std::unique_ptr<OfflinerPolicy> policy_;
-@@ -332,6 +335,11 @@ void BackgroundLoaderOfflinerTest::SetUp() {
+@@ -333,6 +336,11 @@ void BackgroundLoaderOfflinerTest::SetUp() {
    std::unique_ptr<TestLoadTerminationListener> listener =
        std::make_unique<TestLoadTerminationListener>();
    load_termination_listener_ = listener.get();
@@ -121,7 +121,7 @@ diff --git a/chrome/browser/preloading/prerender/omnibox_prerender_browsertest.c
 diff --git a/chrome/browser/preloading/prerender/prerender_browsertest.cc b/chrome/browser/preloading/prerender/prerender_browsertest.cc
 --- a/chrome/browser/preloading/prerender/prerender_browsertest.cc
 +++ b/chrome/browser/preloading/prerender/prerender_browsertest.cc
-@@ -125,6 +125,9 @@ class PrerenderBrowserTest : public PlatformBrowserTest {
+@@ -130,6 +130,9 @@ class PrerenderBrowserTest : public PlatformBrowserTest {
                                          bool should_be_activated);
  
   private:

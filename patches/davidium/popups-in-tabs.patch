@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -508,6 +508,7 @@ if (!is_android) {
+@@ -492,6 +492,7 @@ if (!is_android) {
        "//base",
        "//chrome/browser/apps/app_service",
        "//chrome/browser/contextual_tasks:tab_restore",
@@ -71,7 +71,7 @@ diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser
 diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
 --- a/chrome/browser/ui/browser_tabstrip.cc
 +++ b/chrome/browser/ui/browser_tabstrip.cc
-@@ -123,6 +123,13 @@ content::WebContents* AddWebContents(
+@@ -124,6 +124,13 @@ content::WebContents* AddWebContents(
    params.user_gesture = true;
    params.original_user_gesture = user_gesture;
  
@@ -88,7 +88,7 @@ diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_t
 diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -1238,6 +1238,72 @@ base::WeakPtr<content::NavigationHandle> ShowTabModalPopup(
+@@ -1291,6 +1291,72 @@ base::WeakPtr<content::NavigationHandle> ShowTabModalPopup(
  
  }  // namespace internal
  
@@ -164,7 +164,7 @@ diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/u
 diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
 --- a/chrome/browser/ui/navigator/browser_navigator_params.h
 +++ b/chrome/browser/ui/navigator/browser_navigator_params.h
-@@ -394,4 +394,19 @@ struct NavigateParams {
+@@ -395,4 +395,19 @@ struct NavigateParams {
    NavigateParams();
  };
  

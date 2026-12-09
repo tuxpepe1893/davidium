@@ -2,7 +2,7 @@
 diff --git a/content/browser/loader/navigation_early_hints_browsertest.cc b/content/browser/loader/navigation_early_hints_browsertest.cc
 --- a/content/browser/loader/navigation_early_hints_browsertest.cc
 +++ b/content/browser/loader/navigation_early_hints_browsertest.cc
-@@ -810,7 +810,8 @@ IN_PROC_BROWSER_TEST_F(NavigationEarlyHintsTest, SimplePreconnect) {
+@@ -811,7 +811,8 @@ IN_PROC_BROWSER_TEST_F(NavigationEarlyHintsTest, SimplePreconnect) {
        shell(), net::QuicSimpleTestServer::GetFileURL(kPageWithPreconnect)));
    ASSERT_TRUE(WaitForLoadStop(shell()->web_contents()));
  
@@ -12,7 +12,7 @@ diff --git a/content/browser/loader/navigation_early_hints_browsertest.cc b/cont
    EXPECT_TRUE(
        GetEarlyHintsManager(static_cast<RenderFrameHostImpl*>(
                                 shell()->web_contents()->GetPrimaryMainFrame()))
-@@ -1152,8 +1153,9 @@ IN_PROC_BROWSER_TEST_F(NavigationEarlyHintsConnectionAllowlistTest,
+@@ -1187,8 +1188,9 @@ IN_PROC_BROWSER_TEST_F(NavigationEarlyHintsConnectionAllowlistTest,
    EXPECT_NE(GetEarlyHintsManager(rfh), nullptr);
    EXPECT_TRUE(GetEarlyHintsManager(rfh)->WasResourceHintsReceived());
  
@@ -55,7 +55,7 @@ diff --git a/content/browser/loader/navigation_early_hints_manager.cc b/content/
 diff --git a/content/browser/loader/navigation_early_hints_manager_unittest.cc b/content/browser/loader/navigation_early_hints_manager_unittest.cc
 --- a/content/browser/loader/navigation_early_hints_manager_unittest.cc
 +++ b/content/browser/loader/navigation_early_hints_manager_unittest.cc
-@@ -304,12 +304,10 @@ TEST_F(NavigationEarlyHintsManagerTest, SinglePreconnect) {
+@@ -335,12 +335,10 @@ TEST_F(NavigationEarlyHintsManagerTest, SinglePreconnect) {
    early_hints_manager().HandleEarlyHints(std::move(hints),
                                           CreateNavigationResourceRequest());
  
@@ -72,7 +72,7 @@ diff --git a/content/browser/loader/navigation_early_hints_manager_unittest.cc b
  }
  
  TEST_F(NavigationEarlyHintsManagerTest, MultiplePreconnects) {
-@@ -350,21 +348,8 @@ TEST_F(NavigationEarlyHintsManagerTest, MultiplePreconnects) {
+@@ -381,21 +379,8 @@ TEST_F(NavigationEarlyHintsManagerTest, MultiplePreconnects) {
    early_hints_manager().HandleEarlyHints(std::move(hints),
                                           CreateNavigationResourceRequest());
  

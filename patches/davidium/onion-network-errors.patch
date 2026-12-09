@@ -239,7 +239,7 @@ diff --git a/net/base/net_error_list.h b/net/base/net_error_list.h
  
  // LINT.IfChange
  
-@@ -1158,6 +1159,41 @@ NET_ERROR(BLOB_REFERENCED_BLOB_BROKEN, -905)
+@@ -1157,6 +1158,41 @@ NET_ERROR(BLOB_REFERENCED_BLOB_BROKEN, -905)
  // renderer trying to create the blob.
  NET_ERROR(BLOB_REFERENCED_FILE_UNAVAILABLE, -906)
  
@@ -284,9 +284,9 @@ diff --git a/net/base/net_error_list.h b/net/base/net_error_list.h
 diff --git a/net/http/proxy_fallback.cc b/net/http/proxy_fallback.cc
 --- a/net/http/proxy_fallback.cc
 +++ b/net/http/proxy_fallback.cc
-@@ -109,6 +109,21 @@ NET_EXPORT bool CanFalloverToNextProxy(const ProxyChain& proxy_chain,
-       // for details.
-       return proxy_chain.is_for_ip_protection();
+@@ -93,6 +93,21 @@ NET_EXPORT bool CanFalloverToNextProxy(const ProxyChain& proxy_chain,
+       // https://crbug.com/680837 for details.
+       return false;
  
 +    // davidium: Tor onion service errors (SOCKS5 replies 0xF0-0xF7, see
 +    // net/socket/socks5_client_socket.cc). They describe the onion service, not

@@ -602,7 +602,7 @@ diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orient
 diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/third_party/blink/renderer/modules/webaudio/audio_context.cc
 --- a/third_party/blink/renderer/modules/webaudio/audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/audio_context.cc
-@@ -90,6 +90,20 @@ constexpr double kOutputLatencyQuatizingFactor = 0.008;
+@@ -91,6 +91,20 @@ constexpr double kOutputLatencyQuatizingFactor = 0.008;
  // 1ms precision.
  constexpr double kOutputLatencyMaxPrecisionFactor = 0.001;
  
@@ -623,7 +623,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/thir
  // The threshold of continuous silence (in seconds) before the audio
  // context is considered silent and the audibility change is reported.
  constexpr double kSilenceThresholdSeconds = 2.0;
-@@ -460,6 +474,14 @@ AudioContext* AudioContext::Create(ExecutionContext* context,
+@@ -464,6 +478,14 @@ AudioContext* AudioContext::Create(ExecutionContext* context,
    std::optional<float> sample_rate;
    if (context_options->hasSampleRate()) {
      sample_rate = context_options->sampleRate();
@@ -638,7 +638,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/thir
    }
  
    std::optional<uint32_t> render_quantum_frames = 128;
-@@ -1029,6 +1051,20 @@ AudioTimestamp* AudioContext::getOutputTimestamp(
+@@ -1118,6 +1140,20 @@ AudioTimestamp* AudioContext::getOutputTimestamp(
    WindowPerformance* performance = DOMWindowPerformance::performance(*window);
    DCHECK(performance);
  
@@ -659,7 +659,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/thir
    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
    double performance_time = performance->MonotonicTimeToDOMHighResTimeStamp(
        base::TimeTicks() + base::Seconds(output_position_.timestamp));
-@@ -1334,6 +1370,10 @@ double AudioContext::baseLatency() const {
+@@ -1415,6 +1451,10 @@ double AudioContext::baseLatency() const {
    DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
    DCHECK(destinationNode());
  
@@ -670,7 +670,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/thir
    return base_latency_;
  }
  
-@@ -1341,6 +1381,10 @@ double AudioContext::outputLatency() const {
+@@ -1422,6 +1462,10 @@ double AudioContext::outputLatency() const {
    DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
    DCHECK(destinationNode());
  
@@ -712,7 +712,7 @@ diff --git a/third_party/blink/renderer/modules/webaudio/audio_destination_node.
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -1065,9 +1065,13 @@
+@@ -1089,9 +1089,13 @@
        // Enables the <camera> and <microphone> HTML elements, allowing sites to
        // embed camera and microphone permission request controls directly in the page.
        // https://chromestatus.com/feature/5153829504024576
@@ -726,9 +726,9 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "Canvas2dCanvasFilter",
-@@ -3364,6 +3368,64 @@
-       // events.
-       name: "DavidiumExposeSensors",
+@@ -3390,6 +3394,64 @@
+       // Idle Detection API is not exposed by Firefox or Tor Browser.
+       name: "DavidiumExposeIdleDetection",
      },
 +    {
 +      // Tor Browser 001-base-profile.js: media.peerconnection.enabled=false.
@@ -789,9 +789,9 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 +      name: "DavidiumExposeCSSPaintAPI",
 +    },
      {
-       name: "Fledge",
-       public: true,
-@@ -3634,9 +3696,12 @@
+       // Tor Browser RFPTargets.inc Gamepad: no gamepads are reported.
+       name: "DavidiumExposeGamepad",
+@@ -3648,9 +3710,12 @@
      },
      {
        // Tracking bug for the implementation: https://crbug.com/430204832
@@ -804,7 +804,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        // A feature flag that controls whether the geometry mapper singular
-@@ -3734,7 +3799,18 @@
+@@ -3748,7 +3813,18 @@
        status: "experimental",
      },
      {
@@ -823,7 +823,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "GraphemeClusterBoundsCheck",
-@@ -5783,8 +5859,12 @@
+@@ -5851,8 +5927,12 @@
        status: "stable",
      },
      {
@@ -836,7 +836,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "RTCRtpTransport",
-@@ -7284,9 +7364,13 @@
+@@ -7385,9 +7465,13 @@
        status: "experimental",
      },
      {

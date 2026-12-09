@@ -2,7 +2,7 @@
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -3938,6 +3938,94 @@
+@@ -3903,6 +3903,94 @@
        <message name="IDS_SETTINGS_DAVIDIUM_EXIT_DESC" desc="Explains the exit node country drop-down.">
          By default Tor picks the exit node at random. Choosing a country limits exit nodes to that country, which can make connections slower and your traffic easier to recognize. If the country has no exit nodes, a random exit is used instead.
        </message>
@@ -95,12 +95,12 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 +        Enter port numbers from 1 to 65535, separated by commas.
 +      </message>
      </if>
-     <if expr="_google_chrome">
-       <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL" desc="Label for the toggle that allows or prevents chrome to download on device GenAI models to local disk.">
+ 
+     <!-- On-device AI Settings Page -->
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1059,6 +1059,8 @@ source_set("core") {
+@@ -1054,6 +1054,8 @@ source_set("core") {
  
    deps = [
      "//chrome/browser/davidium:exit_country",
@@ -2572,7 +2572,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +  ` : ''}
    <div class="hr"></div>
  <if expr="not is_macosx">
-   <settings-toggle-button
+   <settings-toggle-button pref-key="background_mode.enabled"
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
@@ -2626,7 +2626,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  protected accessor davidiumConnectionBusy_: boolean = false;
    private davidiumRefreshTimer_: number|null = null;
  
-   protected accessor hardwareAccelerationModeEnabledPref_:
+   private accessor hardwareAccelerationModeEnabledPref_:
 @@ -101,6 +117,10 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      super.connectedCallback();
  
@@ -2946,7 +2946,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -194,6 +194,8 @@ source_set("impl") {
+@@ -207,6 +207,8 @@ source_set("impl") {
      "//chrome/app/vector_icons",
      "//chrome/browser:browser_features",
      "//chrome/browser:browser_process",
@@ -2958,7 +2958,7 @@ diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -4372,6 +4372,35 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+@@ -4401,6 +4401,35 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
        {"davidiumExitLabel", IDS_SETTINGS_DAVIDIUM_EXIT_LABEL},
        {"davidiumExitRandom", IDS_SETTINGS_DAVIDIUM_EXIT_RANDOM},
        {"davidiumExitDesc", IDS_SETTINGS_DAVIDIUM_EXIT_DESC},

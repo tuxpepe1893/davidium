@@ -166,13 +166,14 @@ bundled components is added by patches/davidium/credits.patch
    License: BSD-3-Clause. Copyright (c) 2015-2026, The ungoogled-chromium
    Authors. Text: LICENSES/BSD-3-Clause-ungoogled-chromium.txt (the upstream
    LICENSE file; LICENSE here is the same text with davidium's copyright
-   line added). davidium started from ungoogled-chromium 158.0.8127.107-1
-   (revision.txt holds the revision number). What was taken:
-   patches/core/ungoogled-chromium, patches/extra/ungoogled-chromium and
-   patches/series; patches/upstream-fixes (section 4.7); the lists and
-   settings (pruning.list, domain_regex.list, domain_substitution.list,
-   downloads.ini, flags.gn, chromium_version.txt, revision.txt); the tooling
-   in utils/ and devutils/ and its tests; and the text, documentation and CI
+   line added). davidium is based on ungoogled-chromium 159.0.8154.58-1
+   (revision.txt holds the revision number); it started from
+   158.0.8127.107-1. What was taken: patches/core/ungoogled-chromium,
+   patches/extra/ungoogled-chromium and patches/series;
+   patches/upstream-fixes (section 4.7); the lists and settings
+   (pruning.list, domain_regex.list, domain_substitution.list, downloads.ini,
+   flags.gn, chromium_version.txt, revision.txt); the tooling in utils/ and
+   devutils/ and its tests; and the text, documentation and CI
    files that came from the project (parts of README.md, SUPPORT.md, docs/,
    and the issue templates and workflows in .github/), where they are still
    present. Files that are changed from upstream keep the upstream header
@@ -231,17 +232,16 @@ bundled components is added by patches/davidium/credits.patch
    given in section 3. Removing the four lines from patches/series removes
    the obligation for new builds.
 
-4.7 Chromium and V8 fixes (patches/upstream-fixes)
-   patches/upstream-fixes/wasm-interpreter-sharedfunctioninfo.patch and
-   patches/upstream-fixes/wasm-interpreter-trustedcast-raw.patch are
-   Chromium and V8 changes by Gyuyoung Kim <gyuyoung@igalia.com> (Igalia),
-   from https://chromium-review.googlesource.com/c/v8/v8/+/8667480 and
-   https://chromium-review.googlesource.com/c/v8/v8/+/8641289 (the Change-Id
-   and Reviewed-on lines are kept in the headers).
-   License: BSD-3-Clause, the V8 and Chromium license (Copyright The V8
-   project authors, The Chromium Authors). The third patch there,
-   missing-dependencies.patch, has no header and no recorded author; it is a
-   build fix that ungoogled-chromium's series also carries.
+4.7 Chromium build fix (patches/upstream-fixes)
+   patches/upstream-fixes/missing-dependencies.patch has no header and no
+   recorded author; it is a build fix that ungoogled-chromium's series also
+   carries. License: BSD-3-Clause, the Chromium license (Copyright The
+   Chromium Authors). Up to Chromium 158 this directory also held two V8
+   changes by Gyuyoung Kim <gyuyoung@igalia.com> (Igalia),
+   https://chromium-review.googlesource.com/c/v8/v8/+/8667480 and
+   https://chromium-review.googlesource.com/c/v8/v8/+/8641289;
+   ungoogled-chromium 159 dropped them because V8 in Chromium 159 contains
+   them.
 
 4.8 python-unidiff (devutils/third_party/unidiff)
    https://github.com/matiasb/python-unidiff, version 0.5.5.
@@ -1304,8 +1304,8 @@ checked.
        sha256 28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1cf5
 
    LICENSES/BSD-3-Clause-Chromium.txt
-       LICENSE of the Chromium 158.0.8127.107 source archive
-       (chromium-158.0.8127.107-lite.tar.xz); same text as the LICENSE of
+       LICENSE of the Chromium 159.0.8154.58 source archive
+       (chromium-159.0.8154.58-lite.tar.xz); same text as the LICENSE of
        iridium-browser/iridium-browser and resources/branding/LICENSE.chromium
        sha256 368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b
 

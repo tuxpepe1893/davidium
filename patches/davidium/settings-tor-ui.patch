@@ -79,8 +79,8 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b
 +  </div>
 +  <div class="hr"></div>
  <if expr="not is_macosx">
-   <settings-toggle-button
-       pref-key="background_mode.enabled"
+   <settings-toggle-button pref-key="background_mode.enabled"
+       label="$i18n{backgroundAppsLabel}">
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts

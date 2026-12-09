@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1011,10 +1011,14 @@ source_set("core") {
+@@ -1006,10 +1006,14 @@ source_set("core") {
      "chrome_browser_interface_binders_webui.h",
      "chrome_browser_interface_binders_webui_parts_features.cc",
      "chrome_browser_main.cc",
@@ -19,7 +19,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_service.cc",
      "davidium/tor_service.h",
      "chrome_content_browser_client.cc",
-@@ -1054,6 +1058,7 @@ source_set("core") {
+@@ -1049,6 +1053,7 @@ source_set("core") {
    }
  
    deps = [

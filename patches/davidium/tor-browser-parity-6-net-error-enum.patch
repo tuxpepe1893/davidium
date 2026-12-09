@@ -2,7 +2,7 @@
 diff --git a/tools/metrics/histograms/enums.xml b/tools/metrics/histograms/enums.xml
 --- a/tools/metrics/histograms/enums.xml
 +++ b/tools/metrics/histograms/enums.xml
-@@ -1753,6 +1753,14 @@ Called by update_net_error_codes.py.-->
+@@ -1781,6 +1781,14 @@ Called by update_net_error_codes.py.-->
  <!-- LINT.IfChange(HTTPResponseAndNetErrorCodes) -->
  
    <int value="-1478" label="SSL_CLIENT_AUTH_NO_COMMON_ALGORITHMS (old)"/>
@@ -17,7 +17,7 @@ diff --git a/tools/metrics/histograms/enums.xml b/tools/metrics/histograms/enums
    <int value="-906" label="BLOB_REFERENCED_FILE_UNAVAILABLE"/>
    <int value="-905" label="BLOB_REFERENCED_BLOB_BROKEN"/>
    <int value="-904" label="BLOB_DEREFERENCED_WHILE_BUILDING"/>
-@@ -23248,6 +23256,14 @@ Called by update_net_error_codes.py.-->
+@@ -23396,6 +23404,14 @@ Called by update_net_error_codes.py.-->
    <int value="904" label="BLOB_DEREFERENCED_WHILE_BUILDING"/>
    <int value="905" label="BLOB_REFERENCED_BLOB_BROKEN"/>
    <int value="906" label="BLOB_REFERENCED_FILE_UNAVAILABLE"/>

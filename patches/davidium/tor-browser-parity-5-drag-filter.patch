@@ -2,7 +2,7 @@
 diff --git a/ui/base/BUILD.gn b/ui/base/BUILD.gn
 --- a/ui/base/BUILD.gn
 +++ b/ui/base/BUILD.gn
-@@ -669,6 +669,7 @@ component("data_exchange") {
+@@ -671,6 +671,7 @@ component("data_exchange") {
    sources = [
      "dragdrop/download_file_info.cc",
      "dragdrop/download_file_info.h",
@@ -179,11 +179,11 @@ diff --git a/ui/base/x/selection_owner.cc b/ui/base/x/selection_owner.cc
  
  #if BUILDFLAG(IS_LINUX)
    // Lazily advertise portal atoms if we have a URI list.
--  if (format_map_.contains(x11::GetAtom(kMimeTypeUriList))) {
-+  if (served_format_map().contains(x11::GetAtom(kMimeTypeUriList))) {
+-  if (format_map_.contains(connection_->GetAtom(kMimeTypeUriList))) {
++  if (served_format_map().contains(connection_->GetAtom(kMimeTypeUriList))) {
      for (const char* mime :
           {kMimeTypePortalFileTransfer, kMimeTypePortalFiles}) {
-       x11::Atom portal_atom = x11::GetAtom(mime);
+       x11::Atom portal_atom = connection_->GetAtom(mime);
 @@ -134,7 +134,7 @@ void SelectionOwner::RetrieveTargets(std::vector<x11::Atom>* targets) {
    add_if_present(GetURLAtomsFrom());
    add_if_present(GetTextAtomsFrom());
@@ -219,18 +219,19 @@ diff --git a/ui/base/x/selection_owner.cc b/ui/base/x/selection_owner.cc
  }
  
  void SelectionOwner::OnSelectionRequest(
-@@ -168,8 +181,8 @@ void SelectionOwner::OnSelectionRequest(
+@@ -168,8 +181,9 @@ void SelectionOwner::OnSelectionRequest(
    // because we handle them by early-returning here before the MULTIPLE logic.
-   if (requested_target == x11::GetAtom(kMimeTypePortalFileTransfer) ||
-       requested_target == x11::GetAtom(kMimeTypePortalFiles)) {
--    auto it = format_map_.find(x11::GetAtom(kMimeTypeUriList));
+   if (requested_target == connection_->GetAtom(kMimeTypePortalFileTransfer) ||
+       requested_target == connection_->GetAtom(kMimeTypePortalFiles)) {
+-    auto it = format_map_.find(connection_->GetAtom(kMimeTypeUriList));
 -    if (it != format_map_.end()) {
-+    auto it = served_format_map().find(x11::GetAtom(kMimeTypeUriList));
++    auto it =
++        served_format_map().find(connection_->GetAtom(kMimeTypeUriList));
 +    if (it != served_format_map().end()) {
        std::vector<std::string> paths = ui::clipboard_util::GetPathsFromUriList(
            base::as_string_view(*it->second));
  
-@@ -303,8 +316,8 @@ bool SelectionOwner::ProcessTarget(x11::Atom target,
+@@ -303,8 +317,8 @@ bool SelectionOwner::ProcessTarget(x11::Atom target,
    }
  
    // Try to find the data type in map.
@@ -289,18 +290,18 @@ diff --git a/ui/base/x/selection_owner.h b/ui/base/x/selection_owner.h
 diff --git a/ui/base/x/x11_drag_drop_client.cc b/ui/base/x/x11_drag_drop_client.cc
 --- a/ui/base/x/x11_drag_drop_client.cc
 +++ b/ui/base/x/x11_drag_drop_client.cc
-@@ -508,7 +508,10 @@ void XDragDropClient::InitDrag(int allowed_operations,
-   source_provider_->TakeOwnershipOfSelection();
+@@ -513,7 +513,10 @@ void XDragDropClient::InitDrag(int allowed_operations,
  
+   auto* connection = x11::Connection::Get();
    std::vector<x11::Atom> actions = GetOfferedDragOperations();
 -  if (!source_provider_->file_contents_name().empty()) {
 +  // davidium: no X Direct Save for a drag whose data is withheld from other
 +  // applications (the image bytes would reach them through it).
 +  if (!source_provider_->is_external_data_filtered() &&
 +      !source_provider_->file_contents_name().empty()) {
-     actions.push_back(x11::GetAtom(kXdndActionDirectSave));
-     x11::Connection::Get()->SetStringProperty(
-         xwindow_, x11::GetAtom(kXdndDirectSave0),
+     actions.push_back(connection->GetAtom(kXdndActionDirectSave));
+     connection->SetStringProperty(
+         xwindow_, connection->GetAtom(kXdndDirectSave0),
 diff --git a/ui/base/x/x11_os_exchange_data_provider.cc b/ui/base/x/x11_os_exchange_data_provider.cc
 --- a/ui/base/x/x11_os_exchange_data_provider.cc
 +++ b/ui/base/x/x11_os_exchange_data_provider.cc
@@ -318,7 +319,7 @@ diff --git a/ui/base/x/x11_os_exchange_data_provider.cc b/ui/base/x/x11_os_excha
  #include "ui/base/dragdrop/os_exchange_data_provider.h"
  #include "ui/base/x/selection_utils.h"
  #include "ui/base/x/x11_drag_drop_client.h"
-@@ -80,7 +82,18 @@ XOSExchangeDataProvider::~XOSExchangeDataProvider() {
+@@ -79,7 +81,18 @@ XOSExchangeDataProvider::~XOSExchangeDataProvider() {
  }
  
  void XOSExchangeDataProvider::TakeOwnershipOfSelection() const {
@@ -331,7 +332,7 @@ diff --git a/ui/base/x/x11_os_exchange_data_provider.cc b/ui/base/x/x11_os_excha
 +
 +  // Offer other applications only a marker that says nothing about the data.
 +  SelectionFormatMap external_data;
-+  external_data.Insert(x11::GetAtom(kMimeTypeDavidiumOpaque),
++  external_data.Insert(connection_->GetAtom(kMimeTypeDavidiumOpaque),
 +                       base::MakeRefCounted<base::RefCountedString>(
 +                           base::UnguessableToken::Create().ToString()));
 +  selection_owner_.TakeOwnershipOfSelection(format_map_, external_data);
@@ -417,7 +418,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc b/ui
  
    if (mime_types.empty()) {
      // Add placeholder mime type to ensure the drag-and-drop session can end
-@@ -625,6 +635,15 @@ void WaylandDataDragController::OnDataSourceSend(
+@@ -626,6 +636,15 @@ void WaylandDataDragController::OnDataSourceSend(
    CHECK_EQ(data_source_.get(), source);
    VLOG(1) << __FUNCTION__ << " mime=" << mime_type;
  
@@ -433,7 +434,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc b/ui
  #if BUILDFLAG(IS_LINUX)
    if (mime_type == kMimeTypePortalFileTransfer ||
        mime_type == kMimeTypePortalFiles) {
-@@ -857,6 +876,7 @@ void WaylandDataDragController::Reset() {
+@@ -858,6 +877,7 @@ void WaylandDataDragController::Reset() {
    current_icon_offset_.SetPoint(0, 0);
    icon_frame_callback_.reset();
    offered_exchange_data_provider_.reset();

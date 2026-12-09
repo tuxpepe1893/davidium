@@ -2,7 +2,7 @@
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -713,12 +713,6 @@ are declared in tools/grit/grit_args.gni.
+@@ -709,12 +709,6 @@ are declared in tools/grit/grit_args.gni.
          </message>
  
          <!-- davidium: Tor circuit display (Tor Browser: tor-circuit-panel-* in tor-browser.ftl) -->
@@ -15,7 +15,7 @@ diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources
          <message name="IDS_TOR_CIRCUIT_TITLE" desc="Title of the dialog that shows the Tor circuit of a site (davidium). The placeholder is the host name of the site.">
            Circuit for <ph name="HOST">$1<ex>example.com</ex></ph>
          </message>
-@@ -752,9 +746,6 @@ are declared in tools/grit/grit_args.gni.
+@@ -748,9 +742,6 @@ are declared in tools/grit/grit_args.gni.
          <message name="IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE" desc="Note under the new circuit button when the circuit starts with a bridge (davidium)">
            Your bridge may not change
          </message>
@@ -896,7 +896,7 @@ diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.h b/chrome/browser/ui
 diff --git a/chrome/browser/ui/views/page_info/BUILD.gn b/chrome/browser/ui/views/page_info/BUILD.gn
 --- a/chrome/browser/ui/views/page_info/BUILD.gn
 +++ b/chrome/browser/ui/views/page_info/BUILD.gn
-@@ -93,7 +93,6 @@ source_set("impl") {
+@@ -94,7 +94,6 @@ source_set("impl") {
      "//chrome/browser/ui:ui_features",
      "//chrome/browser/ui/browser_web_contents_delegate",
      "//chrome/browser/ui/browser_window",
@@ -915,7 +915,7 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.cc b/chrome/b
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/page_info/about_this_site_icon.h"
  #include "chrome/browser/ui/page_info/chrome_page_info_ui_delegate.h"
-@@ -208,39 +207,6 @@ PageInfoMainView::PageInfoMainView(
+@@ -210,39 +209,6 @@ PageInfoMainView::PageInfoMainView(
          views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
    }
  
@@ -1065,7 +1065,7 @@ diff --git a/net/socket/davidium_socks_auth_unittest.cc b/net/socket/davidium_so
 diff --git a/services/network/network_context.cc b/services/network/network_context.cc
 --- a/services/network/network_context.cc
 +++ b/services/network/network_context.cc
-@@ -2006,6 +2006,19 @@ void NetworkContext::NewTorCircuitForSite(const GURL& url) {
+@@ -2153,6 +2153,19 @@ void NetworkContext::NewTorCircuitForSite(const GURL& url) {
        net::ERR_NETWORK_CHANGED);
  }
  
@@ -1088,7 +1088,7 @@ diff --git a/services/network/network_context.cc b/services/network/network_cont
 diff --git a/services/network/network_context.h b/services/network/network_context.h
 --- a/services/network/network_context.h
 +++ b/services/network/network_context.h
-@@ -357,6 +357,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+@@ -364,6 +364,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
    void CloseAllConnections(CloseAllConnectionsCallback callback) override;
    void CloseIdleConnections(CloseIdleConnectionsCallback callback) override;
    void NewTorCircuitForSite(const GURL& url) override;
@@ -1101,7 +1101,7 @@ diff --git a/services/network/network_context.h b/services/network/network_conte
 diff --git a/services/network/public/mojom/network_context.mojom b/services/network/public/mojom/network_context.mojom
 --- a/services/network/public/mojom/network_context.mojom
 +++ b/services/network/public/mojom/network_context.mojom
-@@ -1453,6 +1453,16 @@ interface NetworkContext {
+@@ -1449,6 +1449,16 @@ interface NetworkContext {
    // interface, so it takes effect before requests that are started after it.
    NewTorCircuitForSite(url.mojom.Url url);
  

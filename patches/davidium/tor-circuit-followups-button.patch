@@ -46,7 +46,7 @@ diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_string
 diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
 --- a/chrome/app/vector_icons/BUILD.gn
 +++ b/chrome/app/vector_icons/BUILD.gn
-@@ -106,6 +106,7 @@ aggregate_vector_icons("chrome_vector_icons") {
+@@ -105,6 +105,7 @@ aggregate_vector_icons("chrome_vector_icons") {
      "davidium_security_level_safer.icon",
      "davidium_security_level_safest.icon",
      "davidium_security_level_standard.icon",
@@ -382,9 +382,9 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  #include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
 +#include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h"
  #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
- #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
  #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
-@@ -476,6 +477,10 @@ void LocationBarView::Init() {
+ #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+@@ -518,6 +519,10 @@ void LocationBarView::Init() {
    // davidium: the ".onion available" button (Tor Browser's onion-location-box).
    onion_location_view_ = AddChildView(
        std::make_unique<DavidiumOnionLocationView>(this, page_action_font_list));
@@ -395,7 +395,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  
    std::vector<actions::ActionItem*> page_action_items = {};
    if (browser_) {
-@@ -857,6 +862,15 @@ void LocationBarView::Layout(PassKey) {
+@@ -894,6 +899,15 @@ void LocationBarView::Layout(PassKey) {
    // label/chip.
    const double kLeadingDecorationMaxFraction = 0.5;
  
@@ -411,7 +411,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
    const bool show_overriding_permission_chip =
        permission_dashboard_view_->GetVisible() && !ShouldShowKeywordBubble();
    if (show_overriding_permission_chip) {
-@@ -1377,11 +1391,15 @@ int LocationBarView::GetMinimumLeadingWidth() const {
+@@ -1492,11 +1506,15 @@ int LocationBarView::GetMinimumLeadingWidth() const {
      return 0;
    }
  
@@ -429,7 +429,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
           location_icon_view_->GetMinimumSize().width();
  }
  
-@@ -1563,6 +1581,9 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
+@@ -1678,6 +1696,9 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
      onion_location_view_->Update(browser_ ? GetWebContents() : nullptr,
                                   should_hide_page_actions);
    }
@@ -439,7 +439,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/
  }
  
  void LocationBarView::RefreshClearAllButtonIcon() {
-@@ -2217,6 +2238,7 @@ void LocationBarView::OnTouchUiChanged() {
+@@ -2387,6 +2408,7 @@ void LocationBarView::OnTouchUiChanged() {
      view->SetFontList(font_list);
    }
    onion_location_view_->SetFontList(font_list);
@@ -458,7 +458,7 @@ diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/b
  class OmniboxController;
  class OmniboxContextMenu;
  enum class OmniboxPart;
-@@ -604,6 +605,9 @@ class LocationBarView
+@@ -632,6 +633,9 @@ class LocationBarView
    // davidium: the ".onion available" button.
    raw_ptr<DavidiumOnionLocationView> onion_location_view_ = nullptr;
  

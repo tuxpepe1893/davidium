@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1011,6 +1011,12 @@ source_set("core") {
+@@ -1006,6 +1006,12 @@ source_set("core") {
      "chrome_browser_interface_binders_webui.h",
      "chrome_browser_interface_binders_webui_parts_features.cc",
      "chrome_browser_main.cc",

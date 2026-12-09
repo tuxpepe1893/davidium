@@ -15,7 +15,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
            </message>
          </else>
        </if>
-@@ -364,7 +364,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -376,7 +376,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
        </if>
        <if expr="not is_macosx and not is_chromeos">
          <message name="IDS_TASK_MANAGER_TITLE" desc="The title of the Task Manager window">
@@ -24,7 +24,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
          </message>
        </if>
        <message name="IDS_TASK_MANAGER_SEARCH_PLACEHOLDER" desc="The placeholder text for the Search bar in the Task Manager window">
-@@ -452,7 +452,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -464,7 +464,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
            </then>
            <else>
              <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabs and popup windows">
@@ -33,7 +33,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
              </message>
            </else>
          </if>
-@@ -466,7 +466,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -478,7 +478,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
        <if expr="not is_chromeos and not is_macosx">
          <!-- Captive Portal Browser Window Title Format -->
          <message name="IDS_CAPTIVE_PORTAL_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in captive portal popup windows">
@@ -42,7 +42,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
          </message>
        </if>
        <if expr="is_chromeos">
-@@ -491,7 +491,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -503,7 +503,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
          </then>
          <else>
            <message name="IDS_ACCESSIBLE_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window">
@@ -51,7 +51,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
            </message>
          </else>
        </if>
-@@ -581,7 +581,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -593,7 +593,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
          </message>
        </if>
        <message name="IDS_ACCNAME_APP" desc="The accessible name for the app menu." translateable="false">
@@ -60,7 +60,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
        </message>
        <!-- Hung Browser Detector -->
        <if expr="is_win">
-@@ -692,7 +692,7 @@ Chromium is unable to recover your settings.
+@@ -704,7 +704,7 @@ Chromium is unable to recover your settings.
          Chromium lets you know if your passwords are ever compromised
        </message>
        <message name="IDS_PASSWORD_MANAGER_TITLE_BRAND" desc="The product name used in the title of the password bubble." translateable="false">
@@ -69,7 +69,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
        </message>
        <message name="IDS_PASSWORD_MANAGER_BRAND_NAME" desc="This string is used both as a standalone label and injected into sentences. Please translate this as a standalone noun in the Nominative case to ensure it looks correct in titles. Sentence structures surrounding it may read slightly awkwardly.">
          Password Manager
-@@ -1128,7 +1128,7 @@ Chromium is unable to recover your settings.
+@@ -1143,7 +1143,7 @@ Chromium is unable to recover your settings.
  
        <!-- Main Chrome menu -->
        <message name="IDS_APPMENU_TOOLTIP" desc="The tooltip to show for the browser menu">
@@ -78,7 +78,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
        </message>
  
        <message name="IDS_APPMENU_TOOLTIP_UPDATE_AVAILABLE" desc="The tooltip to show for the browser menu when an update is available">
-@@ -1152,7 +1152,7 @@ Chromium is unable to recover your settings.
+@@ -1167,7 +1167,7 @@ Chromium is unable to recover your settings.
            </then>
            <else>
              <message name="IDS_ABOUT" desc="In Title Case: The text label of the About Chrome menu item">
@@ -87,7 +87,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
              </message>
            </else>
          </if>
-@@ -1169,7 +1169,7 @@ Chromium is unable to recover your settings.
+@@ -1184,7 +1184,7 @@ Chromium is unable to recover your settings.
            </then>
            <else>
              <message name="IDS_ABOUT" desc="The text label of the About Chrome menu item">
@@ -96,7 +96,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
              </message>
            </else>
          </if>
-@@ -1188,7 +1188,7 @@ Chromium is unable to recover your settings.
+@@ -1203,7 +1203,7 @@ Chromium is unable to recover your settings.
  
        <if expr="is_macosx">
          <message name="IDS_APP_MENU_PRODUCT_NAME" desc="The application's short name, used for the Mac's application menu, activity monitor, etc. This should be less than 16 characters. Example: Chrome, not Google Chrome." translateable="false">
@@ -105,7 +105,7 @@ diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
          </message>
          <message name="IDS_HELPER_NAME" desc="The helper application's name.  Should contain the Chrome application name (IDS_PRODUCT_NAME). Example: Google Chrome Helper.">
            Chromium Helper
-@@ -1217,7 +1217,7 @@ Chromium is unable to recover your settings.
+@@ -1232,7 +1232,7 @@ Chromium is unable to recover your settings.
  
        <!-- Chrome sign-in page -->
        <message name="IDS_CHROME_SIGNIN_TITLE" desc="Title on the about:chrome-signin page" translateable="false">

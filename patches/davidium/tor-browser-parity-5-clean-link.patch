@@ -2,16 +2,16 @@
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -287,6 +287,8 @@
- #define IDC_SHOW_TABS_FROM_OTHER_DEVICES_SIDE_PANEL 40304
+@@ -288,6 +288,8 @@
  #define IDC_CHROME_ENTERPRISE_RELEASE_NOTES 40305
  #define IDC_SHOW_TTC_MENU 40306
+ #define IDC_OPEN_OTHER_DEVICE_TAB 40307
 +// davidium: "Copy Clean Link" (Tor Browser's strip-on-share), omnibox menu.
-+#define IDC_OMNIBOX_COPY_CLEAN_LINK 40307
++#define IDC_OMNIBOX_COPY_CLEAN_LINK 40308
  
  // Spell-check
  #define IDC_SPELLCHECK_SUGGESTION_0     41000
-@@ -318,6 +320,8 @@
+@@ -319,6 +321,8 @@
  #define IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD 50102
  #define IDC_CONTENT_CONTEXT_SAVELINKAS 50103
  #define IDC_CONTENT_CONTEXT_COPYLINKLOCATION 50104
@@ -23,7 +23,7 @@ diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -690,6 +690,14 @@ are declared in tools/grit/grit_args.gni.
+@@ -686,6 +686,14 @@ are declared in tools/grit/grit_args.gni.
            New &amp;Tor circuit for this site
          </message>
  
@@ -906,7 +906,7 @@ diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/dictation/features.h"
  #include "chrome/browser/download/download_prefs.h"
-@@ -1690,6 +1691,12 @@ std::u16string RenderViewContextMenu::GetImageSearchProviderName(
+@@ -1729,6 +1730,12 @@ std::u16string RenderViewContextMenu::GetImageSearchProviderName(
  }
  
  void RenderViewContextMenu::RecordUsedItem(int id) {
@@ -919,7 +919,7 @@ diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/
    // Log general ID.
  
    int enum_id =
-@@ -2225,6 +2232,14 @@ void RenderViewContextMenu::AppendCopyLinkLocationItem() {
+@@ -2267,6 +2274,14 @@ void RenderViewContextMenu::AppendCopyLinkLocationItem() {
                                    params_.link_url.SchemeIs(url::kMailToScheme)
                                        ? IDS_CONTENT_CONTEXT_COPYEMAILADDRESS
                                        : IDS_CONTENT_CONTEXT_COPYLINKLOCATION);
@@ -931,10 +931,10 @@ diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/
 +    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_COPYCLEANLINK,
 +                                    IDS_CONTENT_CONTEXT_COPYCLEANLINK);
 +  }
-   if (features::IsMenuSimplificationEnabled() && !params_.has_image_contents) {
+   if (features::IsMenuSimplificationEnabled() && !params_.has_image_contents &&
+       GetLoadedReadingListModelForUrl(browser_context_, params_.link_url)) {
      menu_model_.AddItemWithStringIdAndIcon(
-         IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST,
-@@ -3616,6 +3631,12 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
+@@ -3702,6 +3717,12 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
      case IDC_CONTENT_CONTEXT_COPYLINKLOCATION:
        return params_.unfiltered_link_url.is_valid();
  
@@ -945,9 +945,9 @@ diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/
 +          params_.unfiltered_link_url);
 +
      case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST:
-       return params_.link_url.is_valid();
- 
-@@ -4017,6 +4038,14 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+       return GetLoadedReadingListModelForUrl(browser_context_,
+                                              params_.link_url) != nullptr;
+@@ -4108,6 +4129,14 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
        WriteURLToClipboard(params_.unfiltered_link_url, id);
        break;
  
@@ -961,11 +961,11 @@ diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/
 +
      case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST: {
        ReadingListModel* model =
-           ReadingListModelFactory::GetForBrowserContext(browser_context_);
+           GetLoadedReadingListModelForUrl(browser_context_, params_.link_url);
 diff --git a/chrome/browser/ui/views/omnibox/BUILD.gn b/chrome/browser/ui/views/omnibox/BUILD.gn
 --- a/chrome/browser/ui/views/omnibox/BUILD.gn
 +++ b/chrome/browser/ui/views/omnibox/BUILD.gn
-@@ -127,6 +127,7 @@ source_set("impl") {
+@@ -140,6 +140,7 @@ source_set("impl") {
      "//chrome/app/vector_icons",
      "//chrome/browser:file_select_helper",
      "//chrome/browser/autocomplete:aim_eligibility_service",
@@ -1094,7 +1094,7 @@ diff --git a/chrome/browser/ui/views/omnibox/omnibox_context_menu_mixin.h b/chro
 diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 --- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 +++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
-@@ -877,6 +877,25 @@ bool OmniboxViewViews::IsContextMenuTextEditingCommandEnabled(
+@@ -901,6 +901,25 @@ bool OmniboxViewViews::IsContextMenuTextEditingCommandEnabled(
    return Textfield::IsCommandIdEnabled(command_id);
  }
  
@@ -1123,7 +1123,7 @@ diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/brow
 diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.h b/chrome/browser/ui/views/omnibox/omnibox_view_views.h
 --- a/chrome/browser/ui/views/omnibox/omnibox_view_views.h
 +++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.h
-@@ -208,6 +208,7 @@ class OmniboxViewViews
+@@ -213,6 +213,7 @@ class OmniboxViewViews
    bool IsContextMenuForReadOnlyOmnibox() const override;
    const gfx::FontList& FontListForContextMenu() const override;
    bool IsContextMenuTextEditingCommandEnabled(int command_id) const override;

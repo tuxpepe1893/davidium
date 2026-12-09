@@ -1,6 +1,6 @@
 # davidium
 
-davidium is a privacy browser. It is [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (Chromium 158) plus a set of patches that route all traffic through a bundled [Tor](https://www.torproject.org/) client and make Chromium behave like [Tor Browser](https://www.torproject.org/download/) where Chromium has an equivalent feature. This repository holds the patches and the build tooling. It does not hold the Chromium source, which is downloaded at build time.
+davidium is a privacy browser. It is [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (Chromium 159) plus a set of patches that route all traffic through a bundled [Tor](https://www.torproject.org/) client and make Chromium behave like [Tor Browser](https://www.torproject.org/download/) where Chromium has an equivalent feature. This repository holds the patches and the build tooling. It does not hold the Chromium source, which is downloaded at build time.
 
 Tor is a trademark of The Tor Project; all rights reserved. https://torproject.org. This product is not endorsed or sponsored by, or affiliated with, the Tor Project. Not affiliated with Google, Mozilla or the ungoogled-chromium project. See [NOTICE](NOTICE).
 

@@ -371,7 +371,7 @@ diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
  #include "base/files/file_path.h"
  #include "base/files/file_util.h"
  #include "base/no_destructor.h"
-@@ -212,14 +214,45 @@ bool PathProvider(int key, base::FilePath* result) {
+@@ -215,14 +217,45 @@ bool PathProvider(int key, base::FilePath* result) {
          return false;
        }
  #else
@@ -436,7 +436,7 @@ diff --git a/components/proxy_config/pref_proxy_config_tracker_impl.cc b/compone
  #include "base/functional/bind.h"
  #include "base/location.h"
  #include "base/logging.h"
-@@ -614,6 +615,48 @@ void PrefProxyConfigTrackerImpl::RegisterProfilePrefs(
+@@ -645,6 +646,48 @@ void PrefProxyConfigTrackerImpl::RegisterProfilePrefs(
          // BUILDFLAG(IS_ANDROID)
  }
  
@@ -485,7 +485,7 @@ diff --git a/components/proxy_config/pref_proxy_config_tracker_impl.cc b/compone
  // static
  ProxyPrefs::ConfigState PrefProxyConfigTrackerImpl::ReadPrefConfig(
      const PrefService* pref_service,
-@@ -621,6 +664,38 @@ ProxyPrefs::ConfigState PrefProxyConfigTrackerImpl::ReadPrefConfig(
+@@ -652,6 +695,38 @@ ProxyPrefs::ConfigState PrefProxyConfigTrackerImpl::ReadPrefConfig(
      policy::PolicyService* policy_service) {
    // Clear the configuration and source.
    *config = net::ProxyConfigWithAnnotation();
@@ -527,7 +527,7 @@ diff --git a/components/proxy_config/pref_proxy_config_tracker_impl.cc b/compone
 diff --git a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc b/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
 --- a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
 +++ b/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc
-@@ -13,6 +13,8 @@
+@@ -14,6 +14,8 @@
  #include "base/memory/raw_ptr.h"
  #include "base/run_loop.h"
  #include "base/task/single_thread_task_runner.h"
@@ -536,7 +536,7 @@ diff --git a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc 
  #include "base/test/scoped_feature_list.h"
  #include "base/test/task_environment.h"
  #include "build/buildflag.h"
-@@ -483,6 +485,68 @@ TEST_F(PrefProxyConfigTrackerImplTest, Fallback) {
+@@ -484,6 +486,68 @@ TEST_F(PrefProxyConfigTrackerImplTest, Fallback) {
    proxy_config_service_->RemoveObserver(&observer);
  }
  
@@ -608,14 +608,14 @@ diff --git a/components/proxy_config/pref_proxy_config_tracker_impl_unittest.cc 
 diff --git a/net/BUILD.gn b/net/BUILD.gn
 --- a/net/BUILD.gn
 +++ b/net/BUILD.gn
-@@ -3226,6 +3226,7 @@ target(_test_target_type, "net_unittests") {
+@@ -3228,6 +3228,7 @@ target(_test_target_type, "net_unittests") {
      "socket/connect_job_test_util.cc",
      "socket/connect_job_test_util.h",
      "socket/connect_job_unittest.cc",
 +    "socket/davidium_socks_auth_unittest.cc",
+     "socket/delayed_client_socket_factory_unittest.cc",
      "socket/delayed_datagram_socket_unittest.cc",
      "socket/delayed_stream_socket_unittest.cc",
-     "socket/mock_client_socket_pool_manager.cc",
 diff --git a/net/socket/davidium_socks_auth.cc b/net/socket/davidium_socks_auth.cc
 --- a/net/socket/davidium_socks_auth.cc
 +++ b/net/socket/davidium_socks_auth.cc
@@ -789,7 +789,7 @@ diff --git a/net/socket/ssl_client_socket_unittest.cc b/net/socket/ssl_client_so
 diff --git a/services/network/network_context.cc b/services/network/network_context.cc
 --- a/services/network/network_context.cc
 +++ b/services/network/network_context.cc
-@@ -2014,6 +2014,11 @@ void NetworkContext::ResetTorCircuits() {
+@@ -2161,6 +2161,11 @@ void NetworkContext::ResetTorCircuits() {
    DCHECK(http_session);
    http_session->CloseAllConnections(net::ERR_ABORTED,
                                      "Davidium: new Tor circuits for all sites");
