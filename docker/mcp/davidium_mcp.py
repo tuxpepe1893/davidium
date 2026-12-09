@@ -15,8 +15,9 @@ This program starts the browser itself:
 It starts the browser with --remote-debugging-pipe and keeps the two ends of
 that pipe to itself (Chromium reads DevTools commands from file descriptor 3 and
 writes replies to file descriptor 4, as JSON messages each ended by a NUL byte).
-No DevTools port exists, so no other process on the machine can reach the
-browser's DevTools, with or without a token. Agents talk MCP to this program,
+No DevTools port exists, so no process can reach the browser's DevTools over
+the network, with or without a token. (A process of the same user can still read
+/proc and the token file, as with any program that user runs.) Agents talk MCP to this program,
 either on stdio or as streamable HTTP. It uses only the Python standard library.
 When the browser exits, this program exits. When this program exits, the browser
 is stopped (and if this program is killed, the browser sees the pipe close and
