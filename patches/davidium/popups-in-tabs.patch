@@ -1,4 +1,32 @@
 # window.open() popups and new windows opened by web pages become foreground tabs (Tor Browser open_newwindow.restriction=0), also when released from the popup blocker via davidium::MaybeOpenPopupAsTab(); restored tabs use the stepped letterbox size; window sizer test covers the size rule.
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -508,6 +508,7 @@ if (!is_android) {
+       "//base",
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/contextual_tasks:tab_restore",
++      "//chrome/browser/ui/views/frame:davidium_letterbox",
+       "//chrome/browser/glic",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/sessions",
+diff --git a/chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.cc b/chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.cc
+--- a/chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.cc
++++ b/chrome/browser/ui/blocked_content/chrome_popup_navigation_delegate.cc
+@@ -48,6 +48,13 @@ ChromePopupNavigationDelegate::NavigateWithGesture(
+   if (updated_disposition) {
+     params_.disposition = updated_disposition.value();
+   }
++#if !BUILDFLAG(IS_ANDROID)
++  // davidium: a popup that the user lets through from the popup blocker opens
++  // as a tab too, like every other window.open() popup (Tor Browser
++  // browser.link.open_newwindow.restriction=0). This must run before
++  // Navigate() and before the kNewPopup check below.
++  davidium::MaybeOpenPopupAsTab(&params_);
++#endif
+ #if BUILDFLAG(IS_ANDROID)
+   TabModelList::HandlePopupNavigation(&params_);
+ #else
 diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
 --- a/chrome/browser/ui/browser_tabrestore.cc
 +++ b/chrome/browser/ui/browser_tabrestore.cc

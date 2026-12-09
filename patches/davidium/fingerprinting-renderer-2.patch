@@ -1,4 +1,4 @@
-# Wave 2 follow-up to fingerprinting-renderer.patch, after Tor Browser 16.0 RFP: maxTouchPoints, Date resolution, MouseEvent screen point, screen change events, ResizeObserver device pixels, page color scheme and no high entropy UA metadata.
+# Follow-up to fingerprinting-renderer.patch, after Tor Browser 16.0 RFP: maxTouchPoints, Date resolution, MouseEvent and Touch screen points, screen change events, ResizeObserver device pixels, page color scheme and no high entropy UA metadata.
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
@@ -395,6 +395,135 @@ diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/th
          if (color_gamut_changed) {
            local_frame->GetFrame()
                ->GetDocument()
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
+--- a/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager_test.cc
+@@ -70,6 +70,9 @@ class PointerEventCoordinateListenerCallback final
+     last_client_y_ = pointer_event->clientY();
+     last_page_x_ = pointer_event->pageX();
+     last_page_y_ = pointer_event->pageY();
++    // davidium: web content sees screenX/screenY sanitised to the client
++    // point (core/events/mouse_event.cc), so the tests below expect
++    // last_screen_*_ to equal last_client_*_.
+     last_screen_x_ = pointer_event->screenX();
+     last_screen_y_ = pointer_event->screenY();
+     last_width_ = pointer_event->width();
+@@ -336,8 +339,8 @@ TEST_F(PointerEventManagerTest, PointerEventCoordinates) {
+   ASSERT_EQ(callback->last_client_y_, 100);
+   ASSERT_EQ(callback->last_page_x_, 75);
+   ASSERT_EQ(callback->last_page_y_, 100);
+-  ASSERT_EQ(callback->last_screen_x_, 100);
+-  ASSERT_EQ(callback->last_screen_y_, 50);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_width_, 8);
+   ASSERT_EQ(callback->last_height_, 12);
+   ASSERT_EQ(callback->last_movement_x_, 0);
+@@ -364,8 +367,8 @@ TEST_F(PointerEventManagerTest, PointerEventMovements) {
+                                10),
+         {}, {}, ui::LatencyInfo()));
+     // The first pointermove event has movement_x/y 0.
+-    ASSERT_EQ(callback->last_screen_x_, 100);
+-    ASSERT_EQ(callback->last_screen_y_, 50);
++    ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++    ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+     ASSERT_EQ(callback->last_movement_x_, 0);
+     ASSERT_EQ(callback->last_movement_y_, 0);
+ 
+@@ -376,8 +379,8 @@ TEST_F(PointerEventManagerTest, PointerEventMovements) {
+                                10),
+         {}, {}, ui::LatencyInfo()));
+     // pointermove event movement = event.screenX/Y - last_event.screenX/Y.
+-    ASSERT_EQ(callback->last_screen_x_, 132);
+-    ASSERT_EQ(callback->last_screen_y_, 29);
++    ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++    ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+     ASSERT_EQ(callback->last_movement_x_, 32);
+     ASSERT_EQ(callback->last_movement_y_, -21);
+ 
+@@ -388,8 +391,8 @@ TEST_F(PointerEventManagerTest, PointerEventMovements) {
+                                10, 10),
+         {}, {}, ui::LatencyInfo()));
+     // fractional screen coordinates result in fractional movement.
+-    ASSERT_FLOAT_EQ(callback->last_screen_x_, 113.8);
+-    ASSERT_FLOAT_EQ(callback->last_screen_y_, 32.7);
++    ASSERT_FLOAT_EQ(callback->last_screen_x_, callback->last_client_x_);
++    ASSERT_FLOAT_EQ(callback->last_screen_y_, callback->last_client_y_);
+     // TODO(eirage): These should be float value once mouse_event.idl change.
+     ASSERT_FLOAT_EQ(callback->last_movement_x_, -19);
+     ASSERT_FLOAT_EQ(callback->last_movement_y_, 3);
+@@ -459,8 +462,8 @@ TEST_F(PointerEventManagerTest, PointerRawUpdateMovements) {
+                              10),
+       {}, {}, ui::LatencyInfo()));
+   // The first pointerrawupdate event has movement_x/y 0.
+-  ASSERT_EQ(callback->last_screen_x_, 100);
+-  ASSERT_EQ(callback->last_screen_y_, 50);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_movement_x_, 0);
+   ASSERT_EQ(callback->last_movement_y_, 0);
+ 
+@@ -471,8 +474,8 @@ TEST_F(PointerEventManagerTest, PointerRawUpdateMovements) {
+                              10),
+       {}, {}, ui::LatencyInfo()));
+   // pointerrawupdate event movement = event.screenX/Y - last_event.screenX/Y.
+-  ASSERT_EQ(callback->last_screen_x_, 132);
+-  ASSERT_EQ(callback->last_screen_y_, 29);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_movement_x_, 32);
+   ASSERT_EQ(callback->last_movement_y_, -21);
+ 
+@@ -483,8 +486,8 @@ TEST_F(PointerEventManagerTest, PointerRawUpdateMovements) {
+                              10),
+       {}, {}, ui::LatencyInfo()));
+   // First pointermove, have 0 movements.
+-  ASSERT_EQ(callback->last_screen_x_, 144);
+-  ASSERT_EQ(callback->last_screen_y_, 30);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_movement_x_, 0);
+   ASSERT_EQ(callback->last_movement_y_, 0);
+ 
+@@ -495,8 +498,8 @@ TEST_F(PointerEventManagerTest, PointerRawUpdateMovements) {
+                              10),
+       {}, {}, ui::LatencyInfo()));
+   // pointerrawupdate event's movement is independent from pointermoves.
+-  ASSERT_EQ(callback->last_screen_x_, 142);
+-  ASSERT_EQ(callback->last_screen_y_, 32);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_movement_x_, 10);
+   ASSERT_EQ(callback->last_movement_y_, 3);
+ }
+@@ -582,8 +585,8 @@ TEST_F(PointerEventManagerTest, PointerUnadjustedMovement) {
+ 
+   // If is_raw_movement_event is true, PE use the raw movement value from
+   // movement_x/y.
+-  ASSERT_EQ(callback->last_screen_x_, 100);
+-  ASSERT_EQ(callback->last_screen_y_, 50);
++  ASSERT_EQ(callback->last_screen_x_, callback->last_client_x_);
++  ASSERT_EQ(callback->last_screen_y_, callback->last_client_y_);
+   ASSERT_EQ(callback->last_movement_x_, 120);
+   ASSERT_EQ(callback->last_movement_y_, -321);
+ }
+diff --git a/third_party/blink/renderer/core/input/touch.cc b/third_party/blink/renderer/core/input/touch.cc
+--- a/third_party/blink/renderer/core/input/touch.cc
++++ b/third_party/blink/renderer/core/input/touch.cc
+@@ -70,7 +70,12 @@ Touch::Touch(LocalFrame* frame,
+     : target_(target),
+       identifier_(identifier),
+       client_pos_(page_pos - ContentsOffset(frame)),
+-      screen_pos_(screen_pos),
++      // davidium: Tor Browser's Touch::ScreenX/ScreenY return the client
++      // coordinates under RFPTarget::TouchEvents (dom/events/Touch.cpp), so
++      // touches do not reveal the window position. client_pos_ is declared
++      // before screen_pos_.
++      screen_pos_((frame && frame->ShouldSpoofWebExposedValues()) ? client_pos_
++                                                                  : screen_pos),
+       page_pos_(page_pos),
+       radius_(radius),
+       rotation_angle_(rotation_angle),
 diff --git a/third_party/blink/renderer/core/resize_observer/resize_observation.cc b/third_party/blink/renderer/core/resize_observer/resize_observation.cc
 --- a/third_party/blink/renderer/core/resize_observer/resize_observation.cc
 +++ b/third_party/blink/renderer/core/resize_observer/resize_observation.cc

@@ -1,4 +1,112 @@
-# Tor Browser web API surface follow-ups: WebRTC interfaces (and the webkitRTCPeerConnection alias), media devices and the camera/microphone/usermedia elements hidden, screen.orientation from the spoofed viewport, AudioContext values, Global Privacy Control forced on, runtime features for geolocation, userAgentData and SharedArrayBuffer. Apply after fingerprinting-web-apis.patch.
+# Tor Browser web API surface follow-ups: WebRTC interfaces (and the webkitRTCPeerConnection alias), media devices and the camera/microphone/usermedia elements hidden, navigator.geolocation, navigator.userAgentData, the Window Management API and CSS.paintWorklet hidden, SharedArrayBuffer and crossOriginIsolated off, screen.orientation from the spoofed viewport, AudioContext values, Global Privacy Control forced on. Apply after fingerprinting-web-apis.patch.
+diff --git a/third_party/blink/renderer/core/execution_context/execution_context.cc b/third_party/blink/renderer/core/execution_context/execution_context.cc
+--- a/third_party/blink/renderer/core/execution_context/execution_context.cc
++++ b/third_party/blink/renderer/core/execution_context/execution_context.cc
+@@ -200,6 +200,11 @@ unsigned ExecutionContext::ContextLifecycleStateObserverCountForTesting()
+ }
+ 
+ bool ExecutionContext::SharedArrayBufferTransferAllowed() const {
++  // davidium: Tor Browser disables SAB even on cross-origin isolated pages
++  // (001-base-profile.js dom.postMessage.sharedArrayBuffer.withCOOP_COEP=false).
++  if (!RuntimeEnabledFeatures::DavidiumExposeSharedArrayBufferEnabled()) {
++    return false;
++  }
+   // Enable transfer if cross-origin isolated, or if the feature is enabled.
+   if (CrossOriginIsolatedCapability() ||
+       RuntimeEnabledFeatures::SharedArrayBufferEnabled()) {
+diff --git a/third_party/blink/renderer/core/frame/navigator_ua.idl b/third_party/blink/renderer/core/frame/navigator_ua.idl
+--- a/third_party/blink/renderer/core/frame/navigator_ua.idl
++++ b/third_party/blink/renderer/core/frame/navigator_ua.idl
+@@ -5,5 +5,6 @@
+ // https://github.com/WICG/ua-client-hints
+ 
+ interface mixin NavigatorUA {
+-  [SecureContext] readonly attribute NavigatorUAData userAgentData;
++  // davidium: Firefox, and so Tor Browser, has no navigator.userAgentData.
++  [SecureContext, RuntimeEnabled=DavidiumExposeUserAgentData] readonly attribute NavigatorUAData userAgentData;
+ };
+diff --git a/third_party/blink/renderer/core/frame/navigator_ua_data.idl b/third_party/blink/renderer/core/frame/navigator_ua_data.idl
+--- a/third_party/blink/renderer/core/frame/navigator_ua_data.idl
++++ b/third_party/blink/renderer/core/frame/navigator_ua_data.idl
+@@ -4,7 +4,9 @@
+ 
+ // https://github.com/WICG/ua-client-hints
+ 
+-[Exposed=(Window,Worker)] interface NavigatorUAData {
++// davidium: hidden unless DavidiumExposeUserAgentData is enabled (Firefox,
++// and so Tor Browser, has no NavigatorUAData).
++[Exposed=(Window,Worker), RuntimeEnabled=DavidiumExposeUserAgentData] interface NavigatorUAData {
+   [MeasureAs=NavigatorUAData_Brands] readonly attribute FrozenArray<NavigatorUABrandVersion> brands;
+   [MeasureAs=NavigatorUAData_Mobile]  readonly attribute boolean mobile;
+   [MeasureAs=NavigatorUAData_Platform] readonly attribute DOMString platform;
+diff --git a/third_party/blink/renderer/core/frame/screen.idl b/third_party/blink/renderer/core/frame/screen.idl
+--- a/third_party/blink/renderer/core/frame/screen.idl
++++ b/third_party/blink/renderer/core/frame/screen.idl
+@@ -49,5 +49,7 @@
+ 
+     // Whether the device’s visual output extends over multiple screens.
+     // https://w3c.github.io/window-management/
+-    [SecureContext, MeasureAs=WindowScreenIsExtended] readonly attribute boolean isExtended;
++    // davidium: hidden with the rest of the Window Management API (Firefox
++    // has no screen.isExtended).
++    [SecureContext, MeasureAs=WindowScreenIsExtended, RuntimeEnabled=DavidiumExposeWindowManagement] readonly attribute boolean isExtended;
+ };
+diff --git a/third_party/blink/renderer/core/frame/window_or_worker_global_scope.cc b/third_party/blink/renderer/core/frame/window_or_worker_global_scope.cc
+--- a/third_party/blink/renderer/core/frame/window_or_worker_global_scope.cc
++++ b/third_party/blink/renderer/core/frame/window_or_worker_global_scope.cc
+@@ -40,10 +40,17 @@
+ #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
+ #include "third_party/blink/renderer/core/frame/policy_container.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+ 
+ bool WindowOrWorkerGlobalScope::crossOriginIsolated() {
++  // davidium: Firefox's BrowsingContext::CrossOriginIsolated() is false unless
++  // dom.postMessage.sharedArrayBuffer.withCOOP_COEP is true, and Tor Browser
++  // sets it to false, so a page never sees itself as cross-origin isolated.
++  if (!RuntimeEnabledFeatures::DavidiumExposeSharedArrayBufferEnabled()) {
++    return false;
++  }
+   return GetExecutionContext()->CrossOriginIsolatedCapability();
+ }
+ 
+diff --git a/third_party/blink/renderer/core/geolocation/navigator_geolocation.idl b/third_party/blink/renderer/core/geolocation/navigator_geolocation.idl
+--- a/third_party/blink/renderer/core/geolocation/navigator_geolocation.idl
++++ b/third_party/blink/renderer/core/geolocation/navigator_geolocation.idl
+@@ -17,8 +17,12 @@
+  * Boston, MA 02110-1301, USA.
+  */
+ 
++// davidium: Tor Browser sets geo.enabled=false, which removes
++// navigator.geolocation (Navigator.webidl, Pref="geo.enabled"). The
++// Geolocation* interfaces stay exposed, as in Tor Browser.
+ [
+-    ImplementedAs=Geolocation
++    ImplementedAs=Geolocation,
++    RuntimeEnabled=DavidiumExposeGeolocation
+ ] partial interface Navigator {
+     readonly attribute Geolocation geolocation;
+ };
+diff --git a/third_party/blink/renderer/modules/csspaint/css_paint_worklet.idl b/third_party/blink/renderer/modules/csspaint/css_paint_worklet.idl
+--- a/third_party/blink/renderer/modules/csspaint/css_paint_worklet.idl
++++ b/third_party/blink/renderer/modules/csspaint/css_paint_worklet.idl
+@@ -4,9 +4,13 @@
+ 
+ // https://drafts.css-houdini.org/css-paint-api/#dom-css-paintworklet
+ 
++// davidium: Firefox, and so Tor Browser, has no CSS Paint API. Hiding
++// CSS.paintWorklet also hides PaintWorkletGlobalScope.devicePixelRatio, which
++// reports the real device pixel ratio.
+ [
+     ImplementedAs=CSSPaintWorklet,
+-    SecureContext
++    SecureContext,
++    RuntimeEnabled=DavidiumExposeCSSPaintAPI
+ ] partial namespace CSS {
+     [CallWith=ScriptState,MeasureAs=PaintWorklet] readonly attribute Worklet paintWorklet;
+ };
 diff --git a/third_party/blink/renderer/modules/mediastream/input_device_info.idl b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
 --- a/third_party/blink/renderer/modules/mediastream/input_device_info.idl
 +++ b/third_party/blink/renderer/modules/mediastream/input_device_info.idl
@@ -280,6 +388,54 @@ diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_track_event.i
      Exposed=Window
  ] interface RTCTrackEvent : Event {
      constructor(DOMString type, RTCTrackEventInit eventInitDict);
+diff --git a/third_party/blink/renderer/modules/screen_details/screen_detailed.idl b/third_party/blink/renderer/modules/screen_details/screen_detailed.idl
+--- a/third_party/blink/renderer/modules/screen_details/screen_detailed.idl
++++ b/third_party/blink/renderer/modules/screen_details/screen_detailed.idl
+@@ -4,9 +4,11 @@
+ 
+ // Interface exposing additional per-screen information.
+ // https://w3c.github.io/window-management/
++// davidium: hidden unless DavidiumExposeWindowManagement is enabled.
+ [
+   Exposed=Window,
+-  SecureContext
++  SecureContext,
++  RuntimeEnabled=DavidiumExposeWindowManagement
+ ] interface ScreenDetailed : Screen {
+   // Distance from a multi-screen origin (e.g. primary screen top left) to the
+   // left edge of the screen area.
+diff --git a/third_party/blink/renderer/modules/screen_details/screen_details.idl b/third_party/blink/renderer/modules/screen_details/screen_details.idl
+--- a/third_party/blink/renderer/modules/screen_details/screen_details.idl
++++ b/third_party/blink/renderer/modules/screen_details/screen_details.idl
+@@ -4,9 +4,11 @@
+ 
+ // Interface exposing multi-screen information.
+ // https://w3c.github.io/window-management/
++// davidium: hidden unless DavidiumExposeWindowManagement is enabled.
+ [
+   Exposed=Window,
+-  SecureContext
++  SecureContext,
++  RuntimeEnabled=DavidiumExposeWindowManagement
+ ] interface ScreenDetails : EventTarget {
+   // The set of available screens with additional per-screen info.
+   readonly attribute FrozenArray<ScreenDetailed> screens;
+diff --git a/third_party/blink/renderer/modules/screen_details/window_screen_details.idl b/third_party/blink/renderer/modules/screen_details/window_screen_details.idl
+--- a/third_party/blink/renderer/modules/screen_details/window_screen_details.idl
++++ b/third_party/blink/renderer/modules/screen_details/window_screen_details.idl
+@@ -4,9 +4,11 @@
+ 
+ // Permission-gated access to multi-screen information.
+ // https://w3c.github.io/window-management/
++// davidium: Firefox, and so Tor Browser, has no Window Management API.
+ [
+     SecureContext,
+-    ImplementedAs=WindowScreenDetails
++    ImplementedAs=WindowScreenDetails,
++    RuntimeEnabled=DavidiumExposeWindowManagement
+ ] partial interface Window {
+   [CallWith=ScriptState, Measure, RaisesException] Promise<ScreenDetails> getScreenDetails();
+ };
 diff --git a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
 --- a/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
 +++ b/third_party/blink/renderer/modules/screen_orientation/screen_orientation.cc
@@ -570,7 +726,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "Canvas2dCanvasFilter",
-@@ -3364,6 +3368,54 @@
+@@ -3364,6 +3368,64 @@
        // events.
        name: "DavidiumExposeSensors",
      },
@@ -622,10 +778,20 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
 +      // SharedArrayBufferTransferAllowed.
 +      name: "DavidiumExposeSharedArrayBuffer",
 +    },
++    {
++      // Firefox, and so Tor Browser, has no Window Management API
++      // (window.getScreenDetails, ScreenDetails, ScreenDetailed and
++      // screen.isExtended), which reveals every connected screen.
++      name: "DavidiumExposeWindowManagement",
++    },
++    {
++      // Firefox, and so Tor Browser, has no CSS Paint API (CSS.paintWorklet).
++      name: "DavidiumExposeCSSPaintAPI",
++    },
      {
        name: "Fledge",
        public: true,
-@@ -3634,9 +3686,12 @@
+@@ -3634,9 +3696,12 @@
      },
      {
        // Tracking bug for the implementation: https://crbug.com/430204832
@@ -638,7 +804,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        // A feature flag that controls whether the geometry mapper singular
-@@ -3734,7 +3789,18 @@
+@@ -3734,7 +3799,18 @@
        status: "experimental",
      },
      {
@@ -657,7 +823,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "GraphemeClusterBoundsCheck",
-@@ -5783,8 +5849,12 @@
+@@ -5783,8 +5859,12 @@
        status: "stable",
      },
      {
@@ -670,7 +836,7 @@ diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 
      },
      {
        name: "RTCRtpTransport",
-@@ -7284,9 +7354,13 @@
+@@ -7284,9 +7364,13 @@
        status: "experimental",
      },
      {

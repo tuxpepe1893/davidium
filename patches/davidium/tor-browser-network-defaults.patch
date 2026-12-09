@@ -1,4 +1,20 @@
-# Tor Browser network defaults: geolocation blocked by default, DNS over HTTPS always off, captive portal detection never runs.
+# Tor Browser network defaults: geolocation blocked by default, DNS over HTTPS always off, captive portal detection and the error-page DNS probe never run.
+diff --git a/chrome/browser/net/net_error_tab_helper.cc b/chrome/browser/net/net_error_tab_helper.cc
+--- a/chrome/browser/net/net_error_tab_helper.cc
++++ b/chrome/browser/net/net_error_tab_helper.cc
+@@ -287,8 +287,10 @@ bool NetErrorTabHelper::ProbesAllowed() const {
+   if (testing_state_ != TESTING_DEFAULT)
+     return testing_state_ == TESTING_FORCE_ENABLED;
+ 
+-  // TODO(juliatuttle): Disable on mobile?
+-  return *resolve_errors_with_web_service_;
++  // davidium: the DNS probe queries the system name servers and Google Public
++  // DNS over UDP, which does not go through Tor. Never run it, whatever the
++  // alternate-error-pages pref, policy or extension API says.
++  return false;
+ }
+ 
+ void NetErrorTabHelper::SendInfo() {
 diff --git a/chrome/browser/net/stub_resolver_config_reader.cc b/chrome/browser/net/stub_resolver_config_reader.cc
 --- a/chrome/browser/net/stub_resolver_config_reader.cc
 +++ b/chrome/browser/net/stub_resolver_config_reader.cc
