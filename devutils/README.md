@@ -7,13 +7,13 @@ Everything here is meant to run in a development shell or container, from the re
 ## Checks
 
 * `validate_config.py`: sanity checks over the config files (patches exist and are in `patches/series` once, GN flags sorted, `downloads.ini` format). Calls `check_patch_files.py`, `check_gn_flags.py` and `check_downloads_ini.py`, which can also run alone.
-* `validate_patches.py`: checks that every patch applies, in order, to a Chromium source tree (`-l <tree>`). Without a tree, `-r` fetches the files the patches touch from Google's servers (needs `requests`; `-c` caches them).
+* `validate_patches.py`: checks that every patch applies, in order, to a Chromium source tree (`-l <tree>`). Without a tree, `-r` fetches the files the patches touch from Google's servers (needs `requests`). `-c DIR` is a debugging option that stores those files in an empty directory.
 * `check_files_exist.py`: checks that every file named in `pruning.list` and `domain_substitution.list` exists in a source tree.
 * `check_build_pins.py`: checks the pinned build tools (Node.js, Go, TypeScript, libclang, esbuild) in `Dockerfile` and `docker/build/build.sh` against the Chromium source.
 
 ## Maintenance
 
-* `update_lists.py`: updates `pruning.list` and `domain_substitution.list` from a Chromium source tree (it downloads and unpacks one if needed) after a Chromium version change.
+* `update_lists.py`: updates `pruning.list` and `domain_substitution.list` from a pristine Chromium source tree (`-t <tree>`, which must already exist: the script downloads nothing) after a Chromium version change.
 * `protect_master.sh`: sets branch protection through the GitHub API (owner only, needs `gh`).
 * `set_quilt_vars.sh`, `set_quilt_vars.fish`: set the quilt variables for editing `patches/` (use `source`).
 

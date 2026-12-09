@@ -39,15 +39,14 @@ a white eagle in profile, pale-blue beak open in a fierce cry; centered, flat an
 
 ## Packaging
 
-This repository contains the ungoogled-chromium patch/tooling layer, rather than
-a Chromium source tree or desktop packaging project. These are ready-to-use
-assets; adding them does not itself change an existing browser binary.
+The Linux build uses these files itself. `docker/build/apply_branding.py`, which `docker/build/build.sh` runs after the patches, copies `windows/davidium.ico` and `macos/davidium.icns` over Chromium's icon files in the source tree, and the `linux/hicolor` PNG sizes over its `product_logo_<size>.png` files. `build.sh` also puts `linux/hicolor` into `share/icons` of the build output, and the Flatpak installs those icons under its own application ID. davidium supports Linux only: the macOS and Windows icons are copied into the source tree but no supported build uses them. The notes below are for anyone who packages them.
 
 - **macOS:** include `davidium.icns` in the application bundle's
   `Contents/Resources` and use `davidium.icns` for `CFBundleIconFile` in
   `Contents/Info.plist` before signing. Chromium versions with compiled
   `Assets.car` or Icon Composer assets also need their build's catalog
-  regenerated; replacing an ICNS alone does not replace those catalogs.
+  regenerated; replacing an ICNS alone does not replace those catalogs
+  (`patches/davidium/branding-use-app-icns.patch` makes the app use `app.icns`).
 - **Windows:** use `windows/davidium.ico` as the executable and installer icon
   resource. In an unpacked Chromium source tree, the executable's usual input is
   `chrome/app/theme/chromium/win/chromium.ico`.
@@ -61,9 +60,9 @@ assets; adding them does not itself change an existing browser binary.
   for the scale factor (e.g. the 200% `product_logo_16.png` takes the 32 px PNG).
   Use the master SVG for `chrome/app/theme/chromium/product_logo.svg`.
 
-No browser rebuild or installed-system icon-cache qualification was performed.
 The included verification checks SVG parsing, PNG dimensions/transparency,
-all nine ICO frame sizes, and decoding of every ICNS representation.
+all nine ICO frame sizes, and decoding of every ICNS representation. It does not
+check how an icon looks in an installed system.
 
 ## Attribution
 
