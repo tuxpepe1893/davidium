@@ -90,6 +90,9 @@ jobs:
       - name: Test that the Dockerfile and the Flatpak manifest pin the same Tor and libevent
         run: python docker/components/test_check_updates.py
 
+      - name: Test the bundled component build helpers
+        run: python docker/components/test_build_components.py
+
   validate-with-source:
     runs-on: ubuntu-latest
     steps:
