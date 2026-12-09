@@ -142,7 +142,7 @@ python3 docker/components/check_updates.py --help
 * CI runs the MCP tests with `python -m pytest docker/mcp -q`. The plain `unittest` command above runs the same tests without pytest.
 * `check_build_pins.py` compares the pinned Node.js, Go, TypeScript, libclang and esbuild versions in `Dockerfile` and `docker/build/build.sh` with what the Chromium source expects.
 * `docker/build/test-*.sh` and `test_source_state.py` test the build script's decisions, without Docker and without Chromium, on a small fake tree. `docker/build/test-ccache.sh` tests the ccache settings and needs the build image (its header says how to run it).
-* `docker/runtime/smoke-test.sh` checks a running davidium container end to end through its MCP server: Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls, the browser sandbox, and that the browser makes no direct connections. It needs a built image. Use `--direct` after starting the container with `DAVIDIUM_TOR=0` to check the direct mode.
+* `docker/runtime/smoke-test.sh` checks a running davidium container end to end through its MCP server: Tor routing, the bundled extensions, HTTPS-Only mode, the settings controls, the browser sandbox, and that the browser makes no direct connections. It needs a built image, and `docker`, `curl` and `python3` on the host. Use `--direct` after starting the container with `DAVIDIUM_TOR=0` to check the direct mode.
 
 For Python code in `utils/` and `devutils/`, CI also runs yapf, pylint and pytest:
 

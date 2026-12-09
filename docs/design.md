@@ -144,7 +144,7 @@ The settings page (`chrome://settings/system`) has a "new circuit" button that s
 
 ### Security levels
 
-The three levels, Standard, Safer and Safest, follow Tor Browser's. The level is stored in Local State (`davidium.security_level`, default Standard). A change applies after a restart. An invalid stored value, or a missing preference, counts as Safest.
+The three levels, Standard, Safer and Safest, follow Tor Browser's. The level is stored in Local State (`davidium.security_level`, default Standard). A change applies after a restart. An out-of-range stored value counts as Safest. A renderer started without a Local State object also gets Safest. A preference that was never set is Standard.
 
 * **Safer and Safest:** every renderer gets `--js-flags=--jitless`, which turns off the JIT, asm.js and native regular expressions as Tor Browser does. MathML is disabled in web content (`security-levels.patch`).
 * **Safest:** SVG, including SVG images, is disabled in web content.

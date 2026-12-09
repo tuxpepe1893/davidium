@@ -18,18 +18,21 @@ There are no releases yet. You build davidium yourself (see [Install and run](#i
 * **Pop-ups and new windows opened by pages become tabs.**
 * **Tor Browser defaults where Chromium has an equivalent.** DuckDuckGo is the default search engine, the home page is the local new tab page, HTTPS-Only Mode is on, geolocation is blocked, `Accept-Language` is fixed to `en-US,en`, and the Google AI integrations are switched off.
 * **Bundled extensions.** [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) with complete filtering on all sites and every stock filter list enabled (the limit of enabled rulesets is raised so all 56 fit), and [NoScript](https://noscript.net/). Both are downloaded at build time at pinned versions and checked against SHA-256 hashes (`docker/components.env`).
-* **MCP server.** `docker/mcp/davidium_mcp.py` starts the browser and lets an agent drive it over the Model Context Protocol: tabs, navigation, page snapshots, clicks, typing, screenshots, and tools for New Identity, the exit country and the security level. It talks to the browser over a private DevTools pipe, so no DevTools port exists. The HTTP transport listens on loopback and needs a bearer token. `--read-only` removes the tools that change anything. Only give the token to agents you trust: an agent can do whatever you can do in the browser. The Docker image runs it by default; the Flatpak runs it with `--mcp`.
+* **MCP server.** `docker/mcp/davidium_mcp.py` starts the browser and lets an agent drive it over the Model Context Protocol: tabs, navigation, page snapshots, clicks, typing, screenshots, and tools for new Tor circuits (`davidium_new_identity`, which does not clear browsing data, unlike Ctrl+Shift+U), the exit country and the security level. It talks to the browser over a private DevTools pipe, so no DevTools port exists. The HTTP transport listens on loopback and needs a bearer token. `--read-only` removes the tools that change anything. Only give the token to agents you trust: an agent can do whatever you can do in the browser. The Docker image runs it by default; the Flatpak runs it with `--mcp`.
 * **Direct (no-Tor) mode: explicit, opt-in, off by default.** Some automation targets block Tor exits. Only `--davidium-no-tor` or `DAVIDIUM_TOR=0` (exactly `0`) turns it on. Any other value, or none, keeps Tor. The mode only removes the Tor proxy: QUIC, DoH, prefetch, update checks and the other protections stay as they are. **It gives up Tor's privacy:** every site sees this machine's IP address, and DNS lookups leave this machine. The browser logs a `DIRECT MODE` line at start-up, and the Tor tools of the MCP server (`davidium_new_identity`, `davidium_set_exit_country`) are not available. `DAVIDIUM_ALLOW_HOSTS` can limit which host names the browser may resolve in this mode.
 
 ## Install and run
 
-There are no downloads. You build the browser, then run it as a Flatpak or in Docker. Everything runs in Docker, so you need Docker and nothing else on the host (the Flatpak install also needs Flatpak). Building the browser takes hours and about 60 GB of disk.
+There are no downloads. You build the browser, then run it as a Flatpak or in Docker. The build runs in Docker. On the host you need Docker, plus `python3` for `flatpak/build-flatpak.sh` and Flatpak to install the bundle. Building the browser takes hours and about 60 GB of disk.
 
 Build the browser. The output is `build/work/dist/davidium`:
 
 ```sh
+mkdir -p build/work
 docker compose --profile build run --rm build
 ```
+
+The first command makes `build/work` yours. If Docker creates it, it belongs to root and the build fails. The build user in the image has user ID 1000. If your user ID is different, run `export BUILD_UID=$(id -u)` and `docker compose --profile build build build` before the build. See [docs/building.md](docs/building.md#build-the-browser).
 
 ### Flatpak
 
@@ -51,13 +54,14 @@ docker compose up --build browser
 
 Open http://localhost:6080/vnc.html to see the browser. The container publishes its ports on `127.0.0.1` only: `6080` for the noVNC view and `9251` for the MCP server (`http://localhost:9251/mcp`). The MCP bearer token is in the container at `/data/profile/davidium/mcp/token`. The first start on a new data volume can take a few minutes while Tor fetches its network consensus. The runtime image is amd64 only.
 
-Useful variables for `docker compose up browser`: `DAVIDIUM_URL` (page to open), `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`, `DAVIDIUM_MCP=0` (turn the MCP server off), `DAVIDIUM_HOST_COUNTRY` (optional two-letter country for the "auto" exit mode), `DAVIDIUM_SANDBOX=0` (turns Chromium's sandbox off; do not do this unless you know why) and `DAVIDIUM_TOR=0` (direct mode, see above). `docker/runtime/entrypoint.sh --help` lists them.
+Useful variables for `docker compose up browser`: `DAVIDIUM_URL` (page to open), `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`, `DAVIDIUM_MCP=0` (turn the MCP server off), `DAVIDIUM_HOST_COUNTRY` (optional two-letter country, used only by the "auto" exit mode, which you can set with the MCP tool `davidium_set_exit_country`; the Settings drop-down offers only random and countries), `DAVIDIUM_SANDBOX=0` (turns Chromium's sandbox off; do not do this unless you know why) and `DAVIDIUM_TOR=0` (direct mode, see above). `docker/runtime/entrypoint.sh --help` lists them.
 
 ## Build from source
 
 The build downloads Chromium at the version in `chromium_version.txt`, prunes binaries, applies the patches in `patches/series`, substitutes domains, and compiles. Rebuilds are incremental: the work directory keeps the source tree, `out/` and a ccache.
 
 ```sh
+mkdir -p build/work                             # once, so the build user can write to it
 docker compose --profile build run --rm build   # build the browser into ./build/work
 docker compose --profile dev run --rm dev       # shell for working on patches and tooling
 ```
@@ -69,7 +73,7 @@ See [docs/building.md](docs/building.md) and [docs/developing.md](docs/developin
 * [docs/building.md](docs/building.md): building
 * [docs/developing.md](docs/developing.md): working on patches and moving to a new Chromium version
 * [docs/design.md](docs/design.md): how the patch set and tooling work
-* [docs/flags.md](docs/flags.md): command-line switches and `chrome://flags` entries added by ungoogled-chromium
+* [docs/flags.md](docs/flags.md): command-line switches and `chrome://flags` entries added by ungoogled-chromium and davidium
 * [docs/default_settings.md](docs/default_settings.md): changed default settings
 * [NOTICE](NOTICE): who wrote what, under which license, and where the source is
 
@@ -101,6 +105,6 @@ davidium is built on the work of many people and projects. [NOTICE](NOTICE) has 
 
 davidium's own files are BSD-3-Clause. See [LICENSE](LICENSE).
 
-The browser binary built from `patches/series` is GPL-3.0-only as a whole, because the series includes four GPL-3.0-only patches from Bromite ([NOTICE](NOTICE), section 2). Chromium's source, the third-party code inside it and davidium's own files keep their own licenses. The bundled components keep theirs: NoScript is GPL-3.0-or-later, uBlock Origin Lite is GPL-3.0, and Tor is BSD-3-Clause (GPL where it is built with `--enable-gpl`, as in the Flatpak). [NOTICE](NOTICE) says which license applies to what and where the complete source of a davidium binary is (section 3). The license texts are in [LICENSES/](LICENSES/).
+The browser binary built from `patches/series` is GPL-3.0-only as a whole, because the series includes four GPL-3.0-only patches from Bromite ([NOTICE](NOTICE), section 2). Chromium's source, the third-party code inside it and davidium's own files keep their own licenses. The bundled components keep theirs: NoScript is GPL-3.0-or-later, uBlock Origin Lite is GPL-3.0, and Tor is BSD-3-Clause (GPL where it is built with `--enable-gpl`, as in the Flatpak and in the Docker image's Ubuntu package). [NOTICE](NOTICE) says which license applies to what and where the complete source of a davidium binary is (section 3). The license texts are in [LICENSES/](LICENSES/).
 
 Tor is a trademark of The Tor Project; all rights reserved. https://torproject.org. This product is not endorsed or sponsored by, or affiliated with, the Tor Project. davidium is an independent fork of ungoogled-chromium. It is not affiliated with, sponsored by or endorsed by Google LLC, the Chromium Project, the ungoogled-chromium project, Mozilla, or the authors of any component named in NOTICE.
