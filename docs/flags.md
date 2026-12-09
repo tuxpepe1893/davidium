@@ -1,104 +1,132 @@
 # List of flags and switches
 
-This is an exhaustive list of command-line switches and flags introduced by ungoogled-chromium.
-Each switch has a corresponding entry on the `chrome://flags` page which can be filtered by searching for `ungoogled-chromium`.
+This is a list of the command-line switches, environment variables and `chrome://flags` entries that davidium adds or changes. Most of them come from [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) and its sources (Bromite, Iridium and others). davidium's own switches come first. Every entry below was checked against the patches in `patches/series`.
 
-If a switch requires a value, you must specify it with an `=` sign; e.g. flag `--foo` with value `bar` should be written as `--foo=bar`.
+If a switch requires a value, you must specify it with an `=` sign. For example, the switch `--foo` with the value `bar` is written `--foo=bar`.
+
+The ungoogled-chromium switches have a `chrome://flags` entry, which can be found by searching for `ungoogled-chromium`.
 
 > **NOTE**: If you add a command-line argument that is also in `chrome://flags`, the flag's state will not be indicated in `chrome://flags`. There is no universal way to ensure command-line flags are taking effect, but you can find if they're being seen by checking `chrome://version`.
 
-- ### Available on all platforms
+## davidium switches and environment variables
 
-  <code>Switch&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code> | Description
-  -- | --
-  `--disable-beforeunload` | Disables JavaScript dialog boxes triggered by `beforeunload`
-  `--disable-grease-tls` | Disables GREASE for TLS. Combined with `--http-accept-header` allows browser to look more like a tor-browser. See https://github.com/ungoogled-software/ungoogled-chromium/issues/783 for more details.
-  `--disable-search-engine-collection` | Disable automatic search engine scraping from webpages.
-  `--extension-mime-request-handling` | Change how extension MIME types (CRX and user scripts) are handled. Acceptable values are `download-as-regular-file` or `always-prompt-for-install`. Leave unset to use normal behavior.
-  `--fingerprinting-canvas-image-data-noise` | (Added flag to Bromite feature) Implements fingerprinting deception for Canvas image data retrieved via JS APIs. In the data, at most 10 pixels are slightly modified.
-  `--fingerprinting-canvas-measuretext-noise` | (Added flag to Bromite feature) Scale the output values of Canvas::measureText() with a randomly selected factor in the range -0.0003% to 0.0003%, which are recomputed on every document initialization.
-  `--fingerprinting-client-rects-noise` | (Added flag to Bromite feature) Implements fingerprinting deception of JS APIs `getClientRects()` and `getBoundingClientRect()` by scaling their output values with a random factor in the range -0.0003% to 0.0003%, which are recomputed for every document instantiation.
-  `--force-punycode-hostnames` | Convert all Internationalized Domain Names to punycode (ASCII representation of Unicode). See https://github.com/ungoogled-software/ungoogled-chromium/issues/370 for more details.
-  `--hide-crashed-bubble` | Hides the bubble box with the message "Restore Pages? Chromium didn't shut down correctly." that shows on startup after the browser did not exit cleanly.
-  `--http-accept-header` | Changes the default value of the `Accept` HTTP header sent with HTTP requests. Combined with `--disable-grease-tls` allows browser to look more like a tor-browser. See https://github.com/ungoogled-software/ungoogled-chromium/issues/783 for more details.
-  `--keep-old-history` | Disables deletion of local browser history after 90 days
-  `--max-connections-per-host` | (from Bromite) Configure the maximum allowed connections per host. Valid values are `6` and `15`
-  `--omnibox-autocomplete-filtering` | Restrict omnibox autocomplete results to a combination of search suggestions (if enabled), bookmarks, and internal chrome pages. Accepts `search`, `search-bookmarks`, `search-chrome`, and `search-bookmarks-chrome`.
-  `--popups-to-tabs` | Makes popups open in new tabs.
-  `--disabling-javascript-optimization-disables-jit` | Disables JIT too if the "JavaScript optimization" setting is turned off
+These are defined in `chrome/browser/davidium/davidium.h` (created by `patches/davidium/tor-core.patch`).
 
-- ### Available only on desktop
+| Name | Description |
+|------|-------------|
+| `--davidium-no-tor` or `DAVIDIUM_TOR=0` | Turns on the explicit **direct (no-Tor) mode**. Off by default. Tor is not started and the browser gets `--no-proxy-server`. QUIC, DNS over HTTPS, prefetching, update checks and the other protections stay as they are. **Every site then sees this computer's IP address, and DNS lookups leave this computer.** Only the switch, or the value exactly `0`, turns it on. Any other value, or none, keeps Tor. The browser logs a `DIRECT MODE` line at start-up. |
+| `DAVIDIUM_ALLOW_HOSTS` | Direct mode only. A comma-separated list of host names (no wildcards, no IP addresses) that the browser may reach. Every other name, and every IP address literal, fails to resolve. Empty or unset means no limit. A value with no valid host name blocks everything. It does not turn direct mode on and has no effect in Tor mode. |
+| `--davidium-tor-socks-port=PORT` | The port of Tor's SOCKS listener on `127.0.0.1`. Default `9250`. A value that is not a port number is ignored. |
+| `DAVIDIUM_HOST_COUNTRY` | An optional two-letter country code. It is used only by the Tor exit mode `auto`: Tor then exits in that country if it has an exit relay there. Without it, `auto` is the same as `random`. The drop-down in Settings offers `random` and the countries, not `auto`; the MCP tool `davidium_set_exit_country` can set `auto`. Nothing looks the country up. |
+| `--davidium-security-level=N` | Internal. The browser sets it on every renderer process (`0` Standard, `1` Safer, `2` Safest) from the security level in Settings. It is not a way to change the level. |
 
-  <code>Switch&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code> | Description
-  -- | --
-  `--bookmark-bar-ntp` | Sets the visibility of the bookmark bar on the New Tab Page. Only takes the value `never`.
-  `--close-confirmation` | Show a warning prompt when closing the browser window. Accepts `last` (prompt when closing the last window with several tabs) and `multiple` (prompt only if more than one window is open). 
-  `--close-window-with-last-tab` | Determines whether a window should close once the last tab is closed. Only takes the value `never`.
-  `--custom-ntp` | Allows setting a custom URL for the new tab page. Value can be internal (e.g. `about:blank` or `chrome://new-tab-page`), external (e.g. `example.com`), or local (e.g. `file:///tmp/startpage.html`). This applies for incognito windows as well when not set to a `chrome://` internal page.
-  `--enable-incognito-themes` | Allows themes to change the appearance of Incognito windows.
-  `--hide-extensions-menu` | Hides the extensions container. This includes the puzzle piece icon as well as any pinned extensions.
-  `--hide-fullscreen-exit-ui` | Hides the "X" that appears when the mouse cursor is moved towards the top of the window in fullscreen mode. Additionally, this hides the "Press F11 to exit full screen" popup.
-  `--hide-tab-close-buttons` | Hides the close buttons on tabs.
-  `--hide-window-buttons` | Hides the close, minimize, and maximize buttons on browser-drawn title bars and reclaims their space for tabs.
-  `--remove-grab-handle` | Removes the reserved empty space in the tabstrip for moving the window.
-  `--scroll-tabs` | Determines if scrolling will cause a switch to a neighboring tab if the cursor hovers over the tabs, or the empty space beside the tabs. The flag requires one the values: `always`, `never`, `incognito-and-guest`. When omitted, the default is to use platform-specific behavior, which is currently enabled only on desktop Linux.
-  `--show-avatar-button` | Sets visibility of the avatar button. The flag requires one of the values: `always`, `incognito-and-guest` (only show Incognito or Guest modes), or `never`.
-  `--tab-hover-cards` | Allows removing the tab hover cards or using a tooltip as a replacement. This can be set with the values `none` or `tooltip`.
+The Tor exit country (`random`, the default, or a country) and the security level (Standard, Safer, Safest) are set in `chrome://settings/system`. A change of the security level applies after a restart.
 
-  - #### Available only on Windows
+The container image and the MCP launcher read more variables (`DAVIDIUM_MCP`, `DAVIDIUM_SANDBOX`, `DAVIDIUM_URL`, `DAVIDIUM_RESOLUTION`, `DAVIDIUM_VNC_PASSWORD`). They belong to `docker/runtime/entrypoint.sh`, not to the browser. `docker/runtime/entrypoint.sh --help` lists them. The MCP server is not part of the browser process: `docker/mcp/davidium_mcp.py` starts the browser, and `--help` of that script lists its options.
 
-    <code>Switch&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code> | Description
-    -- | --
-    `--disable-encryption` | Disable encryption of cookies, passwords, and settings which uses a generated machine-specific encryption key. This is used to enable portable user data directories.
-    `--disable-machine-id` | Disables use of a generated machine-specific ID to lock the user data directory to that machine. This is used to enable portable user data directories.
+### Switches that davidium sets itself
 
+At start-up the browser changes its own command line (`davidium::ApplyEarlyStartupSwitches`). In Tor mode it:
+
+* removes `--no-proxy-server`, `--proxy-auto-detect`, `--proxy-pac-url` and `--proxy-bypass-list`,
+* sets `--proxy-server=socks5://127.0.0.1:<port>` and `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"`,
+* adds `--disable-quic` and `--disable-gpu-shader-disk-cache`,
+* adds the `--disable-blink-features` and `--enable-features=RemoveClientHints` values that hide web APIs (see [design.md](design.md#fingerprinting)).
+
+So `--proxy-server` and `--proxy-bypass-list` have no effect in Tor mode. In direct mode the browser adds `--no-proxy-server` and leaves the other proxy switches as given. `--disable-quic` and `--disable-gpu-shader-disk-cache` are added in direct mode too.
+
+The ungoogled-chromium default for `--webrtc-ip-handling-policy` is `disable_non_proxied_udp`.
+
+## ungoogled-chromium switches
+
+### Available on all platforms
+
+| Switch | Description |
+|--------|-------------|
+| `--disable-beforeunload` | Disables JavaScript dialog boxes triggered by `beforeunload`. |
+| `--disable-grease-tls` | Disables GREASE for TLS. Together with `--http-accept-header` it makes the browser look more like Tor Browser. See [ungoogled-chromium issue 783](https://github.com/ungoogled-software/ungoogled-chromium/issues/783). |
+| `--disable-search-engine-collection` | Disables automatic search engine scraping from web pages. |
+| `--extension-mime-request-handling` | Changes how extension MIME types (CRX and user scripts) are handled. Acceptable values are `download-as-regular-file` and `always-prompt-for-install`. Leave unset for the normal behavior. |
+| `--fingerprinting-canvas-image-data-noise` | (Bromite feature, flag added by ungoogled-chromium.) Fingerprinting deception for canvas image data read through JavaScript: at most 10 pixels are slightly changed. |
+| `--fingerprinting-canvas-measuretext-noise` | (Same.) Scales the output of `Canvas::measureText()` with a random factor in the range -0.0003% to 0.0003%, recomputed on every document initialization. |
+| `--fingerprinting-client-rects-noise` | (Same.) Scales the output of `getClientRects()` and `getBoundingClientRect()` with a random factor in the range -0.0003% to 0.0003%, recomputed for every document instantiation. |
+| `--force-punycode-hostnames` | Converts all internationalized domain names to punycode (their ASCII form). See [ungoogled-chromium issue 370](https://github.com/ungoogled-software/ungoogled-chromium/issues/370). |
+| `--hide-crashed-bubble` | Hides the bubble "Restore Pages? Chromium didn't shut down correctly." that shows at start-up after an unclean exit. |
+| `--http-accept-header` | Changes the default value of the `Accept` HTTP header. See `--disable-grease-tls`. |
+| `--keep-old-history` | Disables the deletion of local browsing history after 90 days. |
+| `--max-connections-per-host` | (From Bromite.) The maximum number of connections per host. Valid values are `6` and `15`. |
+| `--omnibox-autocomplete-filtering` | Limits omnibox autocomplete results to a combination of search suggestions (if enabled), bookmarks and internal chrome pages. Accepts `search`, `search-bookmarks`, `search-chrome` and `search-bookmarks-chrome`. |
+| `--popups-to-tabs` | Makes pop-ups open in new tabs. davidium already does this for `window.open()` pop-ups and new windows (see [design.md](design.md#fingerprinting)). |
+| `--disabling-javascript-optimization-disables-jit` | Also disables the JIT when the "JavaScript optimization" setting is off. |
+
+The three `--fingerprinting-*` switches add noise to a few values. davidium's own approach is different: it reports the same fixed values as Tor Browser (see [design.md](design.md#fingerprinting)). The switches are off by default.
+
+### Available only on desktop
+
+| Switch | Description |
+|--------|-------------|
+| `--bookmark-bar-ntp` | Sets the visibility of the bookmark bar on the new tab page. Only takes the value `never`. |
+| `--close-confirmation` | Shows a warning when closing the browser window. Accepts `last` (when closing the last window with several tabs) and `multiple` (only if more than one window is open). |
+| `--close-window-with-last-tab` | Decides whether a window closes with its last tab. Only takes the value `never`. |
+| `--custom-ntp` | Sets a custom URL for the new tab page. The value can be internal (`about:blank`, `chrome://new-tab-page`), external (`example.com`) or local (`file:///tmp/startpage.html`). It applies to incognito windows too, unless it is a `chrome://` page. davidium does not set a default for it. |
+| `--enable-incognito-themes` | Lets themes change the appearance of incognito windows. |
+| `--hide-extensions-menu` | Hides the extensions container, including the puzzle-piece icon and pinned extensions. |
+| `--hide-fullscreen-exit-ui` | Hides the "X" that appears when the pointer moves to the top of the window in fullscreen, and the "Press F11 to exit full screen" pop-up. |
+| `--hide-tab-close-buttons` | Hides the close buttons on tabs. |
+| `--hide-window-buttons` | Hides the close, minimize and maximize buttons on browser-drawn title bars and uses their space for tabs. |
+| `--remove-grab-handle` | Removes the reserved empty space in the tab strip for moving the window. |
+| `--scroll-tabs` | Decides whether scrolling over the tabs, or the empty space beside them, switches to a neighboring tab. Takes `always`, `never` or `incognito-and-guest`. Without it, the platform's behavior is used, which is on for desktop Linux only. |
+| `--show-avatar-button` | Sets the visibility of the avatar button. Takes `always`, `incognito-and-guest` or `never`. |
+| `--tab-hover-cards` | Removes the tab hover cards, or uses a tooltip instead. Takes `none` or `tooltip`. |
 
 ## Feature flags
 
-Feature flags are similar to switches with the difference being that they are passed as values for the `--enable-features` switch. Multiple features can be passed at the same time by separating them with a comma, e.g. `--enable-features=flag1,flag2,flag3`.
-These are also available on the `chrome://flags` page.
+Feature flags are passed as values of `--enable-features`. Several can be given at once, separated by commas, for example `--enable-features=flag1,flag2,flag3`. They are also on the `chrome://flags` page. davidium itself adds `RemoveClientHints` to `--enable-features` at start-up.
 
-- ### Available on all platforms
+### Available on all platforms
 
-  Feature | Description
-  -- | --
-  `MinimalReferrers` | Removes all cross-origin referrers and strips same-origin referrers down to the origin. Has lower precedence than `NoCrossOriginReferrers`.
-  `NoCrossOriginReferrers` | Removes all cross-origin referrers. Has lower precedence than `NoReferrers`.
-  `NoReferrers` | Removes all referrers.
-  `ReducedSystemInfo` | Reduces the amount of system information obatainable through headers and javascript, also causes hardwareConcurrency to respond with two cores.
-  `RemoveClientHints` | Removes client hints (information sent to servers about your system, similar to a user agent).
-  `SetIpv6ProbeFalse` | Forces the result of the browser's IPv6 probing (i.e. IPv6 connectivity test) to be unsuccessful. This causes IPv4 addresses to be prioritized over IPv6 addresses. Without this flag, the probing result is set to be successful, which causes IPv6 to be used over IPv4 when possible.
-  `SpoofWebGLInfo` | Return generic values for WebGLDebugRendererInfo to remove a potential data leak while preventing potential website breakage.
-  `IncreaseIncognitoStorageQuota` | Makes Incognito and Guest profiles compute the storage quota with the same algorithm that regular profiles use. This makes it harder for websites to detect Incognito mode, but may allow sites to induce heavy memory pressure.
+| Feature | Description |
+|---------|-------------|
+| `MinimalReferrers` | Removes all cross-origin referrers and reduces same-origin referrers to the origin. Has lower precedence than `NoCrossOriginReferrers`. |
+| `NoCrossOriginReferrers` | Removes all cross-origin referrers. Has lower precedence than `NoReferrers`. |
+| `NoReferrers` | Removes all referrers. |
+| `ReducedSystemInfo` | Reduces the system information that headers and JavaScript give out, and makes `hardwareConcurrency` report two cores. |
+| `RemoveClientHints` | Removes client hints (information about your system sent to servers, similar to the user agent). davidium turns this on. |
+| `SetIpv6ProbeFalse` | Makes the result of the IPv6 connectivity test fail, so IPv4 addresses are preferred over IPv6. Without it, the test counts as successful and IPv6 is preferred when possible. |
+| `SpoofWebGLInfo` | Returns generic values for `WebGLDebugRendererInfo`, to remove a data leak without breaking sites. |
+| `IncreaseIncognitoStorageQuota` | Makes incognito and guest profiles compute the storage quota the way regular profiles do. This makes incognito mode harder to detect, but lets sites cause heavy memory use. |
+| `CertificateTransparencyAskBeforeEnabling` | The flag "Enforce Certificate Transparency". ungoogled-chromium turns it on by default, in builds that are not Google Chrome. |
 
-- ### Available only on desktop
+### Available only on desktop
 
-  Feature | Description
-  -- | --
-  `ClearDataOnExit` | Clears all browsing data on exit.
-  `DisableLinkDrag` | Prevents dragging of links and selected text. Allows selecting text from a middle of a link. Also allows starting selection without first clearing the existing one. This behaviour is similar to the one from older Opera. See https://github.com/ungoogled-software/ungoogled-chromium/pull/2080 and https://github.com/ungoogled-software/ungoogled-chromium/discussions/2055 for more information.
-  `DisableQRGenerator` | Disables the QR generator for sharing page links.
-
+| Feature | Description |
+|---------|-------------|
+| `ClearDataOnExit` | Clears all browsing data on exit. |
+| `DisableLinkDrag` | Prevents dragging of links and selected text, allows selecting text from the middle of a link, and allows starting a selection without clearing the existing one. Like older versions of Opera. See [ungoogled-chromium pull request 2080](https://github.com/ungoogled-software/ungoogled-chromium/pull/2080) and [discussion 2055](https://github.com/ungoogled-software/ungoogled-chromium/discussions/2055). |
+| `DisableQRGenerator` | Disables the QR code generator for sharing page links. |
 
 ## Flags for existing switches
 
-Chromium contains switches that do no have corresponding entries in `chrome://flags`. For convenience, ungoogled-chromium has created entries for some of the commonly-used switches.
+Chromium has switches that have no entry in `chrome://flags`. ungoogled-chromium added entries for some of them.
 
-- ### Available on all platforms
-  <code>Switch&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code> | Description
-  -- | --
-  `--disable-top-sites` | Disables the top sites and most visited entries on the new tab page.
-  `--disable-webgl` | Disable all versions of WebGL.
-  `--enable-low-end-device-mode` | Force low-end device mode when set.
-  `--force-dark-mode` | Forces dark mode in UI for platforms that support it.
-  `--force-prefers-reduced-motion` / `--force-prefers-no-reduced-motion` |  The flag "Force reduced motion" sets one of these two switches. Forces whether the user desires reduced motion, regardless of system settings.
-  `--no-default-browser-check` | Disables the default browser check.
-  `--no-pings` | Don't send hyperlink auditing pings.
-  `--proxy-bypass-list` | Bypass proxy specified in `--proxy-server` for the given list of hosts. Only has an effect when `--proxy-server` is set.
-  `--proxy-server` | Specify a custom proxy configuration, overriding system proxy settings. See https://www.chromium.org/developers/design-documents/network-settings/#command-line-options-for-proxy-settings for more details.
-  `--webrtc-ip-handling-policy` | Restrict which IP addresses and interfaces WebRTC uses.
-- ### Available only on desktop
-  <code>Switch&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code> | Description
-  -- | --
-  `--incognito` | Start in Incognito.
-  `--start-maximized` | Starts the browser maximized, regardless of any previous settings.
+### Available on all platforms
+
+| Switch | Description |
+|--------|-------------|
+| `--disable-top-sites` | Disables the top sites and most visited entries on the new tab page. |
+| `--disable-webgl` | Disables all versions of WebGL. |
+| `--enable-low-end-device-mode` | Forces low-end device mode. |
+| `--force-dark-mode` | Forces dark mode in the user interface on platforms that support it. |
+| `--force-prefers-reduced-motion` / `--force-prefers-no-reduced-motion` | The flag "Force reduced motion" sets one of the two. It forces whether the user wants reduced motion, whatever the system setting is. |
+| `--no-pings` | Does not send hyperlink auditing pings. |
+| `--proxy-bypass-list` | Hosts that bypass the proxy given by `--proxy-server`. **No effect in davidium's Tor mode** (see above). |
+| `--proxy-server` | A custom proxy configuration that overrides the system proxy settings. **No effect in davidium's Tor mode** (see above). See the [Chromium documentation](https://www.chromium.org/developers/design-documents/network-settings/#command-line-options-for-proxy-settings). |
+| `--webrtc-ip-handling-policy` | Restricts which IP addresses and interfaces WebRTC uses. The default in davidium is `disable_non_proxied_udp`. |
+
+### Available only on desktop
+
+| Switch | Description |
+|--------|-------------|
+| `--incognito` | Starts in incognito mode. |
+| `--no-default-browser-check` | Disables the default browser check. |
+| `--start-maximized` | Starts the browser maximized, whatever the earlier settings were. |
