@@ -86,19 +86,19 @@ build/work/dist/davidium/                 x64 browser (davidium-linux-arm64 for 
 build/work/dist/davidium.report.json      how the tree was prepared, compile time, ccache statistics
 ```
 
-`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor. The Docker runtime image adds Tor from Ubuntu's `tor` package, and the Flatpak builds Tor from source.
+`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor or fonts. The Docker runtime image and the Flatpak both build Tor from source and add the Tor Browser font set. A browser started straight from this directory, outside the Flatpak and Docker, uses the fonts of the system it runs on and has no tmpfs for its profile.
 
 NoScript and uBlock Origin Lite are downloaded in the `package` step at the versions pinned in `docker/components.env`, checked against their SHA-256 hashes, and patched by the files in `docker/components/patches`.
 
 ## Run the browser in Docker
 
-The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC:
+The `runtime` image copies `build/work/dist/davidium` into an Ubuntu image with Tor, Xvfb and noVNC. Tor 0.4.9.18 and libevent 2.1.13 are built from source in a `tor-build` stage (the versions, checksums and configure options of the Flatpak manifest; keep them in step), and the fonts are downloaded in a `fonts` stage by `docker/runtime/fetch-fonts.py`, which reads the list and the SHA-256 values from the Flatpak manifest. Both stages need network access during `docker compose build`. The image has no Ubuntu `tor` or `fonts-*` package.
 
 ```sh
 docker compose up --build browser
 ```
 
-Then open http://localhost:6080/vnc.html. The README lists the variables the container reads, and `docker/runtime/entrypoint.sh --help` prints them. The container needs the seccomp profile `docker/runtime/seccomp.json`, which `docker-compose.yml` already uses, so that Chromium's sandbox can start.
+Then open http://localhost:6080/vnc.html. `docker-compose.yml` mounts a 2 GiB tmpfs at `/ram` and the browser keeps its profile there, so it is gone when the container stops. Without a tmpfs (a plain `docker run`), start the container with `--tmpfs /ram:uid=1000,gid=1000,mode=700,size=2g`, or the entrypoint prints a warning and writes the profile to the volume. The README lists the variables the container reads, and `docker/runtime/entrypoint.sh --help` prints them. The container needs the seccomp profile `docker/runtime/seccomp.json`, which `docker-compose.yml` already uses, so that Chromium's sandbox can start.
 
 ## Build the Flatpak
 

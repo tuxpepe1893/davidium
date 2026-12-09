@@ -197,7 +197,7 @@ Do this in the development container.
 7. Build the browser (`docker compose --profile build run --rm build`) and run it. A new Chromium version is not done until it builds and starts.
 8. Submit the result as a pull request.
 
-The bundled components have their own pins. `docker/components/check_updates.py` (run weekly by `.github/workflows/component-updates.yml`) tells you when NoScript, uBlock Origin Lite, Tor or libevent has a newer release. To update one, follow the header of that script and `docker/components.env`, and update `NOTICE`.
+The bundled components have their own pins. `docker/components/check_updates.py` (run weekly by `.github/workflows/component-updates.yml`) tells you when NoScript, uBlock Origin Lite, Tor or libevent has a newer release. To update one, follow the header of that script and `docker/components.env`, and update `NOTICE`. Tor and libevent are pinned twice, in the Flatpak manifest and in the `tor-build` stage of the `Dockerfile`; change both together and keep the versions and checksums the same. The fonts have one list, the `fonts` module of the Flatpak manifest, which `docker/runtime/fetch-fonts.py` reads for the Docker image.
 
 ### Domain substitution and the lists
 
