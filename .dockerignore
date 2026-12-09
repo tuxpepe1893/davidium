@@ -3,16 +3,19 @@ build/work/*
 !build/work/dist
 **/__pycache__
 *.pyc
-.env
-.env.*
-*.pem
-*.key
-*.p12
-*.p8
-credentials*.json
+
+# Secrets and credentials never enter the build context
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.p8
+**/credentials*.json
+
+# Editor, agent and Flatpak state
 .claude
 .vscode
 .idea
-.flatpak-builder
-flatpak/.flatpak-builder
+**/.flatpak-builder
 *.flatpak

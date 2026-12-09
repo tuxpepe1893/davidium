@@ -31,8 +31,8 @@ credentials*.json
 # Flatpak build output
 .flatpak-builder/
 flatpak/.flatpak-builder/
-flatpak/build-dir/
-flatpak/repo/
-build-dir/
-repo/
+/build-dir/
+/repo/
+/flatpak/build-dir/
+/flatpak/repo/
 *.flatpak
