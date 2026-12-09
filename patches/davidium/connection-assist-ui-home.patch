@@ -228,7 +228,7 @@ new file mode 100644
 +};
 +
 +// TorStrings.sys.mjs, bootstrapStatus, in the order of the file. The four tags
-+// of getLocalizedStatus() (aboutTorConnect.js:268-283) follow.
++// of getLocalizedStatus() (aboutTorConnect.js:275-286) follow.
 +constexpr PhaseName kPhases[] = {
 +    {"starting", BootstrapPhase::kStarting},
 +    {"conn_pt", BootstrapPhase::kConnPt},
@@ -337,7 +337,7 @@ new file mode 100644
 +//     bootstrapStatus (26 phases) and bootstrapWarning (9 reasons), whose
 +//     English words are in toolkit/torbutton/chrome/locale/en-US/
 +//     torlauncher.properties;
-+//   browser/components/torconnect/content/aboutTorConnect.js:268-283,
++//   browser/components/torconnect/content/aboutTorConnect.js:275-286,
 +//     getLocalizedStatus(): the four tags that Tor Browser maps onto another
 +//     phase (conn_dir, handshake_dir, conn_or, handshake_or).
 +//
@@ -482,7 +482,7 @@ new file mode 100644
 +  EXPECT_EQ(BootstrapPhase::kDone, ParseBootstrapPhase("done"));
 +}
 +
-+// aboutTorConnect.js:268-283, getLocalizedStatus().
++// aboutTorConnect.js:275-286, getLocalizedStatus().
 +TEST(DavidiumBootstrapPhaseTest, TorBrowsersFourAliases) {
 +  EXPECT_EQ(BootstrapPhase::kConn, ParseBootstrapPhase("conn_dir"));
 +  EXPECT_EQ(BootstrapPhase::kOnehopCreate,

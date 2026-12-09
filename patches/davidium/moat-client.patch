@@ -21,12 +21,20 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 +    "//chrome/browser/davidium:moat_pt_parse",
      "//chrome/browser/davidium:onion_auth_temporary_keys",
      "//chrome/browser/davidium:onion_location",
-     "//chrome/browser/davidium:tor_circuit_table",
+     "//chrome/browser/davidium:security_level",
+diff --git a/chrome/browser/davidium/OWNERS b/chrome/browser/davidium/OWNERS
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/OWNERS
+@@ -0,0 +1,3 @@
++# The davidium code in this directory is maintained in the davidium
++# repository (https://github.com/tuxpepe1893/davidium). Its maintainers are
++# listed in that repository's CODEOWNERS file.
 diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/moat_client.cc
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/moat_client.cc
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,423 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -104,6 +112,22 @@ new file mode 100644
 +          "that identifies the user or the browser."
 +        destination: OTHER
 +        destination_other: "bridges.torproject.org"
++        internal {
++          contacts {
++            owners: "//chrome/browser/davidium/OWNERS"
++          }
++        }
++        # USER_CONTENT: "any data originating from user input" (the enum's
++        # own comment in traffic_annotation.proto): the captcha solution the
++        # user typed. LOCATION: the country or region the user picked in
++        # Connection Assist, which can differ from what the IP address shows;
++        # when none is picked, "country" is null and the service decides from
++        # the IP address, which is not sent as data. Nothing else is sent.
++        user_data {
++          type: USER_CONTENT
++          type: LOCATION
++        }
++        last_reviewed: "2026-12-09"
 +      }
 +      policy {
 +        cookies_allowed: NO
@@ -1411,7 +1435,7 @@ diff --git a/tools/traffic_annotation/summary/annotations.xml b/tools/traffic_an
   <item id="private_ai_tls_client" added_in_milestone="158" content_hash_code="06ded3c7" os_list="linux,windows,chromeos,android" file_path="components/private_ai/tls_websocket_client.cc" />
   <item id="actor_file_upload_tool" added_in_milestone="159" content_hash_code="07969238" os_list="linux,windows,android,chromeos" file_path="chrome/browser/actor/tools/file_upload_tool.cc" />
   <item id="context_hub_memory_bank_image_fetch" added_in_milestone="157" content_hash_code="00b233f1" os_list="linux,windows,android,chromeos" file_path="chrome/browser/context_hub/context_hub_service.cc" />
-+ <item id="davidium_moat" added_in_milestone="158" content_hash_code="036da0cc" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
++ <item id="davidium_moat" added_in_milestone="158" content_hash_code="0448820e" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
  </annotations>
 diff --git a/tools/traffic_annotation/summary/grouping.xml b/tools/traffic_annotation/summary/grouping.xml
 --- a/tools/traffic_annotation/summary/grouping.xml

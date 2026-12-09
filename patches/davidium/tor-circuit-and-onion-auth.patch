@@ -129,10 +129,10 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_control.cc",
      "davidium/tor_control.h",
      "davidium/tor_service.cc",
-@@ -1054,7 +1062,9 @@ source_set("core") {
- 
+@@ -1055,7 +1063,9 @@ source_set("core") {
    deps = [
      "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:security_level",
 +    "//chrome/browser/davidium:tor_circuit_table",
      "//chrome/browser/davidium:tor_connection_config",
 +    "//chrome/browser/davidium:tor_control_parse",
@@ -150,7 +150,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -5843,6 +5844,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+@@ -5842,6 +5843,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
  void ChromeContentBrowserClient::CreateThrottlesForNavigation(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
@@ -163,7 +163,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -33,17 +33,41 @@ source_set("tor_pt_config") {
+@@ -33,6 +33,26 @@ source_set("tor_pt_config") {
    deps = [ "//base" ]
  }
  
@@ -187,11 +187,13 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +  public_deps = [ ":tor_control_parse" ]
 +}
 +
- # Small, fast tests for davidium code that has no browser dependencies:
- #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
- test("davidium_unittests") {
+ # The security levels and their fail-safe rule (header only).
+ source_set("security_level") {
+   sources = [ "security_level.h" ]
+@@ -44,13 +64,17 @@ test("davidium_unittests") {
    sources = [
      "exit_country_unittest.cc",
+     "security_level_unittest.cc",
 +    "tor_circuit_table_unittest.cc",
      "tor_connection_config_unittest.cc",
 +    "tor_control_parse_unittest.cc",
@@ -199,6 +201,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
    ]
    deps = [
      ":exit_country",
+     ":security_level",
 +    ":tor_circuit_table",
      ":tor_connection_config",
 +    ":tor_control_parse",

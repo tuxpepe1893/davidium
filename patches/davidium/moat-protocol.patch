@@ -31,7 +31,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # Parsers and command builders for Tor's control protocol (circuits, streams,
  # bridges, onion service client authorization). Plain C++ with no dependencies
  # at all, so it can be tested without building the browser.
-@@ -97,6 +119,8 @@ test("davidium_unittests") {
+@@ -102,6 +124,8 @@ test("davidium_unittests") {
    sources = [
      "crypto_address_matcher_unittest.cc",
      "exit_country_unittest.cc",
@@ -39,8 +39,8 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +    "moat_pt_parse_unittest.cc",
      "onion_auth_temporary_keys_unittest.cc",
      "onion_location_unittest.cc",
-     "tor_circuit_table_unittest.cc",
-@@ -107,6 +131,8 @@ test("davidium_unittests") {
+     "security_level_unittest.cc",
+@@ -113,6 +137,8 @@ test("davidium_unittests") {
    deps = [
      ":crypto_address_matcher",
      ":exit_country",
@@ -48,7 +48,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +    ":moat_pt_parse",
      ":onion_auth_temporary_keys",
      ":onion_location",
-     ":tor_circuit_table",
+     ":security_level",
 diff --git a/chrome/browser/davidium/moat_json.cc b/chrome/browser/davidium/moat_json.cc
 new file mode 100644
 --- /dev/null

@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -355,6 +355,15 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -351,6 +351,15 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
  

@@ -225,9 +225,9 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 +    "//chrome/browser/davidium:crypto_address_matcher",
      "//chrome/browser/davidium:exit_country",
 +    "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:security_level",
      "//chrome/browser/davidium:tor_circuit_table",
      "//chrome/browser/davidium:tor_connection_config",
-     "//chrome/browser/davidium:tor_control_parse",
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
@@ -241,7 +241,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/ui/login/http_auth_coordinator.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-@@ -8471,6 +8474,12 @@ void ChromeContentBrowserClient::IsClipboardCopyAllowedByPolicy(
+@@ -8470,6 +8473,12 @@ void ChromeContentBrowserClient::IsClipboardCopyAllowedByPolicy(
    callback =
        glic::WrapClipboardCopyAllowedCallback(source, data, std::move(callback));
  
@@ -257,7 +257,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -53,18 +53,50 @@ source_set("tor_circuit_table") {
+@@ -53,6 +53,34 @@ source_set("tor_circuit_table") {
    public_deps = [ ":tor_control_parse" ]
  }
  
@@ -289,25 +289,29 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +  deps = [ ":bech32_checksum" ]
 +}
 +
- # Small, fast tests for davidium code that has no browser dependencies:
+ # The security levels and their fail-safe rule (header only).
+ source_set("security_level") {
+   sources = [ "security_level.h" ]
+@@ -62,7 +90,9 @@ source_set("security_level") {
  #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
  test("davidium_unittests") {
    sources = [
 +    "crypto_address_matcher_unittest.cc",
      "exit_country_unittest.cc",
 +    "onion_location_unittest.cc",
+     "security_level_unittest.cc",
      "tor_circuit_table_unittest.cc",
      "tor_connection_config_unittest.cc",
-     "tor_control_parse_unittest.cc",
+@@ -70,7 +100,9 @@ test("davidium_unittests") {
      "tor_pt_config_unittest.cc",
    ]
    deps = [
 +    ":crypto_address_matcher",
      ":exit_country",
 +    ":onion_location",
+     ":security_level",
      ":tor_circuit_table",
      ":tor_connection_config",
-     ":tor_control_parse",
 diff --git a/chrome/browser/davidium/bech32_checksum.cc b/chrome/browser/davidium/bech32_checksum.cc
 new file mode 100644
 --- /dev/null

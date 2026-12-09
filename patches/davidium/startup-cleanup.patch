@@ -33,15 +33,15 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "components/prefs/pref_registry_simple.h"
  #include "components/prefs/pref_service.h"
  
-@@ -72,7 +72,6 @@ bool GetBundledDir(base::FilePath* dir) {
- }
- 
- int g_startup_security_level = kSecurityLevelSafe;
+@@ -76,7 +76,6 @@ bool GetBundledDir(base::FilePath* dir) {
+ // default to Standard: until OnBrowserStartup() has run it is "not captured",
+ // which GetStartupSecurityLevel() turns into the strictest level.
+ int g_startup_security_level = kSecurityLevelNotCaptured;
 -base::Process g_mcp_process;
  
- int ClampSecurityLevel(int level) {
-   if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
-@@ -127,31 +126,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+ // Copies the installed extension into the profile (if needed) and writes the
+ // current security level next to it. Returns the profile directory to load,
+@@ -123,31 +122,67 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
  
  }  // namespace
  
@@ -126,7 +126,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  int GetStartupSecurityLevel() {
-@@ -173,9 +208,8 @@ int GetSocksPort(const base::CommandLine& command_line) {
+@@ -169,9 +204,8 @@ int GetSocksPort(const base::CommandLine& command_line) {
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
@@ -138,7 +138,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -187,6 +221,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -183,6 +217,18 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
      // switches already given are left alone; --no-proxy-server overrides them.
      command_line->AppendSwitch("no-proxy-server");
@@ -157,7 +157,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    } else {
      // Replace any proxy settings given on the command line. These are the only
      // ones that could send traffic around Tor.
-@@ -209,150 +255,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -205,150 +251,17 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
  
@@ -314,7 +314,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
-@@ -385,21 +298,6 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -381,21 +294,6 @@ void OnBrowserStartup(PrefService* local_state,
      command_line->AppendSwitchNative(kLoadExtensionSwitch, extension_paths);
    }
  
@@ -336,7 +336,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    TorService::Config config;
    const base::FilePath tor_dir = exe_dir.AppendASCII(kTorDirName);
    config.tor_binary = tor_dir.AppendASCII(kTorBinaryName);
-@@ -408,27 +306,22 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -404,27 +302,22 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -378,8 +378,8 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 +#include <string_view>
  
  #include "base/files/file_path.h"
- 
-@@ -28,9 +29,6 @@ namespace davidium {
+ #include "chrome/browser/davidium/security_level.h"
+@@ -29,9 +30,6 @@ namespace davidium {
  // Local State (browser-wide) preferences.
  inline constexpr char kSecurityLevelPref[] = "davidium.security_level";
  inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
@@ -387,9 +387,9 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 -inline constexpr char kHostCountryCheckedPref[] =
 -    "davidium.tor.host_country_checked";
  
- // Security levels, matching Tor Browser's Standard, Safer and Safest.
- inline constexpr int kSecurityLevelSafe = 0;
-@@ -43,48 +41,37 @@ inline constexpr int kDefaultSocksPort = 9250;
+ // The SOCKS port Tor listens on, on 127.0.0.1. Chosen away from the 9050 and
+ // 9150 ports used by system Tor and Tor Browser so they can run side by side.
+@@ -39,48 +37,37 @@ inline constexpr int kDefaultSocksPort = 9250;
  // Command-line switch to use a different port.
  inline constexpr char kSocksPortSwitch[] = "davidium-tor-socks-port";
  

@@ -100,10 +100,10 @@ diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1054,6 +1054,8 @@ source_set("core") {
- 
+@@ -1055,6 +1055,8 @@ source_set("core") {
    deps = [
      "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:security_level",
 +    "//chrome/browser/davidium:tor_connection_config",
 +    "//chrome/browser/davidium:tor_pt_config",
      ":active_use_util",
@@ -112,7 +112,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -13,12 +13,38 @@ source_set("exit_country") {
+@@ -13,6 +13,26 @@ source_set("exit_country") {
    ]
  }
  
@@ -136,17 +136,19 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +  deps = [ "//base" ]
 +}
 +
- # Small, fast tests for davidium code that has no browser dependencies:
- #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
- test("davidium_unittests") {
--  sources = [ "exit_country_unittest.cc" ]
-+  sources = [
-+    "exit_country_unittest.cc",
+ # The security levels and their fail-safe rule (header only).
+ source_set("security_level") {
+   sources = [ "security_level.h" ]
+@@ -24,10 +44,14 @@ test("davidium_unittests") {
+   sources = [
+     "exit_country_unittest.cc",
+     "security_level_unittest.cc",
 +    "tor_connection_config_unittest.cc",
 +    "tor_pt_config_unittest.cc",
-+  ]
+   ]
    deps = [
      ":exit_country",
+     ":security_level",
 +    ":tor_connection_config",
 +    ":tor_pt_config",
      "//testing/gtest",
@@ -176,7 +178,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  // Switch that makes the proxy of the command line the only one (see
  // components/proxy_config/pref_proxy_config_tracker_impl.cc). Tor mode only.
-@@ -262,6 +269,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -258,6 +265,85 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
    registry->RegisterIntegerPref(kSecurityLevelPref, kSecurityLevelSafe);
    // Tor Browser picks exits at random, so that is the default.
    registry->RegisterStringPref(kExitModePref, kExitModeRandom);
@@ -262,7 +264,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
-@@ -275,6 +361,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -271,6 +357,16 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitch("no-proxy-server");
      // The lock below only makes sense with the Tor proxy.
      command_line->RemoveSwitch(kLockProxySwitch);
@@ -279,7 +281,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -376,6 +472,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -372,6 +468,7 @@ void OnBrowserStartup(PrefService* local_state,
    config.work_dir = work_dir.AppendASCII("tor");
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
@@ -287,12 +289,12 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    const bool direct = IsDirectMode(*command_line);
    if (direct) {
      // The one line that says so. Logged at WARNING so it is not filtered out.
-@@ -405,9 +502,15 @@ void AppendRendererSwitches(base::CommandLine* command_line,
-           : kSecurityLevelSafest;
+@@ -407,9 +504,15 @@ void AppendRendererSwitches(base::CommandLine* command_line) {
+   const int level = GetStartupSecurityLevel();
    if (level >= kSecurityLevelSafer) {
      // Tor Browser turns off the JIT and native regexps at Safer and Safest
 -    // (SecurityLevel.sys.mjs). V8's jitless mode covers both. It also turns
--    // asm.js off at every level, but V8 in Chromium 158 has no asm.js, so
+-    // asm.js off at every level, but V8 in Chromium 159 has no asm.js, so
 -    // there is nothing to switch off.
 +    // (SecurityLevel.sys.mjs: javascript.options.ion, .baselinejit and
 +    // .native_regexp). --jitless (v8/src/flags/flag-definitions.h) turns off
@@ -300,7 +302,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 +    // expressions (regexp_interpret_all), and takes the WebAssembly object out
 +    // of the global scope (v8/src/wasm/wasm-js.cc, expose_wasm), which Tor
 +    // Browser leaves to NoScript at those levels. SecurityLevel.sys.mjs also
-+    // keeps javascript.options.asmjs off at every level, but V8 in Chromium 158
++    // keeps javascript.options.asmjs off at every level, but V8 in Chromium 159
 +    // has no asm.js pipeline (no src/asmjs, no flag), so --jitless has nothing
 +    // to switch off there and no other switch is needed.
      AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
@@ -309,7 +311,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -26,10 +26,39 @@ class CommandLine;
+@@ -27,10 +27,39 @@ class CommandLine;
  
  namespace davidium {
  
@@ -346,10 +348,10 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 +inline constexpr char kFirewallPortsPref[] =
 +    "davidium.tor.firewall.allowed_ports";
 +
- // Security levels, matching Tor Browser's Standard, Safer and Safest.
- inline constexpr int kSecurityLevelSafe = 0;
- inline constexpr int kSecurityLevelSafer = 1;
-@@ -63,6 +92,18 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
+ // The SOCKS port Tor listens on, on 127.0.0.1. Chosen away from the 9050 and
+ // 9150 ports used by system Tor and Tor Browser so they can run side by side.
+ inline constexpr int kDefaultSocksPort = 9250;
+@@ -59,6 +88,18 @@ inline constexpr char kDefaultHomepage[] = "chrome://newtab/";
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
  

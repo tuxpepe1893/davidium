@@ -76,7 +76,7 @@ diff --git a/chrome/app/generated_resources.grd.gritdeps b/chrome/app/generated_
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -86,9 +86,14 @@ inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
+@@ -82,9 +82,14 @@ inline constexpr char kTorEnvVar[] = "DAVIDIUM_TOR";
  // effect in Tor mode. See BuildDirectModeHostRules().
  inline constexpr char kAllowHostsEnvVar[] = "DAVIDIUM_ALLOW_HOSTS";
  

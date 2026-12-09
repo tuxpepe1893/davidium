@@ -39,7 +39,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
  // Crashpad's database layout: the report files are in these directories.
  constexpr const char* kCrashDatabaseDirs[] = {"new", "pending", "completed",
-@@ -183,69 +178,64 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
+@@ -179,69 +174,64 @@ base::FilePath PrepareExtension(const base::FilePath& installed_root,
    return destination;
  }
  
@@ -156,7 +156,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  int GetStartupSecurityLevel() {
-@@ -289,6 +279,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+@@ -285,6 +275,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
                                  defaults.firewall.enabled);
    registry->RegisterStringPref(kFirewallPortsPref,
                                 defaults.firewall.allowed_ports);
@@ -164,7 +164,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
-@@ -355,65 +346,11 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -351,65 +342,11 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      return;
    }
  
@@ -235,7 +235,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
    // Tor carries TCP only. QUIC stays off in direct mode too.
    command_line->AppendSwitch("disable-quic");
-@@ -479,11 +416,21 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -475,11 +412,21 @@ void OnBrowserStartup(PrefService* local_state,
      LOG(WARNING) << "davidium: DIRECT MODE (--" << kNoTorSwitch << " or "
                   << kTorEnvVar << "=0): Tor is NOT started and traffic does "
                   << "NOT go through Tor";
@@ -261,7 +261,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -112,11 +112,19 @@ void WriteConnectionSettings(PrefService* local_state,
+@@ -108,11 +108,19 @@ void WriteConnectionSettings(PrefService* local_state,
  // True only if direct (no-Tor) mode was explicitly requested. See kNoTorSwitch.
  bool IsDirectMode(const base::CommandLine& command_line);
  

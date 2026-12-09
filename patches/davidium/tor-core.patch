@@ -92,16 +92,12 @@ new file mode 100644
 +  return base::PathService::Get(base::DIR_EXE, dir);
 +}
 +
-+int g_startup_security_level = kSecurityLevelSafe;
++// The level OnBrowserStartup() read from Local State: the one NoScript was
++// given and the one every renderer gets, until the next start. It must not
++// default to Standard: until OnBrowserStartup() has run it is "not captured",
++// which GetStartupSecurityLevel() turns into the strictest level.
++int g_startup_security_level = kSecurityLevelNotCaptured;
 +base::Process g_mcp_process;
-+
-+int ClampSecurityLevel(int level) {
-+  if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
-+    // Out of range means something is wrong with the pref. Be strict.
-+    return kSecurityLevelSafest;
-+  }
-+  return level;
-+}
 +
 +// Copies the installed extension into the profile (if needed) and writes the
 +// current security level next to it. Returns the profile directory to load,
@@ -167,7 +163,7 @@ new file mode 100644
 +}
 +
 +int GetStartupSecurityLevel() {
-+  return g_startup_security_level;
++  return ClampSecurityLevel(g_startup_security_level);
 +}
 +
 +int GetSocksPort(const base::CommandLine& command_line) {
@@ -423,15 +419,19 @@ new file mode 100644
 +  TorService::Get().Stop();
 +}
 +
-+void AppendRendererSwitches(base::CommandLine* command_line,
-+                            PrefService* local_state) {
-+  if (!local_state) {
-+    // Fail safe: without the preference, use the strictest level.
-+    AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
-+    return;
-+  }
-+  const int level =
-+      ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref));
++void AppendRendererSwitches(base::CommandLine* command_line) {
++  // The level of the start, not the live preference. NoScript is given the
++  // level once, at start-up (OnBrowserStartup()), and a change of the level
++  // applies after a restart, so a renderer that is started in between must run
++  // the level NoScript runs, or the layers would disagree (--jitless and
++  // --davidium-security-level of one level, NoScript's policy of another).
++  // Tor Browser 16.0 does the same: a change of the level is written just
++  // before the restart (SecurityLevel.sys.mjs, setSecurityLevelBeforeRestart())
++  // and NoScript is not sent the new level mid-session (the comment at
++  // "Set the noscript safety level once at startup"). Fail safe: before
++  // OnBrowserStartup() has run this is the strictest level
++  // (GetStartupSecurityLevel()).
++  const int level = GetStartupSecurityLevel();
 +  if (level >= kSecurityLevelSafer) {
 +    // Tor Browser turns off the JIT, asm.js and native regexps at Safer and
 +    // Safest. V8's jitless mode covers all three.
@@ -444,7 +444,7 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/davidium.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,103 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -455,6 +455,7 @@ new file mode 100644
 +#include <string>
 +
 +#include "base/files/file_path.h"
++#include "chrome/browser/davidium/security_level.h"
 +
 +class PrefRegistrySimple;
 +class PrefService;
@@ -478,11 +479,6 @@ new file mode 100644
 +inline constexpr char kHostCountryPref[] = "davidium.tor.host_country";
 +inline constexpr char kHostCountryCheckedPref[] =
 +    "davidium.tor.host_country_checked";
-+
-+// Security levels, matching Tor Browser's Standard, Safer and Safest.
-+inline constexpr int kSecurityLevelSafe = 0;
-+inline constexpr int kSecurityLevelSafer = 1;
-+inline constexpr int kSecurityLevelSafest = 2;
 +
 +// The SOCKS port Tor listens on, on 127.0.0.1. Chosen away from the 9050 and
 +// 9150 ports used by system Tor and Tor Browser so they can run side by side.
@@ -532,12 +528,18 @@ new file mode 100644
 +// Browser process shutdown. Stops Tor.
 +void OnBrowserShutdown();
 +
-+// Adds the security-level switches to a renderer's command line.
-+void AppendRendererSwitches(base::CommandLine* command_line,
-+                            PrefService* local_state);
++// Adds the security-level switches to a renderer's command line. The level is
++// the one captured by OnBrowserStartup() (GetStartupSecurityLevel()), the same
++// one the bundled NoScript was given, not the stored preference, so that a
++// change of the preference does not reach new renderers before the restart.
++void AppendRendererSwitches(base::CommandLine* command_line);
 +
-+// The security level that was applied when this browser session started.
-+// Changing the preference takes effect after a restart.
++// The security level that was applied when this browser session started: the
++// preference as OnBrowserStartup() read it. Changing the preference takes
++// effect after a restart, for NoScript and for every renderer alike (Tor
++// Browser 16.0 does the same, SecurityLevel.sys.mjs). Before OnBrowserStartup()
++// has run (direct mode runs it too; tests and early processes may not) this
++// is the strictest level, not Standard.
 +int GetStartupSecurityLevel();
 +
 +// Returns the SOCKS port in use for this run.
@@ -1096,6 +1098,43 @@ new file mode 100644
 +}
 +
 +}  // namespace davidium
+diff --git a/chrome/browser/davidium/security_level.h b/chrome/browser/davidium/security_level.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/security_level.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_SECURITY_LEVEL_H_
++#define CHROME_BROWSER_DAVIDIUM_SECURITY_LEVEL_H_
++
++namespace davidium {
++
++// Security levels, matching Tor Browser's Standard, Safer and Safest. Header
++// only and without dependencies, so that the rule below can be tested on its
++// own (security_level_unittest.cc); davidium.h includes this file.
++inline constexpr int kSecurityLevelSafe = 0;
++inline constexpr int kSecurityLevelSafer = 1;
++inline constexpr int kSecurityLevelSafest = 2;
++// What the level captured at start-up holds until OnBrowserStartup() has run.
++// Not a level: it is read as the strictest one (ClampSecurityLevel()).
++inline constexpr int kSecurityLevelNotCaptured = -1;
++
++// Any value that is not one of the three levels (a damaged preference, or
++// kSecurityLevelNotCaptured) gives the strictest level, never Standard by
++// accident.
++constexpr int ClampSecurityLevel(int level) {
++  if (level < kSecurityLevelSafe || level > kSecurityLevelSafest) {
++    return kSecurityLevelSafest;
++  }
++  return level;
++}
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_SECURITY_LEVEL_H_
 diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/tor_service.cc
 new file mode 100644
 --- /dev/null

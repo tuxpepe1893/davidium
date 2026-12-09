@@ -19,11 +19,12 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/tor_service.cc",
      "davidium/tor_service.h",
      "chrome_content_browser_client.cc",
-@@ -1049,6 +1053,7 @@ source_set("core") {
+@@ -1049,6 +1053,8 @@ source_set("core") {
    }
  
    deps = [
 +    "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:security_level",
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
@@ -31,7 +32,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,37 @@
 +# Copyright 2026 The davidium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -47,12 +48,21 @@ new file mode 100644
 +  ]
 +}
 +
++# The security levels and their fail-safe rule (header only).
++source_set("security_level") {
++  sources = [ "security_level.h" ]
++}
++
 +# Small, fast tests for davidium code that has no browser dependencies:
 +#   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
 +test("davidium_unittests") {
-+  sources = [ "exit_country_unittest.cc" ]
++  sources = [
++    "exit_country_unittest.cc",
++    "security_level_unittest.cc",
++  ]
 +  deps = [
 +    ":exit_country",
++    ":security_level",
 +    "//testing/gtest",
 +
 +    # Not //base/test:run_all_unittests: it needs the test fonts, which the
@@ -121,7 +131,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "chrome/browser/davidium/tor_service.h"
  #include "base/functional/bind.h"
  #include "components/prefs/pref_registry_simple.h"
-@@ -224,6 +225,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -220,6 +221,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
    if (!command_line->HasSwitch("custom-ntp")) {
      command_line->AppendSwitchASCII("custom-ntp", kDefaultHomepage);
    }
@@ -130,23 +140,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  namespace {
-@@ -431,18 +434,17 @@ void OnBrowserShutdown() {
- 
- void AppendRendererSwitches(base::CommandLine* command_line,
-                             PrefService* local_state) {
--  if (!local_state) {
--    // Fail safe: without the preference, use the strictest level.
--    AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
--    return;
--  }
-+  // Fail safe: without the preference, use the strictest level.
-   const int level =
--      ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref));
-+      local_state
-+          ? ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref))
-+          : kSecurityLevelSafest;
-   if (level >= kSecurityLevelSafer) {
-     // Tor Browser turns off the JIT, asm.js and native regexps at Safer and
+@@ -443,6 +446,7 @@ void AppendRendererSwitches(base::CommandLine* command_line) {
      // Safest. V8's jitless mode covers all three.
      AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
    }
@@ -209,6 +203,54 @@ new file mode 100644
 +}  // namespace davidium
 +
 +#endif  // CHROME_BROWSER_DAVIDIUM_FINGERPRINTING_H_
+diff --git a/chrome/browser/davidium/security_level_unittest.cc b/chrome/browser/davidium/security_level_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/security_level_unittest.cc
+@@ -0,0 +1,43 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <limits>
++
++#include "chrome/browser/davidium/security_level.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++// The three levels pass through unchanged.
++TEST(DavidiumSecurityLevelTest, ClampKeepsTheThreeLevels) {
++  EXPECT_EQ(kSecurityLevelSafe, ClampSecurityLevel(kSecurityLevelSafe));
++  EXPECT_EQ(kSecurityLevelSafer, ClampSecurityLevel(kSecurityLevelSafer));
++  EXPECT_EQ(kSecurityLevelSafest, ClampSecurityLevel(kSecurityLevelSafest));
++}
++
++// Anything that is not a level (a damaged preference) is the strictest level,
++// never Standard.
++TEST(DavidiumSecurityLevelTest, ClampTurnsOutOfRangeIntoSafest) {
++  EXPECT_EQ(kSecurityLevelSafest, ClampSecurityLevel(-2));
++  EXPECT_EQ(kSecurityLevelSafest, ClampSecurityLevel(3));
++  EXPECT_EQ(kSecurityLevelSafest, ClampSecurityLevel(1000));
++  EXPECT_EQ(kSecurityLevelSafest,
++            ClampSecurityLevel(std::numeric_limits<int>::min()));
++  EXPECT_EQ(kSecurityLevelSafest,
++            ClampSecurityLevel(std::numeric_limits<int>::max()));
++}
++
++// The value that the level captured at start-up holds before
++// OnBrowserStartup() has run (direct mode and tests included) must give the
++// strictest level, so that a renderer started before the capture is never
++// Standard by accident (GetStartupSecurityLevel(), AppendRendererSwitches()).
++TEST(DavidiumSecurityLevelTest, NotCapturedIsTheStrictestLevel) {
++  EXPECT_NE(kSecurityLevelSafe, kSecurityLevelNotCaptured);
++  EXPECT_NE(kSecurityLevelSafer, kSecurityLevelNotCaptured);
++  EXPECT_NE(kSecurityLevelSafest, kSecurityLevelNotCaptured);
++  EXPECT_EQ(kSecurityLevelSafest,
++            ClampSecurityLevel(kSecurityLevelNotCaptured));
++}
++
++}  // namespace davidium
 diff --git a/chrome/browser/davidium/tor_control.cc b/chrome/browser/davidium/tor_control.cc
 new file mode 100644
 --- /dev/null

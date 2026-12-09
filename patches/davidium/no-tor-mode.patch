@@ -2,7 +2,7 @@
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
-@@ -144,6 +144,15 @@ bool IsMcpEnabled(const base::CommandLine& command_line) {
+@@ -140,6 +140,15 @@ bool IsMcpEnabled(const base::CommandLine& command_line) {
        exe_dir.AppendASCII("mcp").AppendASCII("davidium_mcp.py"));
  }
  
@@ -16,9 +16,9 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 +}
 +
  int GetStartupSecurityLevel() {
-   return g_startup_security_level;
+   return ClampSecurityLevel(g_startup_security_level);
  }
-@@ -173,24 +182,30 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -169,24 +178,30 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      return;
    }
  
@@ -67,7 +67,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    command_line->AppendSwitch("disable-quic");
  
    // The MCP server talks to the browser over DevTools. Use a random port on
-@@ -318,6 +333,9 @@ void StartMcp(const base::CommandLine& command_line,
+@@ -314,6 +329,9 @@ void StartMcp(const base::CommandLine& command_line,
    if (command_line.HasSwitch(kMcpReadOnlySwitch)) {
      mcp.AppendArg("--read-only");
    }
@@ -77,7 +77,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
    base::LaunchOptions options;
  #if BUILDFLAG(IS_WIN)
-@@ -388,10 +406,20 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -384,10 +402,20 @@ void OnBrowserStartup(PrefService* local_state,
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
    config.host_country = host_country;
@@ -103,7 +103,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -65,6 +65,16 @@ inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
+@@ -61,6 +61,16 @@ inline constexpr char kMcpReadOnlySwitch[] = "davidium-mcp-read-only";
  inline constexpr char kMcpEnvVar[] = "DAVIDIUM_MCP";
  inline constexpr int kDefaultMcpPort = 9251;
  
@@ -120,7 +120,7 @@ diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidi
  inline constexpr char kDefaultHomepage[] = "https://www.google.com/";
  
  void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
-@@ -72,9 +82,13 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+@@ -68,9 +78,13 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
  // True if the built-in MCP server should run in this browser.
  bool IsMcpEnabled(const base::CommandLine& command_line);
  

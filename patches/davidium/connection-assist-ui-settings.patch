@@ -467,7 +467,7 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
        this.davidiumConnectionSaved_ = true;
        this.refreshDavidiumState_();
      }
-@@ -719,14 +792,524 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -719,14 +792,526 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
        return;
      }
      const savedBridges = result.settings.bridges;
@@ -721,9 +721,11 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chro
 +  }
 +
 +  // Why Tor failed, in the words of Tor Browser (aboutTorConnect.js,
-+  // getMaybeLocalizedError()). Tor's own text is never shown; a phase or reason
-+  // that Tor Browser has no words for is left out, and the sentence says only
-+  // that Tor failed.
++  // getMaybeLocalizedError()). Tor's own English text is never shown. For a
++  // phase or reason that Tor Browser has no words for, the handler passes the
++  // raw TAG or REASON value of Tor's control protocol, as Tor Browser does
++  // (system_handler.cc, AssistStateToDict()). When either is missing, the
++  // sentence says only that Tor failed.
 +  private davidiumAssistErrorText_(): string {
 +    const state = this.davidiumAssist_;
 +    if (!state) {

@@ -62,12 +62,11 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -3208,6 +3209,8 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3208,6 +3209,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
  
      MaybeCopyDisableWebRtcEncryptionSwitch(command_line, browser_command_line,
                                             chrome::GetChannel());
-+    davidium::AppendRendererSwitches(command_line,
-+                                     g_browser_process->local_state());
++    davidium::AppendRendererSwitches(command_line);
      if (process) {
        {
          Profile* profile =

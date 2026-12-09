@@ -8,8 +8,8 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "//chrome/browser/davidium:exit_country",
 +    "//chrome/browser/davidium:onion_auth_temporary_keys",
      "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:security_level",
      "//chrome/browser/davidium:tor_circuit_table",
-     "//chrome/browser/davidium:tor_connection_config",
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
@@ -30,22 +30,22 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # Which Onion-Location (response header or <meta>) names an onion service of the
  # page (Tor Browser's IsValidOnionLocation()). Needs only GURL.
  source_set("onion_location") {
-@@ -87,6 +97,7 @@ test("davidium_unittests") {
+@@ -92,6 +102,7 @@ test("davidium_unittests") {
    sources = [
      "crypto_address_matcher_unittest.cc",
      "exit_country_unittest.cc",
 +    "onion_auth_temporary_keys_unittest.cc",
      "onion_location_unittest.cc",
+     "security_level_unittest.cc",
      "tor_circuit_table_unittest.cc",
-     "tor_connection_config_unittest.cc",
-@@ -96,6 +107,7 @@ test("davidium_unittests") {
+@@ -102,6 +113,7 @@ test("davidium_unittests") {
    deps = [
      ":crypto_address_matcher",
      ":exit_country",
 +    ":onion_auth_temporary_keys",
      ":onion_location",
+     ":security_level",
      ":tor_circuit_table",
-     ":tor_connection_config",
 diff --git a/chrome/browser/davidium/onion_auth.cc b/chrome/browser/davidium/onion_auth.cc
 --- a/chrome/browser/davidium/onion_auth.cc
 +++ b/chrome/browser/davidium/onion_auth.cc

@@ -10,7 +10,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/actor/actor_commit_deferring_condition.h"
  #include "chrome/browser/after_startup_task_utils.h"
-@@ -3450,6 +3451,14 @@ ChromeContentBrowserClient::AllowServiceWorker(
+@@ -3449,6 +3450,14 @@ ChromeContentBrowserClient::AllowServiceWorker(
    CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
    GURL first_party_url = top_frame_origin ? top_frame_origin->GetURL() : GURL();
  

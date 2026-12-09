@@ -38,7 +38,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # Parsers and command builders for Tor's control protocol (circuits, streams,
  # bridges, onion service client authorization). Plain C++ with no dependencies
  # at all, so it can be tested without building the browser.
-@@ -117,6 +146,8 @@ source_set("crypto_address_matcher") {
+@@ -122,6 +151,8 @@ source_set("security_level") {
  #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
  test("davidium_unittests") {
    sources = [
@@ -47,7 +47,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "crypto_address_matcher_unittest.cc",
      "exit_country_unittest.cc",
      "moat_json_unittest.cc",
-@@ -129,6 +160,8 @@ test("davidium_unittests") {
+@@ -135,6 +166,8 @@ test("davidium_unittests") {
      "tor_pt_config_unittest.cc",
    ]
    deps = [
@@ -56,7 +56,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      ":crypto_address_matcher",
      ":exit_country",
      ":moat_json",
-@@ -139,6 +172,7 @@ test("davidium_unittests") {
+@@ -146,6 +179,7 @@ test("davidium_unittests") {
      ":tor_connection_config",
      ":tor_control_parse",
      ":tor_pt_config",
@@ -517,8 +517,8 @@ new file mode 100644
 +// Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1), re-implemented here:
 +//   toolkit/modules/TorConnect.sys.mjs
 +//     TorConnectStage (:712-724) and TorConnectError (:52-77);
-+//     beginBootstrapping() and the handling of its result (:1366-1614);
-+//     _confirmBootstrapping() (:1366-1415), which says where an attempt may
++//     beginBootstrapping() and the handling of its result (:1420-1614);
++//     _confirmBootstrapping() (:1366-1411), which says where an attempt may
 +//     begin; chooseRegion() (:1811-1820); the reset when the bridge settings
 +//     change (:1103-1130);
 +//     AutoBootstrapAttempt (:341-703), which walks the list.
@@ -604,7 +604,7 @@ new file mode 100644
 +  AssistError error = AssistError::kNone;
 +  // Tor Browser's potentiallyBlocked: a bootstrap has failed (not counting
 +  // being offline or cancelled) and Tor has not connected since. The settings
-+  // banner is shown while it is true (connection.mjs:248-268).
++  // banner is shown while it is true (connection.mjs:247-267).
 +  bool potentially_blocked = false;
 +  // The region the location list starts on: "automatic", the last region the
 +  // user chose, or the region Moat detected in the last attempt
@@ -670,7 +670,7 @@ new file mode 100644
 +};
 +
 +// Where an attempt may begin (TorConnect.sys.mjs, _confirmBootstrapping(),
-+// :1384-1396): from kChooseRegion with any region, and from kRegionNotFound
++// :1384-1400): from kChooseRegion with any region, and from kRegionNotFound
 +// and kConfirmRegion with an explicit region only ("automatic" is refused
 +// there). `region` is a value of NormalizeAssistRegion().
 +bool CanBeginAssist(const AssistState& state, std::string_view region);
@@ -711,7 +711,7 @@ new file mode 100644
 +//     in every other case kFinalError: an explicit region is unlikely to do
 +//     better a second time, and the other errors are not about the region
 +//     (:1579-1601, tor-browser#42550, #43488).
-+//   kAssistCancelled: back to the begin stage (:1613-1618).
++//   kAssistCancelled: back to the begin stage (:1607-1613).
 +//   kAssistSucceeded, kAssistFailed and kAssistCancelled also make a detected
 +//     region the default (:1486-1488).
 +//   kChooseRegion: kChooseRegion, if potentially_blocked and the stage is
@@ -946,7 +946,7 @@ diff --git a/chrome/browser/davidium/connection_assist_regions.h b/chrome/browse
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_regions.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,69 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -964,7 +964,7 @@ new file mode 100644
 +// nothing else, so it can be tested without building the browser.
 +//
 +// Tor Browser 16.0: browser/components/torconnect/content/aboutTorConnect.js
-+// (:838-941, populateDelayedRegionOptions() and setRegionOptions()) and
++// (:867-917, populateDelayedRegionOptions() and setRegionOptions()) and
 +// TorConnectParent.sys.mjs ("torconnect:get-regions"): the "Frequently selected
 +// locations" group is moat_countries.json, the "Other locations" group has
 +// every region of the locale data, and both are sorted by their localized
@@ -973,10 +973,11 @@ new file mode 100644
 +// that Tor Browser's region set (mozIntl.sys.mjs :160-433, read by
 +// TorConnect.sys.mjs getRegionNames() :1262-1273) does not have: CQ, EA, IC
 +// (no countries), AX, PS, SJ and UM. The offered set is therefore ICU's codes
-+// (254 in Chromium 158) minus those seven, 247 regions there, all of which Tor
-+// Browser offers. Tor Browser names 25 codes more that ICU cannot name: CP
-+// (Clipperton Island), QM, QS, QU, QW, QX, QZ and XA to XW (XA, XB, XC, XD, XE,
-+// XG, XH, XJ, XL, XM, XP, XQ, XR, XS, XT, XU, XV, XW), for example Gaza Strip (XG) and West Bank (XW)
++// (254 with ICU 78.2 of Chromium 159, all seven among them) minus those seven,
++// 247 regions there, all of which Tor Browser offers. Tor Browser names 25
++// codes more that ICU cannot name: CP (Clipperton Island), QM, QS, QU, QW, QX,
++// QZ and XA to XW (XA, XB, XC, XD, XE, XG, XH, XJ, XL, XM, XP, XQ, XR, XS, XT,
++// XU, XV, XW), for example Gaza Strip (XG) and West Bank (XW)
 +// (toolkit/locales/en-US/toolkit/intl/regionNames.ftl:56-274). They are not
 +// offered here, because ICU gives no name for them. What Moat answers for any
 +// of these codes, or for the seven left out, was not checked.
@@ -1019,7 +1020,7 @@ diff --git a/chrome/browser/davidium/connection_assist_regions_unittest.cc b/chr
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connection_assist_regions_unittest.cc
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,155 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1113,12 +1114,20 @@ new file mode 100644
 +  EXPECT_TRUE(Find(list.all, "tw"));
 +  EXPECT_TRUE(Find(list.all, "xk"));
 +  EXPECT_TRUE(Find(list.all, "hk"));
-+  // Every ICU code but those seven.
-+  size_t icu_countries = 0;
++  // Every code in ICU's own country list but those seven. The count comes from
++  // ICU, not from a number in this test, so that an ICU update that adds or
++  // removes a country does not break it (ICU 78.2 in Chromium 159 lists 254
++  // codes, all seven among them, so 247 regions). A listed code that is one of
++  // the seven is not counted, so the count is right also if ICU drops one.
++  const std::set<std::string> not_offered = {"CQ", "EA", "IC", "AX",
++                                             "PS", "SJ", "UM"};
++  size_t expected = 0;
 +  for (const char* const* c = icu::Locale::getISOCountries(); c && *c; ++c) {
-+    ++icu_countries;
++    if (!not_offered.contains(*c)) {
++      ++expected;
++    }
 +  }
-+  EXPECT_EQ(icu_countries - 7, list.all.size());
++  EXPECT_EQ(expected, list.all.size());
 +}
 +
 +TEST_F(ConnectionAssistRegionsTest, NamesAreInTheLanguageRequested) {

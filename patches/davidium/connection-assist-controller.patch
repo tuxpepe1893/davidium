@@ -1004,7 +1004,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  #include "chrome/browser/davidium/exit_country.h"
  #include "chrome/browser/davidium/fingerprinting.h"
  #include "chrome/browser/davidium/onion_location_tab_helper.h"
-@@ -445,6 +446,9 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -441,6 +442,9 @@ void OnBrowserStartup(PrefService* local_state,
  }
  
  void OnBrowserShutdown() {
@@ -1017,7 +1017,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 diff --git a/chrome/browser/davidium/davidium.h b/chrome/browser/davidium/davidium.h
 --- a/chrome/browser/davidium/davidium.h
 +++ b/chrome/browser/davidium/davidium.h
-@@ -40,7 +40,8 @@ inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
+@@ -41,7 +41,8 @@ inline constexpr char kExitModePref[] = "davidium.tor.exit_mode";
  // Browser. Bridge lines and the proxy password are stored as plain text, as
  // they are there.
  inline constexpr char kBridgesEnabledPref[] = "davidium.tor.bridges.enabled";
@@ -1046,7 +1046,7 @@ diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/mo
  #include "content/public/browser/network_service_instance.h"
  #include "net/base/isolation_info.h"
  #include "net/base/load_flags.h"
-@@ -59,28 +57,30 @@ constexpr char kMoatIsolationUrl[] = "https://davidium-moat.invalid/";
+@@ -59,20 +57,22 @@ constexpr char kMoatIsolationUrl[] = "https://davidium-moat.invalid/";
  constexpr net::NetworkTrafficAnnotationTag kMoatTrafficAnnotation =
      net::DefineNetworkTrafficAnnotation("davidium_moat", R"(
        semantics {
@@ -1078,7 +1078,8 @@ diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/mo
 +          "nothing that identifies the user or the browser."
          destination: OTHER
          destination_other: "bridges.torproject.org"
-       }
+         internal {
+@@ -95,8 +95,8 @@ constexpr net::NetworkTrafficAnnotationTag kMoatTrafficAnnotation =
        policy {
          cookies_allowed: NO
          setting:
@@ -1089,7 +1090,7 @@ diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/mo
          policy_exception_justification: "Not implemented."
        })");
  
-@@ -224,22 +224,17 @@ void MoatClient::UseMeek() {
+@@ -240,22 +240,17 @@ void MoatClient::UseMeek() {
      return;
    }
  

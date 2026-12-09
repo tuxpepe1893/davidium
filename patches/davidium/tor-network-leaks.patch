@@ -39,9 +39,9 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  // Appends `value` to a comma-separated switch, keeping what is already there.
  void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
                                    const char* switch_name,
-@@ -81,6 +93,46 @@ int ClampSecurityLevel(int level) {
-   return level;
- }
+@@ -77,6 +89,46 @@ bool GetBundledDir(base::FilePath* dir) {
+ // which GetStartupSecurityLevel() turns into the strictest level.
+ int g_startup_security_level = kSecurityLevelNotCaptured;
  
 +// Deletes every crash report in the Crashpad database at `database_dir`, and
 +// leaves the database itself (Crashpad is running and has it open). Runs on a
@@ -86,7 +86,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  // Copies the installed extension into the profile (if needed) and writes the
  // current security level next to it. Returns the profile directory to load,
  // or an empty path if the extension is not part of this build.
-@@ -221,6 +273,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -217,6 +269,8 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      // Explicit opt-in, see kNoTorSwitch: no Tor and no proxy. The proxy
      // switches already given are left alone; --no-proxy-server overrides them.
      command_line->AppendSwitch("no-proxy-server");
@@ -95,7 +95,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
      // Optional allowlist, see kAllowHostsEnvVar. Only here: it never applies
      // to, and never enables, anything else. IP literals are resolved through
      // the same rules, so with the allowlist set they fail like any other
-@@ -244,6 +298,19 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -240,6 +294,19 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
      command_line->AppendSwitchASCII(
          "proxy-server",
          "socks5://127.0.0.1:" + base::NumberToString(GetSocksPort(*command_line)));
@@ -115,7 +115,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  
      // Belt and braces: if anything still tries a local lookup, make it fail
      // instead of leaking the name.
-@@ -269,6 +336,9 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+@@ -265,6 +332,9 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
  void OnBrowserStartup(PrefService* local_state,
                        const base::FilePath& user_data_dir) {
    // One-time startup work, before any profile or window exists.
@@ -125,23 +125,23 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    base::FilePath exe_dir;
    GetBundledDir(&exe_dir);
    const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
-@@ -323,6 +393,7 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -319,6 +389,7 @@ void OnBrowserStartup(PrefService* local_state,
  
  void OnBrowserShutdown() {
    TorService::Get().Stop();
 +  PurgeCrashReports();
  }
  
- void AppendRendererSwitches(base::CommandLine* command_line,
-@@ -333,8 +404,10 @@ void AppendRendererSwitches(base::CommandLine* command_line,
-           ? ClampSecurityLevel(local_state->GetInteger(kSecurityLevelPref))
-           : kSecurityLevelSafest;
+ void AppendRendererSwitches(base::CommandLine* command_line) {
+@@ -335,8 +406,10 @@ void AppendRendererSwitches(base::CommandLine* command_line) {
+   // (GetStartupSecurityLevel()).
+   const int level = GetStartupSecurityLevel();
    if (level >= kSecurityLevelSafer) {
 -    // Tor Browser turns off the JIT, asm.js and native regexps at Safer and
 -    // Safest. V8's jitless mode covers all three.
 +    // Tor Browser turns off the JIT and native regexps at Safer and Safest
 +    // (SecurityLevel.sys.mjs). V8's jitless mode covers both. It also turns
-+    // asm.js off at every level, but V8 in Chromium 158 has no asm.js, so
++    // asm.js off at every level, but V8 in Chromium 159 has no asm.js, so
 +    // there is nothing to switch off.
      AppendToCommaSeparatedSwitch(command_line, kJsFlagsSwitch, "--jitless");
    }

@@ -564,7 +564,11 @@ bundled components is added by patches/davidium/credits.patch
        (security-level-strings.patch) follow security-level-summary-* and
        security-level-preferences-bullet-* of the same file, with the bullets
        cut to what davidium does (the comment in the .grdp says so); they are
-       adapted MPL-2.0 text. The button and panel code is davidium's own,
+       adapted MPL-2.0 text. The sentence of the Safer description about
+       WebAssembly ("WebAssembly is turned off for all sites and cannot be
+       allowed for a site.") is davidium's own; the sentence about audio,
+       video and WebGL is the text of security-level-preferences-bullet-
+       limit-media. The button and panel code is davidium's own,
        written after browser/components/securitylevel/content/ and
        CustomizableUI.sys.mjs.
     h. Home page strings. IDS_DAVIDIUM_HOME_SEARCH_PLACEHOLDER ("Search with
@@ -767,6 +771,7 @@ bundled components is added by patches/davidium/credits.patch
        "Copyright (c) 2022, The Tor Project, Inc." as their header.
        The region codes of the first group come from rdsys-admin
        (BSD-3-Clause, item n). Its license text is
+       LICENSES/BSD-3-Clause-rdsys-admin.txt and
        third_party/davidium_credits/LICENSE.rdsys-admin
        (patches/davidium/credits.patch), shown at chrome://credits,
        the same text as the file LICENSE of that commit (sha256
@@ -1621,6 +1626,15 @@ checked.
        its reference implementations carry the same text in their headers,
        dated "2017, 2021" and "2017, 2020")
        sha256 080936155ec597fb6000967f263244d754e783c7529bbb589a5087b88a9f7a1f
+
+   LICENSES/BSD-3-Clause-rdsys-admin.txt
+       https://gitlab.torproject.org/tpo/anti-censorship/rdsys-admin/-/raw/
+       691bae90012b4fea3b8992ba47152aee36871503/LICENSE (the file LICENSE
+       of rdsys-admin at the commit that NOTICE section 5, item n names;
+       "BSD 3-Clause License", Copyright (c) 2020-2026, The Tor Project,
+       Inc.). It is the same text as third_party/davidium_credits/
+       LICENSE.rdsys-admin, shown at chrome://credits
+       sha256 5ae9b65f71d7fff6956721bf5dd56d925445bdbb1360a3f4bc35a9a7f8ef790a
 
    LICENSES/SCOWL-hunspell-en_US-README.txt
        README_en_US.txt of https://chromium.googlesource.com/chromium/deps/
