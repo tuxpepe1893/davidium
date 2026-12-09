@@ -49,6 +49,10 @@ None of the licenses below gives a right to use a project's name or logo.
  - davidium's own files (files that say "The davidium Authors", and the
    patches in patches/davidium that are not derived from anything listed
    here): BSD-3-Clause, the text in LICENSE.
+ - The few parts of davidium files that are copied from Tor Browser (an
+   en-US key table and some interface strings, section 5): MPL-2.0,
+   LICENSES/MPL-2.0.txt. The rest of those files is BSD-3-Clause or
+   Chromium's.
  - Each upstream file or patch: the license of its upstream project, as
    listed in sections 4 to 7. Original copyright headers stay in the files.
  - The browser binary built from patches/series (the executable, and the
@@ -69,7 +73,7 @@ None of the licenses below gives a right to use a project's name or logo.
    apply to that build.
  - Bundled programs that run as separate processes or separate extensions
    keep their own licenses (section 6): Tor (BSD-3-Clause, or GPL when built
-   with --enable-gpl, as in the Flatpak and in Ubuntu's package), NoScript
+   with --enable-gpl, as in the Flatpak and in the Docker image), NoScript
    (GPL-3.0-or-later), uBlock Origin Lite (GPL-3.0). They are shipped
    alongside the browser and are not parts of one program with it.
 
@@ -328,15 +332,88 @@ bundled components is added by patches/davidium/credits.patch
        layout/style/nsMediaFeatures.cpp, xpfe/appshell/AppWindow.cpp,
        toolkit/components/windowwatcher/nsWindowWatcher.cpp
      tor-browser-build, projects/tor-expert-bundle/torrc-defaults
+   The patches added later (fingerprinting-web-apis-3, canvas-permission,
+   tor-network-leaks, no-external-apps, onion-and-navigation,
+   fingerprinting-renderer-3, fingerprinting-web-apis-4, ephemeral-runtime)
+   also cite these files of the same branch:
+     browser/components/downloads/DownloadsTorWarning.sys.mjs
+     toolkit/locales/en-US/toolkit/global/tor-browser.ftl
+     toolkit/components/resistfingerprinting/KeyCodeConsensus_En_US.inc
+     browser.properties and browser.ftl (the canvas prompt strings, named
+       in the comments of canvas-permission.patch without a directory)
+     dom/base/Navigator.cpp, dom/events/ (KeyboardEvent.cpp,
+       PointerEvent.cpp, Touch.cpp), dom/workers/ (WorkerScope.cpp,
+       WorkerPrivate.cpp)
+     dom/webidl/ (Navigator.webidl, WorkerNavigator.webidl, KeyEvent.webidl,
+       WebGPU.webidl)
+     dom/canvas/ (WebGLContextValidate.cpp, WebGLContext.cpp,
+       WebGLContextGL.cpp, CanvasUtils.cpp)
+     dom/media/ (eme/MediaKeySystemAccessManager.cpp,
+       mediacapabilities/MediaCapabilities.cpp,
+       mediaelement/MediaError.cpp, mediaelement/HTMLVideoElement.cpp)
+     dom/quota/ActorsParent.cpp
+     dom/security/ (nsMixedContentBlocker.cpp, nsHTTPSOnlyUtils.cpp,
+       ReferrerInfo.cpp), netwerk/protocol/http/nsHttpChannel.cpp
+     gfx/thebes/gfxPlatform.cpp
+     modules/libpref/init/StaticPrefList.yaml
+     toolkit/components/resistfingerprinting/ (RFPTargets.inc and
+       nsRFPService.cpp, as above)
+     browser/app/profile/000-tor-browser.js and 001-base-profile.js: more
+       preferences than before (service workers, WebGPU, XSLT, loopback
+       proxying, locked proxy, TLS session identifiers, certificate pinning
+       and trust, EME, onion handling, storage quota, accent colour, PDF
+       scripting, crash reports)
    This list is the result of reading the code comments of the patches in
    patches/davidium on 2026-12-09. A patch that cites another file should be
    added here when it lands.
-   No Tor Browser or Firefox source file is copied into this repository, and
-   the patches are BSD-3-Clause, davidium's own code. If the Tor Project or
-   Mozilla consider any part of a davidium file to be a modified copy of one
-   of their files, that part is under MPL-2.0 (LICENSES/MPL-2.0.txt) with
-   its source at the branch above. MPL-2.0 section 3.3 allows it to be
-   combined with GPL-3.0 code, as in the browser binary (section 2).
+
+   Copied, not only followed. These parts are taken from Tor Browser
+   (Copyright Mozilla Foundation and contributors, and the Tor Project's
+   changes) and stay under MPL-2.0 (LICENSES/MPL-2.0.txt), whatever license
+   the rest of their file has. Source: the branch above.
+    a. Key tables. The tables kControlKeys and kCharacterKeys in
+       third_party/blink/renderer/core/events/davidium_keyboard_table.cc
+       (created by patches/davidium/fingerprinting-renderer-3.patch) are
+       copied from toolkit/components/resistfingerprinting/
+       KeyCodeConsensus_En_US.inc: the key names, DOM codes, Shift flags
+       and keyCode numbers of the "consensus" en-US keyboard that Tor
+       Browser reports. The DOM_VK_* names of that file are turned into
+       numbers with dom/webidl/KeyEvent.webidl of the same branch. The
+       file header says that the tables remain MPL-2.0, quotes the MPL
+       notice text and names this source. The lookup code, and every other
+       part of the file, is davidium code (BSD-3-Clause).
+    b. Download warning strings. Four English strings (the heading "Be
+       careful opening downloads", the message, the link text "Learn more
+       about Tails" and the button "Got it") are copied from
+       toolkit/locales/en-US/toolkit/global/tor-browser.ftl
+       (downloads-tor-warning-message-bar, downloads-tor-warning-tails-link,
+       downloads-tor-warning-dismiss-button), together with the address
+       https://tails.net/. They are in chrome/app/generated_resources.grd
+       (IDS_DOWNLOAD_TOR_WARNING_*, added by no-external-apps.patch), which
+       is otherwise a Chromium file under BSD-3-Clause. The code that shows
+       the warning is davidium's own re-implementation of
+       browser/components/downloads/DownloadsTorWarning.sys.mjs.
+    c. Canvas prompt strings. The eight IDS_DAVIDIUM_CANVAS_* strings in
+       chrome/app/generated_resources.grd (canvas-permission.patch) are
+       worded after Tor Browser's canvas prompt: browser.properties
+       canvas.siteprompt2, canvas.siteprompt2.warning, canvas.allow2 and
+       canvas.block, and browser.ftl urlbar-canvas-notification-anchor. Some
+       of them are the same text as Tor Browser's and some are davidium's
+       own (for example the ones for a site that is already allowed). They
+       were not compared string by string with the originals, so all eight
+       are treated as adapted MPL-2.0 text.
+    d. The NoScript policy tables, copied from SecurityLevel.sys.mjs: see
+       section 6.2.
+   Everything else cited here is behaviour and values (constants, default
+   preference values, the names of preferences, the ".onion" suffix test,
+   the rules for when a value is hidden or replaced) that davidium wrote
+   again in its own code; no other Tor Browser or Firefox source file is
+   copied into this repository, and the rest of the patches is
+   BSD-3-Clause, davidium's own code. If the Tor Project or Mozilla consider
+   any other part of a davidium file to be a modified copy of one of their
+   files, that part is under MPL-2.0 with its source at the branch above.
+   MPL-2.0 section 3.3 allows MPL code to be combined with GPL-3.0 code, as
+   in the browser binary (section 2).
    Add a header that names the file and its license to any future file that
    is a translation of Tor Browser code.
 
@@ -384,14 +461,28 @@ ship with it.
       installs Tor's own LICENSE file as
       /app/share/licenses/io.github.tuxpepe1893.Davidium/tor-LICENSE.txt,
       next to LICENSES/ (section 3).
-    - Docker image: the Ubuntu package "tor" (0.4.9.11-0ubuntu0.24.04.1 when
-      this was checked on 2026-12-09), with tor-geoipdb. Its license is
-      in /usr/share/doc/tor/copyright inside the image. That file says the
-      package is built with --enable-gpl; it links libevent, OpenSSL 3, zlib,
-      liblzma, zstd, libsystemd, libseccomp, libcap, libgcrypt and
-      liblz4, each a library of the Ubuntu release with its own copyright
-      file. The source is "apt-get source tor" for that version
-      (https://packages.ubuntu.com/source/noble/tor).
+    - Docker image: tor 0.4.9.18 is built from
+      https://dist.torproject.org/tor-0.4.9.18.tar.gz (sha256
+      d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59, in
+      the Dockerfile, stage "tor-build") with --enable-gpl and the other
+      options of the Flatpak, plus --enable-static-libevent, so it is GPL
+      (the browser starts it as a separate program). Its source is that
+      archive. It links libevent 2.1.13-stable, which the same stage builds
+      from https://github.com/libevent/libevent/releases/download/
+      release-2.1.13-stable/libevent-2.1.13-stable.tar.gz (sha256
+      f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c;
+      BSD-3-Clause; Copyright 2000-2007 Niels Provos, 2007-2012 Niels Provos
+      and Nick Mathewson, text in LICENSES/BSD-3-Clause-libevent.txt, with
+      the OpenBSD-license arc4random and MIT-license libutp parts it names).
+      libevent is linked statically into tor here (the Flatpak builds it as
+      a shared library), so its license text travels in LICENSES/, which the
+      image has at /opt/davidium/LICENSES. tor also links Ubuntu's OpenSSL 3
+      (libssl3t64, Apache-2.0), zlib (zlib1g), liblzma (liblzma5) and zstd
+      (libzstd1), each with its copyright file in /usr/share/doc/<package>
+      inside the image. Tor's own LICENSE file is installed as
+      /usr/share/doc/davidium/tor-LICENSE.txt. The geoip and geoip6 files
+      are the ones of the Tor source archive (see below). The image does
+      not use Ubuntu's "tor" and "tor-geoipdb" packages.
     - macOS: macos/build-tor.sh builds Tor 0.4.9.17 (the LICENSE text in
       LICENSES/ is that of 0.4.9.18; the 0.4.9.17 file was not compared)
       without --enable-gpl and
@@ -403,14 +494,11 @@ ship with it.
       LICENSES/BSD-3-Clause-libevent.txt, LICENSES/Apache-2.0.txt and
       LICENSES/BSD-3-Clause-Tor.txt.
    The geoip and geoip6 files (tor/geoip and tor/geoip6 next to the browser;
-   src/config/geoip and geoip6 in Tor's source, /usr/share/tor in Ubuntu's
-   tor-geoipdb) are the IPFire Location database (https://location.ipfire.org/) converted by
+   src/config/geoip and geoip6 in Tor's source) are the IPFire Location database (https://location.ipfire.org/) converted by
    Tor's geoip-db-tool, unmodified. License: CC BY-SA 4.0. The vendor named in
    the file headers is the IPFire Project ("Vendor: IPFire Project, License:
    CC BY-SA 4.0"); the headers give no copyright line. Text: LICENSES/CC-BY-SA-4.0.txt. The credit is the header in each
-   file. Ubuntu's tor-geoipdb copyright file is out of date: it still
-   describes the old WebHosting.Info database, but the data it ships has the
-   IPFire header.
+   file.
 
 6.2 NoScript 13.6.40
    https://github.com/hackademix/noscript , source at the tag 13.6.40
@@ -486,16 +574,27 @@ ship with it.
    corresponding source of the bundled extension is the upstream source
    named above plus this patch, which is in this repository.
 
-6.4 Flatpak: other components (flatpak/io.github.tuxpepe1893.Davidium.yml)
+6.4 Flatpak and Docker image: other components
+   (flatpak/io.github.tuxpepe1893.Davidium.yml, Dockerfile)
    - zypak v2025.09 (https://github.com/refi64/zypak), built from source.
      License: BSD-3-Clause. Copyright 2019 Endless Mobile, Inc.; portions
      copyright 2015 The Chromium Authors.
      Text: LICENSES/BSD-3-Clause-zypak.txt.
-   - Fonts: the font set Tor Browser 16.0 bundles on Linux, downloaded with
-     pinned hashes and installed unmodified in /app/share/fonts/davidium
-     (flatpak/fonts/, flatpak/tools/gen-noto-sources.py). Every file's own
-     metadata says SIL Open Font License 1.1 (checked for all 124 Noto
-     files and for the others on 2026-12-09). Text: LICENSES/OFL-1.1.txt;
+   - Fonts: the font set Tor Browser 16.0 bundles on Linux (tor-browser-build
+     tag tbb-16.0.4-build2, projects/fonts), 143 font files, downloaded with
+     pinned hashes and installed unmodified: in the Flatpak in
+     /app/share/fonts/davidium (flatpak/fonts/,
+     flatpak/tools/gen-noto-sources.py), and in the Docker image in
+     /usr/share/fonts/davidium. The Docker image takes the same list and
+     SHA-256 values from the Flatpak manifest: stage "fonts" of the
+     Dockerfile, docker/runtime/fetch-fonts.py, which stops on a hash
+     mismatch. The image installs no fonts-* package, and the browser sees
+     only this set (FONTCONFIG_FILE=/etc/davidium/fonts.conf, the Flatpak's
+     fonts.conf with the directory changed). The fonts are not in this
+     repository; they are downloaded at build time. The plain build output
+     has no fonts and uses the system's. Every file's own metadata says SIL
+     Open Font License 1.1 (checked for all 124 Noto files and for the
+     others on 2026-12-09). Text: LICENSES/OFL-1.1.txt;
      each font has its own copyright line, in the font and in the list here:
        Noto fonts, 124 families of https://github.com/notofonts/
        notofonts.github.io (release noto-monthly-release-2026.02.01,
@@ -511,8 +610,27 @@ ship with it.
        STIX Two Math 2.13 b171: Copyright 2001-2021 The STIX Fonts Project
        Authors (https://github.com/stipub/stixfonts)
        Pyidaungsu 2.5.3: Copyright (c) 2014 by MCF
+     Sources, at the pinned revisions of the manifest:
+       Noto fonts: https://github.com/notofonts/notofonts.github.io,
+       commit 0dd6225462349adf863bf50d1a69ead98342e14d
+       Arimo: https://github.com/googlefonts/Arimo, commit
+       302dc85954f887248b4ad442b0966e4ead1c1cf9 (the repository also
+       ships Apache-2.0 text; the fonts are under the OFL, as their metadata
+       says)
+       Cousine and Tinos: https://github.com/notofonts/noto-fonts, commit
+       71d0a9e78ae4257499cabd4a8ad3e5e976c5c352
+       Noto Sans CJK subsets: https://github.com/googlefonts/noto-cjk, tag
+       Sans2.004
+       Noto Color Emoji: https://github.com/googlefonts/noto-emoji, tag
+       v2.051
+       STIX Two Math: https://github.com/stipub/stixfonts, tag v2.13b171
+       Pyidaungsu: https://github.com/mcfnlp/Pyidaungsu, commit
+       ff1cd8dfe8c451244329d7a6181c83e769226cac
      The Flatpak manifest also installs the license files of the Noto,
-     Noto Color Emoji and Arimo repositories next to the fonts.
+     Noto Color Emoji and Arimo repositories next to the fonts
+     (OFL-noto-fonts.txt, OFL-noto-emoji.txt, Arimo-LICENSE.txt); the Docker
+     image installs the same three in /usr/share/doc/davidium-fonts, and
+     LICENSES/OFL-1.1.txt is in /opt/davidium/LICENSES.
    - Base app org.chromium.Chromium.BaseApp (libsecret and Kerberos
      libraries that Chromium loads) and the Freedesktop runtime: Flathub
      builds them, with their licenses and sources
@@ -535,10 +653,15 @@ the noble packages on 2026-12-09:
    websockify and python3-websockify 0.10.0 (LGPL-3.0, with MPL-2.0 and
    other parts), x11vnc 0.9.16 (GPL-2.0), openbox 3.6.1 (GPL-2.0-or-later),
    tini 0.19 (MIT), xvfb (the X.Org server, MIT/X11 style), dbus-x11
-   (GPL-2.0-or-later or AFL-2.1, with MIT parts), fonts-liberation 2.1.5
-   (SIL OFL 1.1), fonts-noto-color-emoji 2.047 (SIL OFL 1.1 for the font,
-   Apache-2.0 for the rest), tor and tor-geoipdb (section 6.1), python3,
-   curl, ca-certificates and the shared libraries named in the Dockerfile.
+   (GPL-2.0-or-later or AFL-2.1, with MIT parts), python3, curl,
+   ca-certificates and the shared libraries named in the Dockerfile
+   (among them libssl3t64, zlib1g, liblzma5 and libzstd1, which the
+   tor of section 6.1 links).
+
+The fonts and Tor of the image are not Ubuntu packages any more: the
+image builds Tor and libevent from source (section 6.1) and downloads the
+font set (section 6.4). Earlier versions of the Dockerfile installed tor,
+tor-geoipdb, fonts-liberation and fonts-noto-color-emoji from Ubuntu.
 
 The build-env image (Dockerfile, target "build-env") also downloads Node.js
 and Go (https://nodejs.org/, https://go.dev/, versions and checksums in the
