@@ -397,9 +397,9 @@ bundled components is added by patches/davidium/credits.patch
        scripting, crash reports)
    The two lists above are the result of reading the code comments of the
    patches in patches/davidium on 2026-12-09.
-   The patches of waves 5 to 5B-3 (tor-browser-parity-5-* to -8-*,
+   The patches tor-browser-parity-5-* to -8-*,
    onion-network-*, tor-connection, tor-circuit-and-onion-auth,
-   tor-circuit-followups-*, davidium-home, tor-browser-ui) and some older
+   tor-circuit-followups-*, davidium-home, tor-browser-ui and some older
    patches cite these further files
    of the same branch. They were found on 2026-12-09 by a script that reads
    the added lines of every patches/davidium/*.patch (that is, every

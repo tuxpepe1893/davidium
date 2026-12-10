@@ -1,4 +1,4 @@
-# Wave 3 (W3B): enforce Tor Browser's common WebGL limits in Blink, hide every WebGPU interface and navigator.deviceMemory, and deny service workers to web content (extensions and browser UI keep them), as in Tor Browser 16.0.
+# Enforce Tor Browser's common WebGL limits in Blink, hide every WebGPU interface and navigator.deviceMemory, and deny service workers to web content (extensions and browser UI keep them), as in Tor Browser 16.0.
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
