@@ -1,0 +1,584 @@
+# New Identity asks as Tor Browser does, with "Don't show this warning again" (browser.new_identity.confirm_newnym): the answer is kept in Local State (davidium.new_identity.confirm), and a switch in chrome://settings/system turns the question back on.
+diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
+--- a/chrome/app/davidium_ui_strings.grdp
++++ b/chrome/app/davidium_ui_strings.grdp
+@@ -10,7 +10,11 @@
+        - the crypto address warning: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
+          crypto-safety-prompt-*;
+        - the letterboxing size status: toolkit/locales/en-US/toolkit/global/base-browser.ftl,
+-         letterboxing-size-status. -->
++         letterboxing-size-status;
++       - the New Identity confirmation (its title and text, IDS_NEW_IDENTITY_CONFIRM_TITLE and
++         _MESSAGE, are in generated_resources.grd): toolkit/locales/en-US/toolkit/global/
++         base-browser.ftl, new-identity-dialog-title, new-identity-dialog-description,
++         restart-warning-dialog-restart-button and restart-warning-dialog-do-not-warn-checkbox. -->
+ <grit-part>
+   <!-- Onion-Location button in the address bar. -->
+   <message name="IDS_DAVIDIUM_ONION_AVAILABLE" desc="Text of the button in the address bar that appears when the site says that it also has an onion service (a version of the site on the Tor network, with an address that ends in .onion). Clicking it opens the onion version of the page.">
+@@ -80,4 +84,12 @@
+   <message name="IDS_DAVIDIUM_LETTERBOXING_SIZE_STATUS" desc="Text of the status bubble at the bottom of the web page area, shown for a moment while the user resizes the window. Letterboxing is a privacy feature: the web page is shown at one of a few fixed sizes, centered in the window with a margin around it, so a site cannot tell the exact window size. The placeholders are the width and the height of the web page in pixels, written as plain numbers.">
+     Letterboxing size: <ph name="WIDTH">$1<ex>1400</ex></ph> × <ph name="HEIGHT">$2<ex>900</ex></ph>
+   </message>
++
++  <!-- New Identity confirmation (Tor Browser: newidentity.js, onCommand()). -->
++  <message name="IDS_DAVIDIUM_NEW_IDENTITY_CONFIRM_BUTTON" desc="Label of the button of the New Identity confirmation dialog that runs New Identity (Tor Browser: restart-warning-dialog-restart-button). The placeholder is the name of the browser.">
++    Restart <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph>
++  </message>
++  <message name="IDS_DAVIDIUM_NEW_IDENTITY_DO_NOT_WARN" desc="Label of the check box of the New Identity confirmation dialog. If it is checked when the user runs New Identity, the dialog is not shown again (Tor Browser: restart-warning-dialog-do-not-warn-checkbox).">
++    Don’t show this warning again
++  </message>
+ </grit-part>
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -700,12 +700,12 @@ are declared in tools/grit/grit_args.gni.
+           Copy clea&amp;n link
+         </message>
+ 
+-        <message name="IDS_NEW_IDENTITY_CONFIRM_TITLE" desc="Title of the dialog that asks the user to confirm New Identity (davidium)">
++        <message name="IDS_NEW_IDENTITY_CONFIRM_TITLE" desc="Title of the dialog that asks the user to confirm New Identity (davidium; Tor Browser: new-identity-dialog-title in base-browser.ftl)">
+           Reset your identity?
+         </message>
+ 
+-        <message name="IDS_NEW_IDENTITY_CONFIRM_MESSAGE" desc="Text of the dialog that asks the user to confirm New Identity (davidium)">
+-          All windows and tabs will be closed, all browsing data will be deleted and new Tor circuits will be used. Websites will not know that you were here before. Any unsaved work and downloads in progress will be lost.
++        <message name="IDS_NEW_IDENTITY_CONFIRM_MESSAGE" desc="Text of the dialog that asks the user to confirm New Identity (davidium; Tor Browser: new-identity-dialog-description in base-browser.ftl). The placeholder is the name of the browser.">
++          <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> will close all windows and tabs. All website sessions will be lost.
+         </message>
+ 
+         <!-- davidium: Tor circuit display (Tor Browser: tor-circuit-panel-* in tor-browser.ftl) -->
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -3914,6 +3914,12 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_EXIT_DESC" desc="Explains the exit node country drop-down.">
+         By default Tor picks the exit node at random. Choosing a country limits exit nodes to that country, which can make connections slower and your traffic easier to recognize. If the country has no exit nodes, a random exit is used instead.
+       </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_LABEL" desc="Label of the switch that makes New Identity ask for confirmation before it runs. New Identity closes all windows, deletes the browsing data and gets new Tor circuits.">
++        Ask before New Identity
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_DESC" desc="Explains the switch that makes New Identity ask for confirmation. The check box 'Don't show this warning again' of that dialog turns the switch off.">
++        New Identity closes all windows and tabs and deletes your browsing data. Turn this on to be asked first. It turns off when you tick “Don’t show this warning again” in that question.
++      </message>
+       <!-- davidium: Connection settings (bridges, proxy, firewall) of Tor, as in Tor Browser's Connection settings. -->
+       <message name="IDS_SETTINGS_DAVIDIUM_CONNECTION_TITLE" desc="Heading of the group of settings that say how the browser's Tor connects to the Tor network.">
+         Connection
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1077,6 +1077,7 @@ source_set("core") {
+     "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:moat_json",
+     "//chrome/browser/davidium:moat_pt_parse",
++    "//chrome/browser/davidium:new_identity_confirm",
+     "//chrome/browser/davidium:onion_alias_rules",
+     "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -141,6 +141,17 @@ source_set("onion_alias_rules") {
+   ]
+ }
+ 
++# The preference that makes New Identity ask first (Tor Browser's
++# browser.new_identity.confirm_newnym) and what the dialog's answer does to it.
++# Needs only components/prefs.
++source_set("new_identity_confirm") {
++  sources = [
++    "new_identity_confirm.cc",
++    "new_identity_confirm.h",
++  ]
++  public_deps = [ "//components/prefs" ]
++}
++
+ # The Bech32 checksum (MIT, Pieter Wuille's reference implementation). Plain C++.
+ source_set("bech32_checksum") {
+   sources = [
+@@ -175,6 +186,7 @@ test("davidium_unittests") {
+     "exit_country_unittest.cc",
+     "moat_json_unittest.cc",
+     "moat_pt_parse_unittest.cc",
++    "new_identity_confirm_unittest.cc",
+     "onion_alias_rules_unittest.cc",
+     "onion_alias_unittest.cc",
+     "onion_auth_temporary_keys_unittest.cc",
+@@ -192,6 +204,7 @@ test("davidium_unittests") {
+     ":exit_country",
+     ":moat_json",
+     ":moat_pt_parse",
++    ":new_identity_confirm",
+     ":onion_alias_rules",
+     ":onion_auth_temporary_keys",
+     ":onion_location",
+@@ -201,6 +214,7 @@ test("davidium_unittests") {
+     ":tor_control_parse",
+     ":tor_pt_config",
+     "//base:i18n",
++    "//components/prefs",
+     "//crypto",
+     "//net:davidium_onion_alias",
+     "//testing/gmock",
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/davidium/connection_assist_controller.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
++#include "chrome/browser/davidium/new_identity_confirm.h"
+ #include "chrome/browser/davidium/onion_alias_store.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+@@ -279,6 +280,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+                                defaults.firewall.allowed_ports);
+   RegisterOnionLocationPrefs(registry);
+   RegisterOnionAliasPrefs(registry);
++  RegisterNewIdentityConfirmPrefs(registry);
+ }
+ 
+ TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
+diff --git a/chrome/browser/davidium/new_identity_confirm.cc b/chrome/browser/davidium/new_identity_confirm.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/new_identity_confirm.cc
+@@ -0,0 +1,27 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/new_identity_confirm.h"
++
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++
++namespace davidium {
++
++void RegisterNewIdentityConfirmPrefs(PrefRegistrySimple* registry) {
++  registry->RegisterBooleanPref(kNewIdentityConfirmPref, true);
++}
++
++bool ShouldConfirmNewIdentity(const PrefService* local_state) {
++  return !local_state || local_state->GetBoolean(kNewIdentityConfirmPref);
++}
++
++void RememberNewIdentityAnswer(PrefService* local_state,
++                               bool do_not_warn_again) {
++  if (local_state && do_not_warn_again) {
++    local_state->SetBoolean(kNewIdentityConfirmPref, false);
++  }
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/new_identity_confirm.h b/chrome/browser/davidium/new_identity_confirm.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/new_identity_confirm.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_NEW_IDENTITY_CONFIRM_H_
++#define CHROME_BROWSER_DAVIDIUM_NEW_IDENTITY_CONFIRM_H_
++
++class PrefRegistrySimple;
++class PrefService;
++
++namespace davidium {
++
++// Whether New Identity asks before it runs: Tor Browser's
++// browser.new_identity.confirm_newnym (browser/components/newidentity/content/
++// newidentity.js, onCommand()), true by default. It is in Local State and not
++// in the profile because the profile is deleted when the browser exits, so a
++// profile preference would not last. The "Ask before New Identity" switch of
++// chrome://settings/system is bound to it (Tor Browser's only way back is
++// about:config).
++inline constexpr char kNewIdentityConfirmPref[] =
++    "davidium.new_identity.confirm";
++
++void RegisterNewIdentityConfirmPrefs(PrefRegistrySimple* registry);
++
++// True if New Identity must ask first. Anything that is not an explicit false
++// (a missing Local State, for example) asks.
++bool ShouldConfirmNewIdentity(const PrefService* local_state);
++
++// What the dialog's answer does to the preference. Called when the user clicked
++// the button that runs New Identity (never for Cancel or a closed dialog), with
++// the state of the "Don't show this warning again" box: if it is checked the
++// preference becomes false and the question is not asked again. An unchecked
++// box leaves the preference as it is, so it never turns the question on
++// (newidentity.js: `if (propBag.get("checked")) { setBoolPref(.., false) }`).
++void RememberNewIdentityAnswer(PrefService* local_state,
++                               bool do_not_warn_again);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_NEW_IDENTITY_CONFIRM_H_
+diff --git a/chrome/browser/davidium/new_identity_confirm_unittest.cc b/chrome/browser/davidium/new_identity_confirm_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/new_identity_confirm_unittest.cc
+@@ -0,0 +1,87 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/new_identity_confirm.h"
++
++#include <memory>
++
++#include "base/memory/scoped_refptr.h"
++#include "components/prefs/in_memory_pref_store.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/pref_service_factory.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// A PrefService on an in-memory store, like Local State. Not
++// TestingPrefServiceSimple: components/prefs:test_support needs
++// //base/test:test_support, which needs the test fonts that the Chromium
++// release tarball davidium builds from does not contain.
++class NewIdentityConfirmTest : public testing::Test {
++ protected:
++  NewIdentityConfirmTest() {
++    auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++    RegisterNewIdentityConfirmPrefs(registry.get());
++    PrefServiceFactory factory;
++    factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
++    prefs_holder_ = factory.Create(registry);
++  }
++
++  PrefService& prefs() { return *prefs_holder_; }
++
++  std::unique_ptr<PrefService> prefs_holder_;
++};
++
++TEST_F(NewIdentityConfirmTest, AsksByDefault) {
++  EXPECT_TRUE(ShouldConfirmNewIdentity(&prefs()));
++  // Tor Browser's default (getBoolPref(..., true)).
++  EXPECT_TRUE(prefs().GetBoolean(kNewIdentityConfirmPref));
++  EXPECT_TRUE(
++      prefs().FindPreference(kNewIdentityConfirmPref)->IsDefaultValue());
++}
++
++TEST_F(NewIdentityConfirmTest, PrefName) {
++  EXPECT_STREQ("davidium.new_identity.confirm", kNewIdentityConfirmPref);
++}
++
++TEST_F(NewIdentityConfirmTest, NoPrefServiceAsks) {
++  EXPECT_TRUE(ShouldConfirmNewIdentity(nullptr));
++}
++
++TEST_F(NewIdentityConfirmTest, CheckedBoxStopsTheQuestion) {
++  RememberNewIdentityAnswer(&prefs(), /*do_not_warn_again=*/true);
++  EXPECT_FALSE(prefs().GetBoolean(kNewIdentityConfirmPref));
++  EXPECT_FALSE(ShouldConfirmNewIdentity(&prefs()));
++}
++
++TEST_F(NewIdentityConfirmTest, UncheckedBoxChangesNothing) {
++  RememberNewIdentityAnswer(&prefs(), /*do_not_warn_again=*/false);
++  EXPECT_TRUE(ShouldConfirmNewIdentity(&prefs()));
++  EXPECT_TRUE(
++      prefs().FindPreference(kNewIdentityConfirmPref)->IsDefaultValue());
++}
++
++TEST_F(NewIdentityConfirmTest, UncheckedBoxNeverTurnsTheQuestionBackOn) {
++  prefs().SetBoolean(kNewIdentityConfirmPref, false);
++  RememberNewIdentityAnswer(&prefs(), /*do_not_warn_again=*/false);
++  EXPECT_FALSE(ShouldConfirmNewIdentity(&prefs()));
++}
++
++TEST_F(NewIdentityConfirmTest, TheSettingsSwitchTurnsItBackOn) {
++  RememberNewIdentityAnswer(&prefs(), /*do_not_warn_again=*/true);
++  ASSERT_FALSE(ShouldConfirmNewIdentity(&prefs()));
++  prefs().SetBoolean(kNewIdentityConfirmPref, true);
++  EXPECT_TRUE(ShouldConfirmNewIdentity(&prefs()));
++}
++
++TEST_F(NewIdentityConfirmTest, NoPrefServiceDoesNotCrash) {
++  RememberNewIdentityAnswer(nullptr, /*do_not_warn_again=*/true);
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -934,6 +934,7 @@ source_set("extensions") {
+       "//chrome/browser/affiliations",
+       "//chrome/browser/apps:user_type_filter",
+       "//chrome/browser/chooser_controller",
++      "//chrome/browser/davidium:new_identity_confirm",
+       "//chrome/browser/device_identity",
+       "//chrome/browser/feedback",
+       "//chrome/browser/glic",
+diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/content_settings/generated_cookie_prefs.h"
+ #include "chrome/browser/content_settings/generated_javascript_optimizer_pref.h"
+ #include "chrome/browser/content_settings/generated_permission_prompting_behavior_pref.h"
++#include "chrome/browser/davidium/new_identity_confirm.h"
+ #include "chrome/browser/extensions/api/settings_private/generated_prefs.h"
+ #include "chrome/browser/extensions/api/settings_private/generated_prefs_factory.h"
+ #include "chrome/browser/extensions/settings_api_helpers.h"
+@@ -1218,6 +1219,11 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHardwareAccelerationModeEnabled] =
+       settings_api::PrefType::kBoolean;
++  // davidium: the "Ask before New Identity" switch of chrome://settings/system.
++  // A Local State preference (PrefsUtil::FindServiceForPref() looks there when
++  // the profile has no such preference).
++  (*s_allowlist)[::davidium::kNewIdentityConfirmPref] =
++      settings_api::PrefType::kBoolean;
+ #if BUILDFLAG(IS_WIN)
+   (*s_allowlist)[::prefs::kForegroundLaunchOnLogin] =
+       settings_api::PrefType::kBoolean;
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -79,6 +79,12 @@ export function getHtml(this: SettingsSystemPageElement) {
+       `)}
+     </select>
+   </div>
++  <div class="hr"></div>
++  <settings-toggle-button id="davidiumNewIdentityConfirm"
++      pref-key="davidium.new_identity.confirm"
++      label="$i18n{davidiumNewIdentityConfirmLabel}"
++      sub-label="$i18n{davidiumNewIdentityConfirmDesc}">
++  </settings-toggle-button>
+   ${this.davidiumConnection_ ? html`
+   <div class="hr"></div>
+   <div class="cr-row">
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+--- a/chrome/browser/ui/davidium/BUILD.gn
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -6,7 +6,7 @@ import("//build/config/features.gni")
+ 
+ assert(!is_android)
+ 
+-# "New Identity" and "New Tor circuit for this site".
++# "New Identity" (with its confirmation) and "New Tor circuit for this site".
+ source_set("davidium") {
+   sources = [
+     "new_identity.cc",
+@@ -16,18 +16,21 @@ source_set("davidium") {
+     ":crypto_address_warning",
+     ":tor_circuit_dialog",
+     "//base",
++    "//chrome/app:branded_strings",
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:core",
+     "//chrome/browser/browsing_data:constants",
++    "//chrome/browser/davidium:new_identity_confirm",
+     "//chrome/browser/lifetime",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/ui:browser_commands",
+-    "//chrome/browser/ui:simple_message_box_headers",
+     "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/dialogs:browser_dialogs",
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/keep_alive_registry",
++    "//components/prefs",
+     "//content/public/browser",
+     "//content/public/common",
+     "//extensions/browser",
+diff --git a/chrome/browser/ui/davidium/new_identity.cc b/chrome/browser/ui/davidium/new_identity.cc
+--- a/chrome/browser/ui/davidium/new_identity.cc
++++ b/chrome/browser/ui/davidium/new_identity.cc
+@@ -17,8 +17,10 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/browsing_data/chrome_browsing_data_remover_constants.h"
+ #include "chrome/browser/davidium/circuit_isolation.h"
++#include "chrome/browser/davidium/new_identity_confirm.h"
+ #include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+@@ -27,11 +29,13 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+-#include "chrome/browser/ui/simple_message_box.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/keep_alive_registry/keep_alive_types.h"
+ #include "components/keep_alive_registry/scoped_keep_alive.h"
++#include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browsing_data_remover.h"
+ #include "content/public/browser/navigation_controller.h"
+@@ -49,8 +53,10 @@
+ #include "extensions/common/manifest.h"
+ #include "services/network/public/mojom/clear_data_filter.mojom.h"
+ #include "services/network/public/mojom/network_context.mojom.h"
+-#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/base_window.h"
++#include "ui/base/interaction/element_identifier.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/models/dialog_model.h"
+ #include "url/gurl.h"
+ 
+ namespace davidium {
+@@ -89,6 +95,12 @@ constexpr uint64_t kOriginMask =
+ 
+ bool g_running = false;
+ 
++// True while the confirmation is open. Tor Browser sets newIdentityInProgress
++// before it asks (newidentity.js, onCommand()), so a second command is ignored
++// while the question is open. Without this, every window could open its own
++// dialog (each is modal to its own window only).
++bool g_confirming = false;
++
+ size_t CountBrowsers(Profile* original_profile) {
+   size_t count = 0;
+   GlobalBrowserCollection::GetInstance()->ForEach(
+@@ -353,27 +365,85 @@ class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
+   base::WeakPtrFactory<NewIdentityRunner> weak_factory_{this};
+ };
+ 
+-void OnConfirmed(base::WeakPtr<Profile> profile,
+-                 chrome::MessageBoxResult result) {
+-  if (result == chrome::MESSAGE_BOX_RESULT_YES && profile) {
+-    RunNewIdentity(profile.get());
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kDoNotWarnAgainCheckboxId);
++
++// The confirmation. Tor Browser (newidentity.js, onCommand()) asks with
++// Services.prompt.asyncConfirmEx: the title new-identity-dialog-title, the
++// body new-identity-dialog-description, the default button 0
++// restart-warning-dialog-restart-button, Cancel, and the unchecked check box
++// restart-warning-dialog-do-not-warn-checkbox. Only button 0 runs New Identity,
++// and only then does a checked box turn the question off.
++class ConfirmDelegate : public ui::DialogModelDelegate {
++ public:
++  explicit ConfirmDelegate(base::WeakPtr<Profile> profile)
++      : profile_(std::move(profile)) {
++    g_confirming = true;
++  }
++
++  // The dialog model, and with it this delegate, is destroyed when the dialog
++  // closes, whatever the answer (also when it could not be shown).
++  ~ConfirmDelegate() override { g_confirming = false; }
++
++  // The user clicked the button that runs New Identity.
++  void OnAccepted() {
++    // The preference is in Local State: the profile is deleted at every exit.
++    // Written before New Identity runs, as Tor Browser does.
++    RememberNewIdentityAnswer(
++        g_browser_process->local_state(),
++        dialog_model()
++            ->GetCheckboxByUniqueId(kDoNotWarnAgainCheckboxId)
++            ->is_checked());
++    // The profile may be gone by now (the dialog is modal to a window, but
++    // not to the profile's lifetime).
++    if (profile_) {
++      RunNewIdentity(profile_.get());
++    }
+   }
++
++ private:
++  base::WeakPtr<Profile> profile_;
++};
++
++void ShowConfirmation(BrowserWindowInterface* browser) {
++  auto delegate = std::make_unique<ConfirmDelegate>(
++      browser->GetProfile()->GetOriginalProfile()->GetWeakPtr());
++  ConfirmDelegate* delegate_ptr = delegate.get();
++  const std::u16string product_name =
++      l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME);
++  chrome::ShowBrowserModal(
++      browser,
++      ui::DialogModel::Builder(std::move(delegate))
++          .SetTitle(l10n_util::GetStringUTF16(IDS_NEW_IDENTITY_CONFIRM_TITLE))
++          .AddParagraph(ui::DialogModelLabel(l10n_util::GetStringFUTF16(
++              IDS_NEW_IDENTITY_CONFIRM_MESSAGE, product_name)))
++          .AddCheckbox(kDoNotWarnAgainCheckboxId,
++                       ui::DialogModelLabel(l10n_util::GetStringUTF16(
++                           IDS_DAVIDIUM_NEW_IDENTITY_DO_NOT_WARN)))
++          // The first (default) button runs New Identity; Cancel and closing
++          // the window do nothing.
++          .AddOkButton(
++              base::BindOnce(&ConfirmDelegate::OnAccepted,
++                             base::Unretained(delegate_ptr)),
++              ui::DialogModel::Button::Params().SetLabel(
++                  l10n_util::GetStringFUTF16(
++                      IDS_DAVIDIUM_NEW_IDENTITY_CONFIRM_BUTTON, product_name)))
++          .AddCancelButton(base::DoNothing())
++          .Build());
+ }
+ 
+ }  // namespace
+ 
+ void NewIdentity(BrowserWindowInterface* browser) {
+-  if (g_running) {
++  if (g_running || g_confirming) {
++    return;
++  }
++  // Tor Browser asks first unless the user ticked "Don't show this warning
++  // again" (browser.new_identity.confirm_newnym defaults to true).
++  if (!ShouldConfirmNewIdentity(g_browser_process->local_state())) {
++    RunNewIdentity(browser->GetProfile());
+     return;
+   }
+-  // Tor Browser asks first (browser.new_identity.confirm_newnym defaults to
+-  // true).
+-  chrome::ShowQuestionMessageBoxAsync(
+-      browser->GetWindow()->GetNativeWindow(),
+-      l10n_util::GetStringUTF16(IDS_NEW_IDENTITY_CONFIRM_TITLE),
+-      l10n_util::GetStringUTF16(IDS_NEW_IDENTITY_CONFIRM_MESSAGE),
+-      base::BindOnce(&OnConfirmed,
+-                     browser->GetProfile()->GetOriginalProfile()->GetWeakPtr()));
++  ShowConfirmation(browser);
+ }
+ 
+ void RunNewIdentity(Profile* profile) {
+diff --git a/chrome/browser/ui/davidium/new_identity.h b/chrome/browser/ui/davidium/new_identity.h
+--- a/chrome/browser/ui/davidium/new_identity.h
++++ b/chrome/browser/ui/davidium/new_identity.h
+@@ -11,7 +11,9 @@ class Profile;
+ namespace davidium {
+ 
+ // "New Identity", like Tor Browser's (browser/components/newidentity/content/
+-// newidentity.js). After the user confirms, this
++// newidentity.js). After the user confirms (a dialog with a "Don't show this
++// warning again" box, which turns the question off in Local State; see
++// chrome/browser/davidium/new_identity_confirm.h), this
+ //   1. stops the navigations of every tab of the profile and terminates the
+ //      tabs' renderer processes (no page script runs and no unload handler
+ //      fires; Tor Browser switches JavaScript off and stops all navigation),
+@@ -29,7 +31,7 @@ namespace davidium {
+ // does not delete the (ephemeral) profile or end the browser.
+ void NewIdentity(BrowserWindowInterface* browser);
+ 
+-// The same without the confirmation. Does nothing if New Identity is already
++// The same without asking. Does nothing if New Identity is already
+ // running.
+ void RunNewIdentity(Profile* profile);
+ 
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4417,6 +4417,10 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+       {"davidiumExitLabel", IDS_SETTINGS_DAVIDIUM_EXIT_LABEL},
+       {"davidiumExitRandom", IDS_SETTINGS_DAVIDIUM_EXIT_RANDOM},
+       {"davidiumExitDesc", IDS_SETTINGS_DAVIDIUM_EXIT_DESC},
++      {"davidiumNewIdentityConfirmLabel",
++       IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_LABEL},
++      {"davidiumNewIdentityConfirmDesc",
++       IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_DESC},
+       {"davidiumConnectionTitle", IDS_SETTINGS_DAVIDIUM_CONNECTION_TITLE},
+       {"davidiumConnectionDesc", IDS_SETTINGS_DAVIDIUM_CONNECTION_DESC},
+       {"davidiumConnectionDirect", IDS_SETTINGS_DAVIDIUM_CONNECTION_DIRECT},

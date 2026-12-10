@@ -1,4 +1,4 @@
-# New Identity stops every tab and ends its renderer before closing the windows (Tor Browser disableAllJS), and davidium is a single-profile browser by default: no Add profile, no Guest, no profile picker or profile menu (Tor Browser browser.profiles.enabled=false).
+# New Identity stops every tab and ends its renderer before closing the windows (Tor Browser disableAllJS), and davidium is a single-profile browser by default: no Add profile, no Guest, no profile picker or profile menu (Tor Browser browser.profiles.enabled=false). The test harness (InProcessBrowserTest, TestingBrowserProcess) puts the upstream defaults back for upstream tests; two fixtures test the single-profile defaults.
 diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
 --- a/chrome/browser/profiles/profiles_state.cc
 +++ b/chrome/browser/profiles/profiles_state.cc
@@ -68,7 +68,7 @@ diff --git a/chrome/browser/profiles/profiles_state_unittest.cc b/chrome/browser
  #include "chrome/common/chrome_constants.h"
  #include "chrome/common/chrome_features.h"
  #include "chrome/common/pref_names.h"
-@@ -305,3 +306,67 @@ TEST_F(GetLastUsedProfileBaseNameTest, ReturnsUnknownLastUsedProfile) {
+@@ -305,3 +306,102 @@ TEST_F(GetLastUsedProfileBaseNameTest, ReturnsUnknownLastUsedProfile) {
    EXPECT_EQ(base::FilePath::FromASCII(kProfile1), GetLastUsedProfileBaseName());
  }
  #endif  // BUILDFLAG(IS_ANDROID)
@@ -103,6 +103,10 @@ diff --git a/chrome/browser/profiles/profiles_state_unittest.cc b/chrome/browser
 +                                             /*show_warning=*/false));
 +}
 +
++// TestingBrowserProcess registers the upstream defaults of the prefs below, so
++// that the upstream unit tests (which assume several profiles) keep testing
++// upstream behaviour. The tests of davidium's own behaviour set the prefs to
++// the values that profiles::RegisterPrefs() registers.
 +class ProfilesStateDavidiumBrowserProcessTest : public testing::Test {
 + public:
 +  ProfilesStateDavidiumBrowserProcessTest()
@@ -114,12 +118,41 @@ diff --git a/chrome/browser/profiles/profiles_state_unittest.cc b/chrome/browser
 +    return *TestingBrowserProcess::GetGlobal()->local_state();
 +  }
 +
++  // Sets the three prefs of davidium's single-profile defaults, read from the
++  // defaults that profiles::RegisterPrefs() registers.
++  void UseDavidiumDefaults() {
++    TestingPrefServiceSimple registered;
++    profiles::RegisterPrefs(registered.registry());
++    local_state().SetBoolean(
++        prefs::kBrowserAddPersonEnabled,
++        registered.GetBoolean(prefs::kBrowserAddPersonEnabled));
++    local_state().SetBoolean(
++        prefs::kBrowserGuestModeEnabled,
++        registered.GetBoolean(prefs::kBrowserGuestModeEnabled));
++    local_state().SetInteger(
++        prefs::kBrowserProfilePickerAvailabilityOnStartup,
++        registered.GetInteger(
++            prefs::kBrowserProfilePickerAvailabilityOnStartup));
++  }
++
 + private:
 +  content::BrowserTaskEnvironment task_environment_;
 +  TestingProfileManager profile_manager_;
 +};
 +
++TEST_F(ProfilesStateDavidiumBrowserProcessTest,
++       UnitTestsRunWithUpstreamProfileDefaults) {
++  EXPECT_TRUE(profiles::IsProfileCreationAllowed());
++  EXPECT_TRUE(profiles::IsGuestModeEnabled());
++  EXPECT_TRUE(profiles::IsMultipleProfilesUiEnabled());
++  EXPECT_EQ(static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled),
++            local_state().GetInteger(
++                prefs::kBrowserProfilePickerAvailabilityOnStartup));
++}
++
 +TEST_F(ProfilesStateDavidiumBrowserProcessTest, NoMultipleProfilesUiByDefault) {
++  UseDavidiumDefaults();
++
 +  EXPECT_FALSE(profiles::IsProfileCreationAllowed());
 +  EXPECT_FALSE(profiles::IsGuestModeEnabled());
 +  EXPECT_FALSE(profiles::IsMultipleProfilesUiEnabled());
@@ -127,6 +160,8 @@ diff --git a/chrome/browser/profiles/profiles_state_unittest.cc b/chrome/browser
 +
 +TEST_F(ProfilesStateDavidiumBrowserProcessTest,
 +       EitherPrefTurnsTheProfileUiOn) {
++  UseDavidiumDefaults();
++
 +  local_state().SetBoolean(prefs::kBrowserAddPersonEnabled, true);
 +  EXPECT_TRUE(profiles::IsMultipleProfilesUiEnabled());
 +  local_state().SetBoolean(prefs::kBrowserAddPersonEnabled, false);
@@ -182,6 +217,57 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  #endif
    command_updater_->UpdateCommandEnabled(IDC_CARET_BROWSING_TOGGLE, true);
    // Navigation commands
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -668,6 +668,47 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest,
+   EXPECT_TRUE(command_updater->IsCommandEnabled(IDC_SHOW_AVATAR_MENU));
+ }
+ 
++#if !BUILDFLAG(IS_CHROMEOS)
++// davidium: a single-profile browser (Tor Browser 16.0:
++// browser.profiles.enabled=false). The other tests in this file run with the
++// upstream defaults of Guest mode, Add profile and the profile picker, which
++// InProcessBrowserTest::SetUpLocalStatePrefService() puts back. This fixture
++// runs with the defaults that davidium registers.
++class BrowserCommandControllerSingleProfileBrowserTest
++    : public BrowserCommandControllerBrowserTest {
++ public:
++  bool ShouldRestoreUpstreamProfilePrefDefaults() const override {
++    return false;
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerSingleProfileBrowserTest,
++                       ProfileCommandsAreOffByDefault) {
++  const CommandUpdater* command_updater =
++      chrome::BrowserCommandController::From(browser());
++
++  EXPECT_FALSE(command_updater->IsCommandEnabled(IDC_OPEN_GUEST_PROFILE));
++  EXPECT_FALSE(command_updater->IsCommandEnabled(IDC_ADD_NEW_PROFILE));
++  EXPECT_FALSE(command_updater->IsCommandEnabled(IDC_MANAGE_CHROME_PROFILES));
++  // A regular profile has no avatar button, so no shortcut for it either.
++  EXPECT_FALSE(command_updater->IsCommandEnabled(IDC_SHOW_AVATAR_MENU));
++
++  EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_OPEN_GUEST_PROFILE));
++  EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_ADD_NEW_PROFILE));
++  EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_MANAGE_CHROME_PROFILES));
++  EXPECT_FALSE(ProfilePicker::IsOpen());
++  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
++}
++
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerSingleProfileBrowserTest,
++                       AvatarMenuStillEnabledInIncognitoMode) {
++  BrowserWindowInterface* otr_browser = CreateIncognitoBrowser();
++  const CommandUpdater* command_updater =
++      chrome::BrowserCommandController::From(otr_browser);
++  EXPECT_TRUE(command_updater->IsCommandEnabled(IDC_SHOW_AVATAR_MENU));
++}
++#endif  // !BUILDFLAG(IS_CHROMEOS)
++
+ #if !BUILDFLAG(IS_CHROMEOS)
+ // TODO(crbug.com/549506876): Fix test on MacOS.
+ #if BUILDFLAG(IS_MAC)
 diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
 --- a/chrome/browser/ui/davidium/BUILD.gn
 +++ b/chrome/browser/ui/davidium/BUILD.gn
@@ -306,44 +392,50 @@ diff --git a/chrome/browser/ui/davidium/new_identity.h b/chrome/browser/ui/david
 diff --git a/chrome/browser/ui/profiles/profile_picker_unittest.cc b/chrome/browser/ui/profiles/profile_picker_unittest.cc
 --- a/chrome/browser/ui/profiles/profile_picker_unittest.cc
 +++ b/chrome/browser/ui/profiles/profile_picker_unittest.cc
-@@ -91,12 +91,26 @@ class ProfilePickerTest : public testing::Test {
+@@ -91,6 +91,10 @@ class ProfilePickerTest : public testing::Test {
    TestingProfileManager testing_profile_manager_;
  };
  
-+// davidium: the picker is not shown at start-up by default, even when more than
-+// one profile exists (a single-profile browser; Tor Browser 16.0:
-+// browser.profiles.enabled=false).
++// davidium: TestingBrowserProcess registers the upstream default of
++// kBrowserProfilePickerAvailabilityOnStartup (kEnabled), so this and the other
++// upstream tests below check upstream behaviour. davidium's own default is
++// kDisabled; see ShouldNotShowAtLaunchMultipleProfilesDavidiumDefault().
  TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesDefault) {
    testing_profile_manager().CreateTestingProfile("profile1");
    testing_profile_manager().CreateTestingProfile("profile2");
-   ASSERT_TRUE(
-       local_state().GetBoolean(prefs::kBrowserShowProfilePickerOnStartup));
- 
-+  EXPECT_EQ(ProfilePicker::GetStartupMode(),
-+            StartupProfileMode::kBrowserWindow);
-+}
-+
-+TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesStartupEnabled) {
-+  testing_profile_manager().CreateTestingProfile("profile1");
-+  testing_profile_manager().CreateTestingProfile("profile2");
-+  local_state().SetInteger(
-+      prefs::kBrowserProfilePickerAvailabilityOnStartup,
-+      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
-+
-   EXPECT_EQ(ProfilePicker::GetStartupMode(),
+@@ -101,6 +105,32 @@ TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesDefault) {
              StartupProfileMode::kProfilePicker);
  }
-@@ -129,6 +143,10 @@ TEST_F(ProfilePickerTest, ShouldShowAtLaunchSingleProfileDisabledStartup) {
  
- TEST_F(ProfilePickerTest,
-        ShouldShowAtLaunchProfileEmailSwitchCreateProfileNoMatchingProfile) {
-+  // davidium: the picker is disabled at start-up by default.
++// davidium: the picker is not shown at start-up by default, even when more than
++// one profile exists (a single-profile browser; Tor Browser 16.0:
++// browser.profiles.enabled=false). The value that profiles::RegisterPrefs()
++// registers is checked in profiles_state_unittest.cc; here the pref is set to
++// that value.
++TEST_F(ProfilePickerTest,
++       ShouldNotShowAtLaunchMultipleProfilesDavidiumDefault) {
++  testing_profile_manager().CreateTestingProfile("profile1");
++  testing_profile_manager().CreateTestingProfile("profile2");
++  ASSERT_TRUE(
++      local_state().GetBoolean(prefs::kBrowserShowProfilePickerOnStartup));
 +  local_state().SetInteger(
 +      prefs::kBrowserProfilePickerAvailabilityOnStartup,
-+      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
-   {
-     TestingProfile* profile1 =
-         testing_profile_manager().CreateTestingProfile("profile1");
++      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kDisabled));
++
++  EXPECT_EQ(ProfilePicker::GetStartupMode(),
++            StartupProfileMode::kBrowserWindow);
++
++  // The enterprise policy can still force it.
++  local_state().SetInteger(
++      prefs::kBrowserProfilePickerAvailabilityOnStartup,
++      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kForced));
++  EXPECT_EQ(ProfilePicker::GetStartupMode(),
++            StartupProfileMode::kProfilePicker);
++}
++
+ TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesDisabledStartup) {
+   testing_profile_manager().CreateTestingProfile("profile1");
+   testing_profile_manager().CreateTestingProfile("profile2");
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
@@ -389,6 +481,60 @@ diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/too
  #endif
  
    if (!browser_->GetProfile()->IsGuestSession()) {
+diff --git a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+@@ -47,6 +47,7 @@
+ #include "chrome/browser/ui/toolbar/app_menu_icon_controller.h"
+ #include "chrome/browser/ui/toolbar/bookmark_sub_menu_model.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
+ #include "chrome/browser/upgrade_detector/build_state.h"
+ #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+ #include "chrome/common/chrome_features.h"
+@@ -936,6 +937,42 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, ProfileSyncOnTest) {
+   EXPECT_TRUE(profile_menu->IsEnabledAt(sync_settings_index));
+ }
+ 
++// davidium: a single-profile browser (Tor Browser 16.0:
++// browser.profiles.enabled=false). The other tests in this file run with the
++// upstream defaults of Guest mode, Add profile and the profile picker, which
++// InProcessBrowserTest::SetUpLocalStatePrefService() puts back. This fixture
++// runs with the defaults that davidium registers.
++class AppMenuModelSingleProfileTest : public AppMenuModelTest {
++ public:
++  bool ShouldRestoreUpstreamProfilePrefDefaults() const override {
++    return false;
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(AppMenuModelSingleProfileTest,
++                       NoProfileSubMenuAndNoAvatarButtonByDefault) {
++  AppMenuModel model(this, browser());
++  model.Init();
++  EXPECT_FALSE(model.GetIndexOfCommandId(AppMenuModel::kProfileMenuPlaceholder)
++                   .has_value());
++
++  EXPECT_FALSE(AvatarToolbarButtonInterface::CanShowForProfile(profile()));
++  // Incognito keeps its indicator.
++  EXPECT_TRUE(AvatarToolbarButtonInterface::CanShowForProfile(
++      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true)));
++}
++
++IN_PROC_BROWSER_TEST_F(AppMenuModelSingleProfileTest,
++                       AddProfileAllowedByPrefTurnsTheProfileSubMenuOn) {
++  g_browser_process->local_state()->SetBoolean(prefs::kBrowserAddPersonEnabled,
++                                               true);
++  AppMenuModel model(this, browser());
++  model.Init();
++  EXPECT_TRUE(model.GetIndexOfCommandId(AppMenuModel::kProfileMenuPlaceholder)
++                  .has_value());
++  EXPECT_TRUE(AvatarToolbarButtonInterface::CanShowForProfile(profile()));
++}
++
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ bool DoesHelpMenuHaveCommand(const AppMenuModel& model, int command_id) {
+   const size_t help_menu_index =
 diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
 --- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
 +++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
@@ -586,3 +732,131 @@ diff --git a/chrome/browser/ui/webui/signin/profile_picker_handler.cc b/chrome/b
    CHECK_EQ(1U, args.size());
    std::optional<SkColor> profile_color = args[0].GetIfInt();
    if (signin_util::IsForceSigninEnabled()) {
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -29,6 +29,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/test/test_switches.h"
+ #include "base/time/time.h"
++#include "base/values.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/after_startup_task_utils.h"
+ #include "chrome/browser/browser_features.h"
+@@ -69,6 +70,7 @@
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/toolbar_controller_util.h"
+ #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
+@@ -92,6 +94,7 @@
+ #include "components/os_crypt/async/browser/key_provider.h"
+ #include "components/password_manager/core/browser/password_manager_switches.h"
+ #include "components/performance_manager/public/features.h"
++#include "components/prefs/pref_registry.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_main_parts.h"
+ #include "content/public/browser/devtools_agent_host.h"
+@@ -788,6 +791,30 @@ void InProcessBrowserTest::SetUpLocalStatePrefService(
+                          std::string(version_info::GetVersionNumber()));
+   local_state->SetTime(prefs::kShortcutMigrationTime, base::Time::Now());
+ #endif  // BUILDFLAG(IS_WIN);
++
++  // davidium: davidium registers Guest mode, Add profile and the profile
++  // picker at start-up as off (a single-profile browser, like Tor Browser).
++  // The upstream tests expect them on, so change the registered defaults back
++  // before the browser reads them. This runs in PostEarlyInitialization(),
++  // after Local State is created and before the first browser window, so the
++  // command states, the app menu and the start-up mode all see these values.
++  // The defaults are changed, not the values, so a pref is still at its
++  // default and the policy tests that check this still pass.
++  if (ShouldRestoreUpstreamProfilePrefDefaults()) {
++    PrefRegistry* registry = local_state->DeprecatedGetPrefRegistry();
++    registry->SetDefaultPrefValue(prefs::kBrowserGuestModeEnabled,
++                                  base::Value(true));
++    registry->SetDefaultPrefValue(prefs::kBrowserAddPersonEnabled,
++                                  base::Value(true));
++    registry->SetDefaultPrefValue(
++        prefs::kBrowserProfilePickerAvailabilityOnStartup,
++        base::Value(
++            static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled)));
++  }
++}
++
++bool InProcessBrowserTest::ShouldRestoreUpstreamProfilePrefDefaults() const {
++  return true;
+ }
+ 
+ Profile* InProcessBrowserTest::GetProfile() const {
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -208,8 +208,23 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   void RecordPropertyFromMap(const std::map<std::string, std::string>& tags);
+ 
+   // Tests can override this to customize the initial local_state.
++  //
++  // davidium: the default implementation also puts the upstream defaults of
++  // the three prefs that davidium turns off back in place (Guest mode, Add
++  // profile, and the profile picker at start-up), unless
++  // ShouldRestoreUpstreamProfilePrefDefaults() returns false. davidium is a
++  // single-profile browser, but the upstream tests are written for several
++  // profiles. An override must call this implementation; one that does not
++  // loses the restore. On Linux those are the overrides in
++  // network_context_configuration_browsertest.cc,
++  // model_execution_browsertest.cc and on_device_model_browsertest.cc, none of
++  // which touches the profile UI.
+   virtual void SetUpLocalStatePrefService(PrefService* local_state);
+ 
++  // davidium: a test that checks davidium's own single-profile defaults
++  // overrides this to return false, and then sees the registered defaults.
++  virtual bool ShouldRestoreUpstreamProfilePrefDefaults() const;
++
+   // Returns the profile. Prefer this method to browser()->GetProfile() for
+   // cross-platform compatibility.
+   Profile* GetProfile() const;
+diff --git a/chrome/test/base/testing_browser_process.cc b/chrome/test/base/testing_browser_process.cc
+--- a/chrome/test/base/testing_browser_process.cc
++++ b/chrome/test/base/testing_browser_process.cc
+@@ -19,6 +19,7 @@
+ #include "base/test/task_environment.h"
+ #include "base/time/default_clock.h"
+ #include "base/time/default_tick_clock.h"
++#include "base/values.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/browser_process_impl.h"
+@@ -38,7 +39,9 @@
+ #include "chrome/browser/safe_browsing/safe_browsing_service.h"
+ #include "chrome/browser/serial/serial_policy_allowed_ports.h"
+ #include "chrome/browser/status_icons/status_tray.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/common/chrome_paths.h"
++#include "chrome/common/pref_names.h"
+ #include "chrome/test/base/testing_browser_process_platform_part.h"
+ #include "chrome/test/base/testing_profile_manager.h"
+ #include "components/application_locale_storage/application_locale_storage.h"
+@@ -188,6 +191,21 @@ TestingBrowserProcess::TestingBrowserProcess()
+       os_crypt_async_(os_crypt_async::GetTestOSCryptAsyncForTesting()) {
+   RegisterLocalState(testing_local_state_->registry());
+ 
++  // davidium: davidium registers Guest mode, Add profile and the profile picker
++  // at start-up as off (a single-profile browser, like Tor Browser). The
++  // upstream unit tests expect them on, so change the registered defaults back
++  // here. A test of davidium's own defaults does not use this Local State: it
++  // registers the prefs in its own TestingPrefServiceSimple, or sets the three
++  // prefs to davidium's values and says so.
++  testing_local_state_->registry()->SetDefaultPrefValue(
++      prefs::kBrowserGuestModeEnabled, base::Value(true));
++  testing_local_state_->registry()->SetDefaultPrefValue(
++      prefs::kBrowserAddPersonEnabled, base::Value(true));
++  testing_local_state_->registry()->SetDefaultPrefValue(
++      prefs::kBrowserProfilePickerAvailabilityOnStartup,
++      base::Value(
++          static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled)));
++
+   // Observe TaskEnvironment to get a chance to teardown components before
+   // ThreadPool is destroyed.
+   // In production, BrowserProcess is destroyed while ThreadPool is still

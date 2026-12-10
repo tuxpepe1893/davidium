@@ -874,6 +874,27 @@ bundled components is added by patches/davidium/credits.patch
        browser/components/onionservices/OnionAliasStore.sys.mjs at tag
        tor-browser-153.9.0esr-16.0-1. The comment at the top of the header
        names them.
+    r. New Identity confirmation (issue 53,
+       tor-browser-parity-16-new-identity-confirm.patch). The English text of
+       four messages is Tor Browser's (toolkit/locales/en-US/toolkit/global/
+       base-browser.ftl at tag tor-browser-153.9.0esr-16.0-1, MPL-2.0, with
+       Fluent's { -brand-short-name } written as a grit placeholder for the
+       product name): IDS_NEW_IDENTITY_CONFIRM_TITLE
+       (new-identity-dialog-title, also listed in item l) and
+       IDS_NEW_IDENTITY_CONFIRM_MESSAGE (new-identity-dialog-description) in
+       chrome/app/generated_resources.grd, and, in
+       chrome/app/davidium_ui_strings.grdp,
+       IDS_DAVIDIUM_NEW_IDENTITY_CONFIRM_BUTTON
+       (restart-warning-dialog-restart-button) and
+       IDS_DAVIDIUM_NEW_IDENTITY_DO_NOT_WARN
+       (restart-warning-dialog-do-not-warn-checkbox). The header of the .grdp
+       names these sources. The dialog, the Local State preference
+       davidium.new_identity.confirm (Tor Browser's
+       browser.new_identity.confirm_newnym, a name and a default value) and
+       the switch "Ask before New Identity" of chrome://settings/system, with
+       its two strings (IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_LABEL and
+       _DESC), are davidium's own code and text, written after
+       browser/components/newidentity/content/newidentity.js, onCommand().
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
