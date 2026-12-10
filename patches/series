@@ -190,3 +190,4 @@ davidium/connection-assist-controller.patch
 davidium/connection-assist-ui-home.patch
 davidium/connection-assist-ui-settings.patch
 davidium/tor-browser-parity-10-window-move-resize.patch
+davidium/tor-browser-parity-11-credentials.patch
