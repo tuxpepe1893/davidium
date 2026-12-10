@@ -47,6 +47,8 @@ The output is `build/work/dist/davidium`.
 
 Only one build can run in a work directory at a time.
 
+davidium's own patches declare one new GN argument, `davidium_moat_meek` (`chrome/browser/davidium/BUILD.gn`), and it is not in `flags.gn`. It is off by default. Off, "Request bridges" asks the Tor Project's bridge service only through Tor and Connection Assist is not offered. On, the build also has Tor Browser's meek route outside Tor, which AGENTS.md does not allow unless the owner changes the rule (issue #42). Do not set it in a build that you give to others.
+
 ### Environment variables
 
 Set them in front of the command, for example `NINJA_JOBS=8 docker compose --profile build run --rm build`. The ones in the first group are passed through by `docker-compose.yml`.
@@ -86,7 +88,7 @@ build/work/dist/davidium/                 x64 browser (davidium-linux-arm64 for 
 build/work/dist/davidium.report.json      how the tree was prepared, compile time, ccache statistics
 ```
 
-`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor, the pluggable transports, fonts or the spell-check dictionary, so a browser started from it has no Tor, no bridges, no meek transport for "Request bridges" and no spell checking. The Docker runtime image and the Flatpak both build Tor from source and add the transports (from Tor Browser's tor expert bundle), the Tor Browser font set and the en-US dictionary (`Dictionaries/` next to the browser). A browser started straight from this directory, outside the Flatpak and Docker, uses the fonts of the system it runs on and has no tmpfs for its profile.
+`build/work/dist/davidium` holds `chrome`, `chrome_sandbox`, `chrome_crashpad_handler`, the resource files and `locales/`, `mcp/davidium_mcp.py`, `davidium-extensions/` (NoScript and uBlock Origin Lite), `LICENSE`, `NOTICE`, `LICENSES/`, `share/icons/` and `BUILD-INFO.json` (source commit, target CPU, Chromium version). It does not hold Tor, the pluggable transports, fonts or the spell-check dictionary, so a browser started from it has no Tor, no bridges and no spell checking. The Docker runtime image and the Flatpak both build Tor from source and add the transports (from Tor Browser's tor expert bundle), the Tor Browser font set and the en-US dictionary (`Dictionaries/` next to the browser). A browser started straight from this directory, outside the Flatpak and Docker, uses the fonts of the system it runs on and has no tmpfs for its profile.
 
 NoScript and uBlock Origin Lite are downloaded in the `package` step at the versions pinned in `docker/components.env`, checked against their SHA-256 hashes, and patched by the files in `docker/components/patches`.
 

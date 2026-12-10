@@ -41,11 +41,9 @@
       <li>Security levels (Standard, Safer, Safest) that turn off riskier web features.</li>
       <li>A bundled content blocker (uBlock Origin Lite) and script control (NoScript).</li>
       <li>The font set of Tor Browser, so that fonts do not tell users apart.</li>
-      <li>No Google services and no telemetry. All traffic goes through the Tor network. The one
-        request outside Tor is the one to the Tor Project's Moat service (through the meek
-        transport) that asks for bridges: it leaves Tor only when Tor is not connected, and then
-        only after you click and confirm a notice. An explicit direct mode without Tor exists,
-        off by default.</li>
+      <li>No Google services and no telemetry. All traffic goes through the Tor network. Requests for
+        bridges go through Tor too, so they work once Tor is connected. An explicit direct mode
+        without Tor exists, off by default.</li>
     </ul>
     <p>
       This Flatpak runs the browser in Chromium's own sandbox inside the Flatpak sandbox. It

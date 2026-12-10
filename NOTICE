@@ -1657,23 +1657,31 @@ ship with it.
        alone. davidium does not change it and reads it
        (patches/davidium/tor-connection.patch, tor_pt_config.cc).
     e. Use by the browser itself (patches/davidium/moat-client.patch,
-       chrome/browser/davidium/moat_pt.cc). The "Request bridges" dialog
-       starts lyrebird (item a) as a separate process, with the meek_lite
-       line of pt_config.json, when Tor is not connected and the user has
-       clicked OK on the notice (docs/design.md says when). It is the same
-       lyrebird that Tor uses, from the same files: no program is added,
-       and the plain build output, which has none, cannot make that
-       request. The behaviour follows toolkit/modules/
-       DomainFrontedRequests.sys.mjs of Tor Browser (section 5, item n).
-    f. Use by Connection Assist (patches/davidium/connection-assist-
-       controller.patch, through the same chrome/browser/davidium/moat_pt.cc).
-       The "Try a Bridge" and "Try Again" buttons of Connection Assist ask
-       the Tor Project's bridge service for bridges in the same way as item
-       e, and start the same lyrebird as a separate process, only after the
-       user has clicked the button and OK on the same notice, and never in
-       direct mode. The bridges that the service sends are then tried
-       through Tor's own use of lyrebird and the other transports of this
-       section, like the built-in bridges. No program or file is added.
+       chrome/browser/davidium/moat_pt.cc; the GN arg is in
+       patches/davidium/moat-no-meek-by-default.patch). Only in a build
+       made with the GN arg davidium_moat_meek=true, which is off by
+       default, the "Request bridges" dialog starts lyrebird (item a) as
+       a separate process, with the meek_lite line of pt_config.json,
+       when Tor is not connected and the user has clicked OK on the
+       notice (docs/design.md says when). The default build does not
+       start it, and asks the bridge service only through Tor. The code
+       is in the source either way. It is the same lyrebird that Tor
+       uses, from the same files: no program is added, and the plain
+       build output, which has none, cannot make that request. The
+       behaviour follows toolkit/modules/DomainFrontedRequests.sys.mjs
+       of Tor Browser (section 5, item n).
+    f. Use by Connection Assist
+       (patches/davidium/connection-assist-controller.patch, through the
+       same chrome/browser/davidium/moat_pt.cc). Connection Assist is
+       not offered in the default build; in a build with
+       davidium_moat_meek=true, its "Try a Bridge" and "Try Again"
+       buttons ask the Tor Project's bridge service for bridges in the
+       same way as item e, and start the same lyrebird as a separate
+       process, only after the user has clicked the button and OK on the
+       same notice, and never in direct mode. The bridges that the
+       service sends are then tried through Tor's own use of lyrebird
+       and the other transports of this section, like the built-in
+       bridges. No program or file is added.
 
 
 6.6 en-US spell-check dictionary (Flatpak and Docker image)

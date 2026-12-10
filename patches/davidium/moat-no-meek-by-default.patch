@@ -1,0 +1,460 @@
+# Leave Tor Browser's meek route to the bridge service (Moat) out of the default build: the GN arg davidium_moat_meek (chrome/browser/davidium/BUILD.gn) is false, so "Request bridges" asks Moat only through Tor. While Tor is not connected it sends nothing and says so (MoatClientError::kNeedsTor, with the other ways to get bridges); Connection Assist, which needs the meek route, is not offered (no banner, no home page link, Start() answers kUnavailable). AGENTS.md allows no path outside Tor other than the opt-in direct mode (issue #42). Turning the arg on builds Tor Browser's behaviour again.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -4054,6 +4054,9 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_MOAT_UNAVAILABLE" desc="Shown when Tor is not connected and the meek transport cannot be started, because it is missing or the stored connection settings are not valid.">
+         Tor is not connected, and the meek transport that could reach the bridge service cannot be started: it is missing from this davidium, or your connection settings are not valid. Get bridges another way, using the links below.
+       </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_MOAT_NEEDS_TOR" desc="Shown in the Request bridges dialog when Tor is not connected. davidium asks the Tor Project's bridge service only through Tor, so nothing was sent. The ways to get bridges by Telegram, the web and email are listed on the settings page behind the dialog, under the Request bridges button; while Tor is not connected this browser cannot open them, so they may have to be used on another device. 'Enter a bridge I know' is the name of the option for bridge lines the user types in.">
++        Bridges can be requested here only after Tor has connected, and Tor is not connected yet. Nothing was sent. Get bridges another way, listed under “Request bridges…” (if this browser cannot open them, use another device), and enter them under “Enter a bridge I know”. A built-in bridge may also let Tor connect.
++      </message>
+       <message name="IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN" desc="Button that asks for a new CAPTCHA after an error.">
+         Try again
+       </message>
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1074,6 +1074,7 @@
+ 
+   deps = [
+     "//chrome/browser/davidium:bridge_list",
++    "//chrome/browser/davidium:buildflags",
+     "//chrome/browser/davidium:connection_assist",
+     "//chrome/browser/davidium:connection_assist_regions",
+     "//chrome/browser/davidium:crypto_address_matcher",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -2,8 +2,24 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//build/buildflag_header.gni")
+ import("//testing/test.gni")
+ 
++declare_args() {
++  # Tor Browser's way to reach the Tor Project's bridge service (Moat) while
++  # Tor is not connected: lyrebird's meek_lite, domain-fronted through a CDN,
++  # outside Tor. "Request bridges" and Connection Assist use it in Tor Browser.
++  # Off: AGENTS.md allows no path outside Tor other than the opt-in direct mode,
++  # so a davidium build asks Moat only through Tor (issue #42). Turn it on only
++  # if the owner accepts that exception and AGENTS.md says so.
++  davidium_moat_meek = false
++}
++
++buildflag_header("buildflags") {
++  header = "buildflags.h"
++  flags = [ "DAVIDIUM_MOAT_MEEK=$davidium_moat_meek" ]
++}
++
+ # Exit-country selection. Plain C++ with no browser dependencies, so it can be
+ # tested without building the browser.
+ source_set("exit_country") {
+diff --git a/chrome/browser/davidium/connection_assist_controller.cc b/chrome/browser/davidium/connection_assist_controller.cc
+--- a/chrome/browser/davidium/connection_assist_controller.cc
++++ b/chrome/browser/davidium/connection_assist_controller.cc
+@@ -46,6 +46,8 @@
+       return "moat-busy";
+     case MoatClientError::kNeedsNotice:
+       return "needs-notice";
++    case MoatClientError::kNeedsTor:
++      return "moat-needs-tor";
+     case MoatClientError::kTransportUnavailable:
+       return "moat-transport-unavailable";
+     case MoatClientError::kTransportFailed:
+@@ -156,6 +158,7 @@
+     status.default_region = kAssistRegionAutomatic;
+     return status;
+   }
++  status.available = MoatMeekRouteBuilt();
+   status.stage = state_.stage;
+   status.error = state_.error;
+   status.error_detail = error_detail_;
+@@ -262,7 +265,10 @@
+   if (direct_mode_) {
+     return StartResult::kDirectMode;
+   }
+-  if (shut_down_ || TorService::Get().tor_directory().empty()) {
++  // Without the meek route nothing can reach the Tor Project while Tor cannot
++  // connect (issue #42).
++  if (shut_down_ || TorService::Get().tor_directory().empty() ||
++      !MoatMeekRouteBuilt()) {
+     return StartResult::kUnavailable;
+   }
+   const std::optional<std::string> normalized = NormalizeAssistRegion(region);
+@@ -322,7 +328,7 @@
+ }
+ 
+ bool ConnectionAssistController::ChooseRegion() {
+-  if (direct_mode_ || shut_down_) {
++  if (direct_mode_ || shut_down_ || !MoatMeekRouteBuilt()) {
+     return false;
+   }
+   Apply(AssistEvent::ChooseRegion());
+diff --git a/chrome/browser/davidium/connection_assist_controller.h b/chrome/browser/davidium/connection_assist_controller.h
+--- a/chrome/browser/davidium/connection_assist_controller.h
++++ b/chrome/browser/davidium/connection_assist_controller.h
+@@ -105,6 +105,12 @@
+ 
+     // True in direct (no-Tor) mode: no Connection Assist, show nothing.
+     bool direct_mode = false;
++    // Whether Connection Assist can be used: not in direct mode, and only in a
++    // build with the meek route (MoatMeekRouteBuilt(), off by default), since
++    // it asks the Tor Project for bridges while Tor cannot connect. When false
++    // the pages show neither the banner nor the link, and Start() answers
++    // kUnavailable.
++    bool available = false;
+ 
+     AssistStage stage = AssistStage::kStart;
+     // Why the stage is an error stage; kNone otherwise.
+@@ -173,7 +179,8 @@
+     kWrongStage,
+     // An attempt is running already.
+     kBusy,
+-    // Tor is not run by the browser, or the browser is shutting down.
++    // Tor is not run by the browser, the browser is shutting down, or this
++    // build has no meek route (Status::available is false).
+     kUnavailable,
+   };
+ 
+diff --git a/chrome/browser/davidium/moat_client.cc b/chrome/browser/davidium/moat_client.cc
+--- a/chrome/browser/davidium/moat_client.cc
++++ b/chrome/browser/davidium/moat_client.cc
+@@ -15,6 +15,7 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/davidium/buildflags.h"
+ #include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/davidium/moat_json.h"
+ #include "chrome/browser/davidium/moat_pt_parse.h"
+@@ -62,13 +63,17 @@
+           "Asks the Tor Project's Moat service for bridges: it fetches a "
+           "captcha and sends the solution (Request bridges), or asks which "
+           "bridges work in a region (Connection Assist, Try a Bridge), as "
+-          "Tor Browser does. Goes through Tor when Tor is connected; "
+-          "otherwise, only after the user agreed to the notice, through "
+-          "meek_lite, which relays the request over HTTPS to a CDN front."
++          "Tor Browser does. Goes through Tor, and only when Tor is "
++          "connected. Only a build made with the GN arg davidium_moat_meek "
++          "(off by default) also sends it while Tor is not connected, after "
++          "the user agreed to a notice, through meek_lite, which relays the "
++          "request over HTTPS to a CDN front; Connection Assist exists only "
++          "in such a build."
+         trigger:
+-          "The user clicks Request bridges, solves the captcha, or clicks Try "
+-          "a Bridge or Try Again of Connection Assist (and agrees to the "
+-          "notice when Tor is not connected), in chrome://settings/system."
++          "The user clicks Request bridges or solves the captcha in "
++          "chrome://settings/system. In a build with davidium_moat_meek, also "
++          "Try a Bridge or Try Again of Connection Assist, and the notice "
++          "when Tor is not connected."
+         data:
+           "The captcha challenge and the solution the user typed, or the "
+           "region the user chose and the bridge types davidium supports; "
+@@ -90,13 +95,14 @@
+           type: USER_CONTENT
+           type: LOCATION
+         }
+-        last_reviewed: "2026-12-09"
++        last_reviewed: "2026-12-10"
+       }
+       policy {
+         cookies_allowed: NO
+         setting:
+-          "Only runs when the user clicks Request bridges or Try a Bridge. It "
+-          "cannot be turned off by a setting."
++          "Only runs when the user clicks Request bridges (or, in a build with "
++          "davidium_moat_meek, Try a Bridge). It cannot be turned off by a "
++          "setting."
+         policy_exception_justification: "Not implemented."
+       })");
+ 
+@@ -115,6 +121,10 @@
+     default;
+ MoatClientResult::~MoatClientResult() = default;
+ 
++bool MoatMeekRouteBuilt() {
++  return BUILDFLAG(DAVIDIUM_MOAT_MEEK);
++}
++
+ MoatClient::MoatClient() = default;
+ 
+ MoatClient::~MoatClient() {
+@@ -156,8 +166,8 @@
+   pending_->callback = std::move(callback);
+   result_ = MoatClientResult();
+ 
+-  // Tor at 100%: through Tor. Anything else: only through meek, and only with
+-  // the user's agreement.
++  // Tor at 100%: through Tor. Anything else: only through meek, only in a build
++  // that has it, and only with the user's agreement.
+   TorService::Get().QueryStatus(base::BindOnce(
+       [](base::WeakPtr<MoatClient> client, TorService::Status status) {
+         if (client) {
+@@ -210,6 +220,12 @@
+     return;
+   }
+ 
++  // Tor is not connected. The default build has no route outside Tor, so it
++  // says so before the notice would be shown (issue #42).
++  if (!MoatMeekRouteBuilt()) {
++    Finish(MoatClientError::kNeedsTor);
++    return;
++  }
+   if (!pending_->allow_meek) {
+     Finish(MoatClientError::kNeedsNotice);
+     return;
+@@ -234,6 +250,13 @@
+   route_ = MoatRoute::kMeek;
+   result_.route = MoatRoute::kMeek;
+ 
++  // OnTorStatus() does not come here in a build without the meek route; this
++  // keeps it that way if a later change calls UseMeek() from elsewhere.
++  if (!MoatMeekRouteBuilt()) {
++    Finish(MoatClientError::kNeedsTor);
++    return;
++  }
++
+   if (!IsValidMeekTargets(kMoatEndpoints.meek_targets)) {
+     // The table is a constant; this is for a bad edit of it.
+     Finish(MoatClientError::kTransportUnavailable);
+diff --git a/chrome/browser/davidium/moat_client.h b/chrome/browser/davidium/moat_client.h
+--- a/chrome/browser/davidium/moat_client.h
++++ b/chrome/browser/davidium/moat_client.h
+@@ -34,6 +34,9 @@
+   // Tor is not at 100%, so the request would have to leave Tor, and the caller
+   // has not said that the user was told. Nothing was started.
+   kNeedsNotice,
++  // Tor is not at 100%, and this build has no route outside Tor (see
++  // MoatMeekRouteBuilt(); the default). Nothing was started.
++  kNeedsTor,
+   // meek_lite is not part of this build, or pt_config.json has no line for it.
+   kTransportUnavailable,
+   // meek_lite could not be started, or did not become ready.
+@@ -52,6 +55,12 @@
+   kMeek,
+ };
+ 
++// Whether this build has the meek route: the GN arg davidium_moat_meek
++// (chrome/browser/davidium/BUILD.gn), false by default. AGENTS.md allows no
++// path outside Tor other than the opt-in direct mode, so the default build asks
++// Moat only through Tor (issue #42).
++bool MoatMeekRouteBuilt();
++
+ struct MoatClientResult {
+   MoatClientResult();
+   MoatClientResult(const MoatClientResult&);
+@@ -84,7 +93,11 @@
+ //     (rdsys hands out resources per requester subnet, so a shared exit may
+ //     be limited). If it fails, the user sees the error and clicks Try again;
+ //     there is no automatic fallback to meek.
+-//   * Otherwise, and only if the caller says that the user has just been told
++//   * Otherwise, in a build without the meek route (the default; see
++//     MoatMeekRouteBuilt()): kNeedsTor, at once, before the notice is asked
++//     for. Nothing is started and nothing is sent.
++//   * Otherwise, in a build with the meek route, and only if the caller says
++//     that the user has just been told
+ //     (allow_meek): outside Tor, through lyrebird's meek_lite, which relays
+ //     the request over HTTPS to a CDN front. This is what Tor Browser does
+ //     when it is not connected (DomainFrontedRequests.sys.mjs). The one place
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -738,6 +738,11 @@
+           $i18n{davidiumMoatUnavailable}
+         </div>
+       ` : ''}
++      ${this.davidiumMoatPhase_ === 'needsTor' ? html`
++        <div id="davidiumMoatNeedsTor" class="davidium-error" role="alert">
++          $i18n{davidiumMoatNeedsTor}
++        </div>
++      ` : ''}
+     </div>
+     <div slot="button-container">
+       <cr-button id="davidiumMoatCancel" class="cancel-button"
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -49,7 +49,7 @@
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
+ type DavidiumMoatPhase =
+-    'closed'|'notice'|'wait'|'solve'|'failed'|'unavailable';
++    'closed'|'notice'|'wait'|'solve'|'failed'|'unavailable'|'needsTor';
+ 
+ // The stages of Connection Assist whose page has the location list: ChooseRegion
+ // (with "Automatic"), RegionNotFound and ConfirmRegion (an explicit location
+@@ -178,8 +178,10 @@
+   // The "Request bridges" dialog (Tor Browser's requestBridgeDialog). Phases:
+   // 'notice' (Tor is not connected: the request would leave Tor, so the user
+   // is told first), 'wait' (a request is running), 'solve' (the CAPTCHA is
+-  // shown), 'failed' and 'unavailable'. A request is only ever made after a
+-  // click: the button, the OK of the notice, Submit, or the refresh button.
++  // shown), 'failed', 'unavailable' and 'needsTor' (Tor is not connected and
++  // this build has no route outside Tor, issue #42: nothing was sent). A
++  // request is only ever made after a click: the button, the OK of the notice,
++  // Submit, or the refresh button.
+   protected accessor davidiumMoatPhase_: DavidiumMoatPhase = 'closed';
+   protected accessor davidiumMoatImage_: string = '';
+   protected accessor davidiumMoatSolution_: string = '';
+@@ -706,6 +708,11 @@
+       case 'unavailable':
+         this.davidiumMoatPhase_ = 'unavailable';
+         break;
++      case 'needsTor':
++        // Tor is not connected and this build has no route outside Tor
++        // (issue #42): nothing was sent.
++        this.davidiumMoatPhase_ = 'needsTor';
++        break;
+       case 'directMode':
+         this.davidiumMoatError_ =
+             loadTimeData.getString('davidiumConnectionDirect');
+@@ -917,7 +924,7 @@
+   // Whether the dialog has a page for the stage now.
+   private davidiumAssistHasPage_(): boolean {
+     const state = this.davidiumAssist_;
+-    if (!state || state.directMode || !state.stage) {
++    if (!state || state.directMode || !state.available || !state.stage) {
+       return false;
+     }
+     return DAVIDIUM_ASSIST_PAGE_STAGES.includes(state.stage) ||
+@@ -930,7 +937,7 @@
+   // opens from the link of the home page.
+   protected davidiumAssistBannerShown_(): boolean {
+     const state = this.davidiumAssist_;
+-    if (!state || state.directMode || !state.stage ||
++    if (!state || state.directMode || !state.available || !state.stage ||
+         state.stage === 'Bootstrapped') {
+       return false;
+     }
+@@ -969,7 +976,8 @@
+   // browser moves to the stage with the location list unless Connection Assist
+   // is in a stage already, then the dialog opens.
+   private async openDavidiumAssist_() {
+-    if (!this.davidiumAssist_ || this.davidiumAssist_.directMode) {
++    if (!this.davidiumAssist_ || this.davidiumAssist_.directMode ||
++        !this.davidiumAssist_.available) {
+       return;
+     }
+     const proxy = SystemPageBrowserProxyImpl.getInstance();
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -155,8 +155,8 @@
+  * solution.
+  */
+ export type DavidiumMoatError =
+-    'directMode'|'needsNotice'|'busy'|'unavailable'|'failed'|'incorrect'|
+-    'noChallenge'|'emptySolution';
++    'directMode'|'needsNotice'|'needsTor'|'busy'|'unavailable'|'failed'|
++    'incorrect'|'noChallenge'|'emptySolution';
+ 
+ export interface DavidiumMoatFetchResult {
+   ok: boolean;
+@@ -203,6 +203,12 @@
+  */
+ export interface DavidiumAssistState {
+   directMode: boolean;
++  /**
++   * Whether Connection Assist can be used. False in direct mode and in a
++   * build without the meek route (the default, issue #42): it asks the Tor
++   * Project while Tor cannot connect, and that needs a route outside Tor.
++   */
++  available?: boolean;
+   stage?: DavidiumAssistStage;
+   error?: DavidiumAssistError;
+   /**
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+@@ -15,6 +15,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "chrome/browser/davidium/moat_client.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_connect.h"  // nogncheck
+ #include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
+ #include "chrome/browser/ui/webui/davidium_home/davidium_home_input.h"
+@@ -127,8 +128,9 @@
+   result.Set("kind", HomeStatusKindName(home.kind));
+   result.Set("text", StatusText(home));
+   // The link to Connection Assist in the settings. It only opens the settings,
+-  // where the notice and the click that start an assist are.
+-  result.Set("assist", home.show_assist_link);
++  // where the notice and the click that start an assist are. Not in a build
++  // without the meek route, where Connection Assist cannot run (issue #42).
++  result.Set("assist", home.show_assist_link && MoatMeekRouteBuilt());
+   // The Connect view: shown while Tor waits for the click, with "Try Again" on
+   // the button after a failed bootstrap, and the state of its switch.
+   result.Set("connect", home.show_connect);
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4465,6 +4465,7 @@
+       {"davidiumMoatImageAlt", IDS_SETTINGS_DAVIDIUM_MOAT_IMAGE_ALT},
+       {"davidiumMoatFailed", IDS_SETTINGS_DAVIDIUM_MOAT_FAILED},
+       {"davidiumMoatUnavailable", IDS_SETTINGS_DAVIDIUM_MOAT_UNAVAILABLE},
++      {"davidiumMoatNeedsTor", IDS_SETTINGS_DAVIDIUM_MOAT_NEEDS_TOR},
+       {"davidiumMoatTryAgain", IDS_SETTINGS_DAVIDIUM_MOAT_TRY_AGAIN},
+       {"davidiumMoatBusy", IDS_SETTINGS_DAVIDIUM_MOAT_BUSY},
+       {"davidiumMoatSaveFailed", IDS_SETTINGS_DAVIDIUM_MOAT_SAVE_FAILED},
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -121,6 +121,8 @@
+       return "directMode";
+     case davidium::MoatClientError::kNeedsNotice:
+       return "needsNotice";
++    case davidium::MoatClientError::kNeedsTor:
++      return "needsTor";
+     case davidium::MoatClientError::kBusy:
+       return "busy";
+     case davidium::MoatClientError::kTransportUnavailable:
+@@ -178,6 +180,7 @@
+     const davidium::ConnectionAssistController::Status& status) {
+   base::DictValue state;
+   state.Set("directMode", status.direct_mode);
++  state.Set("available", status.available);
+   state.Set("stage", davidium::AssistStageName(status.stage));
+   state.Set("error", davidium::AssistErrorName(status.error));
+   state.Set("errorDetail", status.error_detail);
+@@ -228,6 +231,7 @@
+ base::DictValue AssistDirectModeState() {
+   base::DictValue state;
+   state.Set("directMode", true);
++  state.Set("available", false);
+   return state;
+ }
+ 
+diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium_credits/README.chromium
+--- a/third_party/davidium_credits/README.chromium
++++ b/third_party/davidium_credits/README.chromium
+@@ -146,10 +146,11 @@
+ The pluggable transport client of Tor Browser 16.0.4, unchanged, from its tor expert bundle
+ (https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/). Bundled as
+ tor/pluggable_transports/lyrebird in the Flatpak and in the Docker image. Tor starts it as a
+-separate process for the obfs4, meek, webtunnel and Snowflake bridges. The browser itself also
+-starts it, as a separate process, for the meek request that asks the Tor Project's bridge
+-service (Moat) for bridges when Tor is not connected ("Request bridges" and the "Try a Bridge"
+-button of Connection Assist), only after a click and a notice, and never in direct mode. It is
++separate process for the obfs4, meek, webtunnel and Snowflake bridges. The browser itself does
++not start it. Only a build made with the GN arg davidium_moat_meek (off by default) also starts
++it, as a separate process, for the meek request that asks the Tor Project's bridge service
++(Moat) for bridges when Tor is not connected ("Request bridges" and the "Try a Bridge" button
++of Connection Assist), only after a click and a notice, and never in direct mode. It is
+ built from the tag 0.10.0 of the source above (Go modules vendored by tor-browser-build, tag
+ tbb-16.0.4-build2). The license file is the collection of the licenses of all Go modules compiled
+ into the program.
+diff --git a/tools/traffic_annotation/summary/annotations.xml b/tools/traffic_annotation/summary/annotations.xml
+--- a/tools/traffic_annotation/summary/annotations.xml
++++ b/tools/traffic_annotation/summary/annotations.xml
+@@ -556,6 +556,6 @@
+  <item id="private_ai_tls_client" added_in_milestone="158" content_hash_code="06ded3c7" os_list="linux,windows,chromeos,android" file_path="components/private_ai/tls_websocket_client.cc" />
+  <item id="actor_file_upload_tool" added_in_milestone="159" content_hash_code="07969238" os_list="linux,windows,android,chromeos" file_path="chrome/browser/actor/tools/file_upload_tool.cc" />
+  <item id="context_hub_memory_bank_image_fetch" added_in_milestone="157" content_hash_code="00b233f1" os_list="linux,windows,android,chromeos" file_path="chrome/browser/context_hub/context_hub_service.cc" />
+- <item id="davidium_moat" added_in_milestone="158" content_hash_code="0448820e" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
++ <item id="davidium_moat" added_in_milestone="158" content_hash_code="01d70de2" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
+  <item id="davidium_onion_aliases" added_in_milestone="159" content_hash_code="06dff2a3" os_list="linux" file_path="chrome/browser/davidium/onion_alias_store.cc" />
+ </annotations>
