@@ -533,6 +533,28 @@ bundled components is added by patches/davidium/credits.patch
      the prefs browser.privatebrowsing.preserveClipboard,
        clipboard.copyPrivateDataToClipboardCloudOrHistory and
        browser.privatebrowsing.autostart
+   The patch of wave 5J (tor-browser-parity-15-onion-aliases), and the
+   paragraphs of docs/design.md, docs/default_settings.md and README.md
+   about it, cite these further files and prefs of the same branch
+   (tor-browser-153.9.0esr-16.0-1). They were read on 2026-12-10 for facts
+   (what the channel fetches and how it verifies and filters the rules, when
+   it checks, where the SOCKS layer asks for the long name, what an unknown
+   short name does, what the request watcher blocks); davidium's code is its
+   own (BSD-3-Clause), except the data of item q and the one interface
+   string IDS_TOR_CIRCUIT_ALIAS of item i:
+     browser/components/onionservices/OnionAliasStore.sys.mjs (the channel,
+       its checks, #makeMappings and the one-day interval; the data copied
+       is item q) and TorRequestWatch.sys.mjs (its rules are followed in
+       net/socket/davidium_onion_alias.{h,cc} and
+       services/network/davidium_onion_alias_watch.{h,cc}: which hosts are
+       blocked, when a request counts as cross-origin, the Cross-Origin-
+       Opener-Policy value; the code is davidium's own, nothing is copied)
+     netwerk/dns/OnionAliasService.cpp and IOnionAliasService.idl (the
+       alias table, the ".tor.onion" test, the v3 host name check)
+     netwerk/socket/nsSOCKSIOLayer.cpp (the alias lookup before the SOCKS5
+       destination is written)
+     modules/libpref/init/StaticPrefList.yaml (the default of
+       browser.urlbar.onionRewrites.enabled)
    Read but not copied: toolkit/components/antitracking/StripOnShareLists/
    LGPL/StripOnShareLGPL.json (LGPL; it is left out, see item f).
    A patch that cites another file should be added here when it lands.
@@ -636,7 +658,10 @@ bundled components is added by patches/davidium/credits.patch
        ("Tor Circuit", tor-circuit-panel-node-list-introduction),
        _THIS_BROWSER, _BRIDGE, _BRIDGE_TYPED, _REGION_GUARD, _UNKNOWN_REGION,
        _ONION_RELAYS, _NEW_BUTTON, _NEW_GUARD_NOTE and _NEW_BRIDGE_NOTE (the
-       tor-circuit-panel-* strings and menu-new-tor-circuit of tor-browser.ftl),
+       tor-circuit-panel-* strings and menu-new-tor-circuit of tor-browser.ftl)
+       and IDS_TOR_CIRCUIT_ALIAS ("Connected to <address>",
+       tor-circuit-panel-alias of the same file, added by
+       tor-browser-parity-15-onion-aliases.patch),
        IDS_ONION_AUTH_TITLE, _DESCRIPTION, _KEY_PLACEHOLDER, _REMEMBER,
        _INVALID_KEY and _SETTING_FAILED (onion-site-authentication-prompt-*
        and onion-neterror-authorization-title) and
@@ -834,6 +859,21 @@ bundled components is added by patches/davidium/credits.patch
        placeholders. The header of the .grdp names the source. The code that
        shows it (contents_web_view.cc) is davidium's own, written after
        RFPHelper.sys.mjs.
+    q. Onion alias channel data (tor-browser-parity-15-onion-aliases.patch).
+       chrome/browser/davidium/onion_alias_rules.h and .cc hold four values of
+       the SECURE_DROP channel of browser/components/onionservices/
+       OnionAliasStore.sys.mjs (Copyright the Tor Project; MPL-2.0): the
+       channel name "SecureDropTorOnion2021", the path prefix
+       "https://securedrop.org/https-everywhere-2021/", the scope rule
+       (the regular expression for names under securedrop.tor.onion), and the
+       channel's RSA public key (the modulus n and e = 65537 of the JSON Web
+       Key in that file, written as a DER SubjectPublicKeyInfo by a script).
+       The filter, the checks and the store are davidium's own code. These
+       four values stay under MPL-2.0 (LICENSES/MPL-2.0.txt), source: the
+       branch above, file
+       browser/components/onionservices/OnionAliasStore.sys.mjs at tag
+       tor-browser-153.9.0esr-16.0-1. The comment at the top of the header
+       names them.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote

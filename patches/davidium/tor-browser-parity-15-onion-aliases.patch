@@ -1,0 +1,3281 @@
+# Onion aliases as in Tor Browser: *.securedrop.tor.onion short names stand for the long v3 addresses of a signed SecureDrop ruleset, fetched through Tor and checked with Tor Browser's public key; the SOCKS request sends the long address, the circuit dialog shows it, and cross-origin loads of *.tor.onion and *.bit.onion hosts are cancelled (TorRequestWatch).
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -721,6 +721,9 @@ are declared in tools/grit/grit_args.gni.
+         <message name="IDS_TOR_CIRCUIT_ONION_RELAYS" desc="Entry of the list of a Tor circuit that stands for the unknown relays that complete a connection to an onion site (davidium)">
+           Onion site relays
+         </message>
++        <message name="IDS_TOR_CIRCUIT_ALIAS" desc="Line of the Tor circuit dialog for a short onion name (name.securedrop.tor.onion) that stands for a long onion address (davidium). The placeholder is the long address. Tor Browser: tor-circuit-panel-alias.">
++          Connected to <ph name="ONION_ADDRESS">$1<ex>exampleexampleexampleexampleexampleexampleexampleexample.onion</ex></ph>
++        </message>
+         <message name="IDS_TOR_CIRCUIT_BRIDGE" desc="Entry of the list of a Tor circuit for the bridge that the connection to the Tor network starts with, when its type is not known (davidium)">
+           Bridge
+         </message>
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1018,6 +1018,8 @@ source_set("core") {
+     "davidium/moat_client.h",
+     "davidium/moat_pt.cc",
+     "davidium/moat_pt.h",
++    "davidium/onion_alias_store.cc",
++    "davidium/onion_alias_store.h",
+     "davidium/onion_auth.cc",
+     "davidium/onion_auth.h",
+     "davidium/onion_auth_prompt.cc",
+@@ -1075,6 +1077,7 @@ source_set("core") {
+     "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:moat_json",
+     "//chrome/browser/davidium:moat_pt_parse",
++    "//chrome/browser/davidium:onion_alias_rules",
+     "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
+     "//chrome/browser/davidium:security_level",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -124,6 +124,23 @@ source_set("onion_location") {
+   public_deps = [ "//url" ]
+ }
+ 
++# The pure logic of onion aliases (Tor Browser's OnionAliasStore): the channel's
++# data and key, the checks of an update (timestamp, RSA-PSS signature, gunzip
++# with a limit) and the filter of the rules. No browser objects.
++source_set("onion_alias_rules") {
++  sources = [
++    "onion_alias_rules.cc",
++    "onion_alias_rules.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//crypto",
++    "//net:davidium_onion_alias",
++    "//third_party/re2",
++    "//third_party/zlib/google:compression_utils",
++  ]
++}
++
+ # The Bech32 checksum (MIT, Pieter Wuille's reference implementation). Plain C++.
+ source_set("bech32_checksum") {
+   sources = [
+@@ -158,6 +175,8 @@ test("davidium_unittests") {
+     "exit_country_unittest.cc",
+     "moat_json_unittest.cc",
+     "moat_pt_parse_unittest.cc",
++    "onion_alias_rules_unittest.cc",
++    "onion_alias_unittest.cc",
+     "onion_auth_temporary_keys_unittest.cc",
+     "onion_location_unittest.cc",
+     "security_level_unittest.cc",
+@@ -173,6 +192,7 @@ test("davidium_unittests") {
+     ":exit_country",
+     ":moat_json",
+     ":moat_pt_parse",
++    ":onion_alias_rules",
+     ":onion_auth_temporary_keys",
+     ":onion_location",
+     ":security_level",
+@@ -181,7 +201,11 @@ test("davidium_unittests") {
+     ":tor_control_parse",
+     ":tor_pt_config",
+     "//base:i18n",
++    "//crypto",
++    "//net:davidium_onion_alias",
++    "//testing/gmock",
+     "//testing/gtest",
++    "//third_party/zlib/google:compression_utils",
+     "//ui/base/clipboard:clipboard_exit_policy",
+ 
+     # Not //base/test:run_all_unittests: it needs the test fonts, which the
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/davidium/connection_assist_controller.h"
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/fingerprinting.h"
++#include "chrome/browser/davidium/onion_alias_store.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_service.h"
+@@ -277,6 +278,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   registry->RegisterStringPref(kFirewallPortsPref,
+                                defaults.firewall.allowed_ports);
+   RegisterOnionLocationPrefs(registry);
++  RegisterOnionAliasPrefs(registry);
+ }
+ 
+ TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
+@@ -439,12 +441,17 @@ void OnBrowserStartup(PrefService* local_state,
+     }
+     TorService::Get().Start(config);
+   }
++  // Onion aliases (Tor Browser's OnionAliasStore): hands the stored aliases to
++  // the network service and, once Tor has bootstrapped, looks for new ones
++  // through Tor. Does nothing in direct mode.
++  StartOnionAliasStore(local_state);
+ }
+ 
+ void OnBrowserShutdown() {
+   // A Connection Assist that is running goes first: it holds a Moat client
+   // (a transport process and a network context) and answers to Tor.
+   ConnectionAssistController::ShutdownIfCreated();
++  ShutdownOnionAliasStore();
+   TorService::Get().Stop();
+   PurgeCrashReports();
+ }
+diff --git a/chrome/browser/davidium/onion_alias_rules.cc b/chrome/browser/davidium/onion_alias_rules.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_rules.cc
+@@ -0,0 +1,372 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_alias_rules.h"
++
++#include <cmath>
++
++#include "base/json/json_reader.h"
++#include "base/logging.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include "crypto/keypair.h"
++#include "crypto/sign.h"
++#include "net/socket/davidium_onion_alias.h"
++#include "third_party/re2/src/re2/re2.h"
++#include "third_party/zlib/google/compression_utils.h"
++
++namespace davidium {
++
++namespace {
++
++// DER SubjectPublicKeyInfo of the key of Tor Browser's SecureDropTorOnion2021
++// channel (OnionAliasStore.sys.mjs, SECURE_DROP.jwk): RSA, n of 4096 bits,
++// e = 65537.
++constexpr uint8_t kSecureDropSpki[] = {
++    0x30, 0x82, 0x02, 0x22, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
++    0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x02, 0x0f, 0x00,
++    0x30, 0x82, 0x02, 0x0a, 0x02, 0x82, 0x02, 0x01, 0x00, 0xbe, 0xc0, 0xbb,
++    0x04, 0xd6, 0x9f, 0x91, 0x17, 0xbc, 0x52, 0x1d, 0x43, 0x52, 0x00, 0xa4,
++    0xbf, 0xa4, 0x5b, 0x3d, 0x03, 0x1d, 0x26, 0x00, 0x0a, 0x2a, 0x75, 0x9d,
++    0x4a, 0xa4, 0x1d, 0xee, 0xd4, 0x33, 0x53, 0x59, 0x97, 0x7e, 0x6a, 0x3f,
++    0x93, 0x53, 0xf2, 0xff, 0x63, 0x18, 0x31, 0x95, 0xce, 0x5a, 0x6a, 0x92,
++    0x67, 0xd8, 0xb0, 0x21, 0x89, 0x32, 0x91, 0x96, 0x32, 0xc0, 0x9d, 0x95,
++    0xc8, 0xc1, 0xaf, 0x7b, 0x86, 0xf2, 0x8f, 0x5b, 0x0b, 0x9f, 0xa6, 0x10,
++    0xa0, 0xe9, 0x06, 0xf2, 0x0e, 0x59, 0xdd, 0x5e, 0x32, 0xd1, 0x2d, 0x91,
++    0xa4, 0x47, 0xe6, 0x62, 0xe9, 0x8d, 0x8d, 0x3c, 0xdf, 0xab, 0xc9, 0xf1,
++    0xb4, 0xb9, 0xf0, 0x8d, 0xa6, 0x1d, 0xe2, 0xc0, 0x94, 0x77, 0x9c, 0x1a,
++    0xd1, 0x2c, 0xde, 0x2e, 0xba, 0x51, 0x42, 0xe5, 0xe8, 0xd9, 0xb1, 0x77,
++    0x42, 0xe5, 0x05, 0xdb, 0x17, 0x1b, 0x2c, 0x99, 0x68, 0xc5, 0x7d, 0x4c,
++    0x9a, 0x5b, 0x0c, 0x30, 0x27, 0x41, 0x73, 0xea, 0x86, 0x36, 0x89, 0xcb,
++    0x27, 0xb6, 0xe9, 0x9f, 0xf2, 0x6e, 0xc9, 0x79, 0x43, 0x5b, 0x2d, 0x45,
++    0x91, 0xec, 0xb0, 0xd6, 0xa8, 0x23, 0x88, 0xe7, 0x62, 0x44, 0x86, 0xcc,
++    0x0b, 0x5c, 0x77, 0xd3, 0x6c, 0xe0, 0xcd, 0x7e, 0x9d, 0x4a, 0xb0, 0x6b,
++    0x34, 0x1f, 0x02, 0xa6, 0xc8, 0x7e, 0xbc, 0x21, 0x34, 0x66, 0x35, 0x28,
++    0xf0, 0xcf, 0x5c, 0x68, 0x4b, 0xf4, 0xe8, 0x5e, 0x90, 0x6d, 0x89, 0x9d,
++    0x18, 0x91, 0xcc, 0xd1, 0x96, 0x58, 0xdf, 0x83, 0x87, 0x31, 0x23, 0x5d,
++    0x7f, 0xef, 0xea, 0x50, 0xa2, 0x15, 0xfd, 0x2b, 0xb1, 0xb9, 0x2b, 0x85,
++    0x13, 0xdf, 0x6d, 0x90, 0x07, 0x96, 0x9d, 0xb5, 0xa9, 0xc8, 0x8d, 0x55,
++    0xfb, 0x18, 0x55, 0xa3, 0x5b, 0x1c, 0xec, 0xdc, 0xc2, 0x84, 0xff, 0x1c,
++    0x8b, 0x64, 0xdd, 0x3e, 0xf2, 0x37, 0xff, 0x42, 0x72, 0x02, 0xe0, 0xaf,
++    0x2f, 0xac, 0xc8, 0x16, 0xa2, 0x54, 0x26, 0x46, 0x62, 0x6c, 0x45, 0x20,
++    0x86, 0x18, 0x3a, 0x17, 0x4f, 0x7e, 0xa0, 0xd2, 0x4a, 0xa7, 0x2e, 0xeb,
++    0x85, 0x42, 0x6a, 0xef, 0x36, 0x72, 0x2d, 0x72, 0x6c, 0xbe, 0xe5, 0xe7,
++    0x9f, 0x48, 0x27, 0x23, 0x17, 0xe3, 0x46, 0xf3, 0x1c, 0x0d, 0xf6, 0x40,
++    0x29, 0x45, 0x4c, 0x64, 0xa4, 0x5d, 0xc3, 0xb7, 0xf0, 0x5b, 0x3c, 0x10,
++    0xae, 0x29, 0x78, 0x21, 0xbd, 0x0c, 0x40, 0xe5, 0x5d, 0x6b, 0xdb, 0xdb,
++    0xff, 0x82, 0x4c, 0x93, 0xb1, 0xae, 0xa7, 0xe4, 0xd4, 0x23, 0x8b, 0x1f,
++    0xb9, 0x2e, 0x0d, 0x2b, 0x0b, 0x27, 0x2a, 0x83, 0x83, 0x20, 0xef, 0xb6,
++    0x53, 0x94, 0x29, 0x25, 0x67, 0x6d, 0xa7, 0x51, 0x78, 0x01, 0x0d, 0x69,
++    0x06, 0xff, 0x1a, 0x8c, 0x59, 0x75, 0x59, 0x3a, 0xd5, 0x1a, 0xf9, 0x11,
++    0x18, 0xad, 0x30, 0xa0, 0xf5, 0x9a, 0x3b, 0xaa, 0x56, 0xc8, 0x9e, 0x24,
++    0x46, 0x78, 0x67, 0xc6, 0xb5, 0x76, 0x17, 0x23, 0x4d, 0xb7, 0x72, 0x52,
++    0x47, 0xed, 0x09, 0x12, 0x38, 0x45, 0x5b, 0x0b, 0x38, 0xee, 0x48, 0xc1,
++    0xbe, 0x9a, 0xf4, 0x55, 0x18, 0x95, 0x44, 0x5a, 0x69, 0x28, 0x0f, 0xa9,
++    0x94, 0xab, 0x38, 0x2c, 0xf9, 0x5a, 0x68, 0x27, 0xdf, 0xdf, 0xd4, 0xe5,
++    0x79, 0x89, 0x98, 0xde, 0x61, 0x13, 0x7b, 0x7c, 0x35, 0x18, 0x81, 0x9c,
++    0xd8, 0xb9, 0x62, 0x69, 0xdd, 0xf6, 0x26, 0x96, 0xf1, 0xe3, 0xde, 0x88,
++    0x80, 0x37, 0xb5, 0x2b, 0x71, 0x4c, 0x04, 0x4a, 0x0a, 0x15, 0x97, 0xe1,
++    0x9a, 0xd9, 0x51, 0x49, 0x77, 0xed, 0xf0, 0xd2, 0xa0, 0x4b, 0x33, 0xed,
++    0xdb, 0x39, 0x1a, 0xb4, 0xcf, 0x5b, 0x14, 0xa7, 0xda, 0x09, 0x84, 0x5a,
++    0x4b, 0x2e, 0xda, 0x91, 0xb9, 0x02, 0x03, 0x01, 0x00, 0x01,
++};
++
++// RE2 settings for the expressions of a rules file ("from") and for the scope:
++// no capture groups are needed, and an expression that wants more than 1 MiB
++// for its program is not one we want to run.
++constexpr int kMaxRegexMemory = 1024 * 1024;
++
++// The deepest JSON nesting accepted. The real file has five levels.
++constexpr size_t kMaxJsonDepth = 32;
++
++// The most digits of a timestamp: below 2^53, so that the value is the same
++// whole number in a JSON double.
++constexpr size_t kMaxTimestampDigits = 15;
++constexpr double kMaxJsonTimestamp = 9007199254740992.0;  // 2^53
++
++constexpr char kOnionSuffix[] = ".onion";
++constexpr char kTorOnionSuffix[] = ".tor.onion";
++// 56 base32 characters of a v3 address.
++constexpr size_t kV3LabelLength = 56;
++
++RE2::Options MakeRegexOptions() {
++  RE2::Options options;
++  options.set_log_errors(false);
++  options.set_never_capture(true);
++  options.set_max_mem(kMaxRegexMemory);
++  return options;
++}
++
++bool IsAsciiAlnumOrDot(char c) {
++  return base::IsAsciiAlpha(c) || base::IsAsciiDigit(c) || c == '.';
++}
++
++// Tor Browser's `toTest`, /^https?:\/\/[a-zA-Z0-9\.]{56}\.onion$/, and the
++// host name of the URL (the lowercase host: the characters allowed by the
++// expression have nothing else to normalise). Empty when `to` does not match
++// or the host is not a v3 onion name (OnionAliasService.cpp, ValidateOnionV3).
++std::string ToHostname(const std::string& to) {
++  std::string_view rest(to);
++  if (base::StartsWith(rest, "http://")) {
++    rest.remove_prefix(7);
++  } else if (base::StartsWith(rest, "https://")) {
++    rest.remove_prefix(8);
++  } else {
++    return std::string();
++  }
++  if (rest.size() != kV3LabelLength + (sizeof(kOnionSuffix) - 1)) {
++    return std::string();
++  }
++  for (char c : rest.substr(0, kV3LabelLength)) {
++    if (!IsAsciiAlnumOrDot(c)) {
++      return std::string();
++    }
++  }
++  if (rest.substr(kV3LabelLength) != kOnionSuffix) {
++    return std::string();
++  }
++  std::string host = base::ToLowerASCII(rest);
++  if (!net::davidium::IsOnionV3Host(host)) {
++    return std::string();
++  }
++  return host;
++}
++
++}  // namespace
++
++OnionAliasRuleset::OnionAliasRuleset() = default;
++OnionAliasRuleset::OnionAliasRuleset(const OnionAliasRuleset&) = default;
++OnionAliasRuleset& OnionAliasRuleset::operator=(const OnionAliasRuleset&) =
++    default;
++OnionAliasRuleset::~OnionAliasRuleset() = default;
++
++base::span<const uint8_t> OnionAliasPublicKeySpki() {
++  return kSecureDropSpki;
++}
++
++std::string OnionAliasTimestampUrl() {
++  return base::StrCat({kOnionAliasPathPrefix, "/latest-rulesets-timestamp"});
++}
++
++std::string OnionAliasSignatureUrl(int64_t timestamp) {
++  return base::StrCat({kOnionAliasPathPrefix, "/rulesets-signature.",
++                       base::NumberToString(timestamp), ".sha256"});
++}
++
++std::string OnionAliasRulesetUrl(int64_t timestamp) {
++  return base::StrCat({kOnionAliasPathPrefix, "/default.rulesets.",
++                       base::NumberToString(timestamp), ".gz"});
++}
++
++std::optional<int64_t> ParseOnionAliasTimestamp(std::string_view text) {
++  constexpr std::string_view kWhitespace = " \t\r\n";
++  const size_t first = text.find_first_not_of(kWhitespace);
++  if (first == std::string_view::npos) {
++    return std::nullopt;
++  }
++  const size_t last = text.find_last_not_of(kWhitespace);
++  const std::string_view digits = text.substr(first, last - first + 1);
++  if (digits.size() > kMaxTimestampDigits) {
++    return std::nullopt;
++  }
++  for (char c : digits) {
++    if (!base::IsAsciiDigit(c)) {
++      return std::nullopt;
++    }
++  }
++  int64_t value = 0;
++  if (!base::StringToInt64(digits, &value)) {
++    return std::nullopt;
++  }
++  return value;
++}
++
++bool VerifyOnionAliasSignature(base::span<const uint8_t> spki,
++                               base::span<const uint8_t> signature,
++                               base::span<const uint8_t> data) {
++  std::optional<crypto::keypair::PublicKey> key =
++      crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(spki);
++  if (!key || !key->IsRsa()) {
++    return false;
++  }
++  // RSA_PSS_SHA256: SHA-256 for the message and for MGF1, and a salt as long
++  // as the digest (32 bytes), which is Tor Browser's RSA-PSS saltLength 32.
++  return crypto::sign::Verify(crypto::sign::RSA_PSS_SHA256, *key, data,
++                              signature);
++}
++
++std::optional<std::string> GunzipLimited(base::span<const uint8_t> gz,
++                                         size_t max_bytes) {
++  // A gzip file is a 10-byte header, the data, and a trailer of 8 bytes.
++  constexpr size_t kMinGzipBytes = 18;
++  if (gz.size() < kMinGzipBytes) {
++    return std::nullopt;
++  }
++  // The size at the end of the file. zlib checks that the data unpacks to
++  // exactly this size (mod 2^32), and the unpacking writes into a buffer of
++  // this size, so no more than this is ever written.
++  const uint32_t unpacked_size = compression::GetUncompressedSize(gz);
++  if (unpacked_size > max_bytes) {
++    return std::nullopt;
++  }
++  std::string out;
++  if (!compression::GzipUncompress(gz, &out) || out.size() > max_bytes) {
++    return std::nullopt;
++  }
++  return out;
++}
++
++base::expected<OnionAliasRuleset, OnionAliasParseError> ParseOnionAliasRulesets(
++    std::string_view json,
++    std::string_view scope_pattern) {
++  const RE2::Options options = MakeRegexOptions();
++  const RE2 scope(scope_pattern, options);
++  if (!scope.ok()) {
++    return base::unexpected(OnionAliasParseError::kBadScope);
++  }
++
++  std::optional<base::Value> root =
++      base::JSONReader::Read(json, base::JSON_PARSE_RFC, kMaxJsonDepth);
++  if (!root) {
++    return base::unexpected(OnionAliasParseError::kNotJson);
++  }
++  const base::DictValue* dict = root->GetIfDict();
++  if (!dict) {
++    return base::unexpected(OnionAliasParseError::kNotAnObject);
++  }
++
++  // base::Value keeps a whole number outside the 32-bit range as a double, so
++  // FindDouble() takes both.
++  const std::optional<double> timestamp = dict->FindDouble("timestamp");
++  if (!timestamp || !(*timestamp >= 0.0) || *timestamp >= kMaxJsonTimestamp ||
++      *timestamp != std::floor(*timestamp)) {
++    return base::unexpected(OnionAliasParseError::kBadTimestamp);
++  }
++  const base::ListValue* rulesets = dict->FindList("rulesets");
++  if (!rulesets) {
++    return base::unexpected(OnionAliasParseError::kBadRulesets);
++  }
++
++  OnionAliasRuleset result;
++  result.timestamp = static_cast<int64_t>(*timestamp);
++
++  for (const base::Value& ruleset_value : *rulesets) {
++    const base::DictValue* ruleset = ruleset_value.GetIfDict();
++    const base::ListValue* rule_list =
++        ruleset ? ruleset->FindList("rule") : nullptr;
++    const base::ListValue* targets =
++        ruleset ? ruleset->FindList("target") : nullptr;
++    if (!rule_list || !targets) {
++      VLOG(1) << "davidium: onion aliases: ruleset without rule or target";
++      ++result.ignored;
++      continue;
++    }
++    // Tor Browser: "Unsupported rule length".
++    if (rule_list->size() != 1) {
++      VLOG(1) << "davidium: onion aliases: unsupported rule length "
++              << rule_list->size();
++      ++result.ignored;
++      continue;
++    }
++    const base::DictValue* rule = (*rule_list)[0].GetIfDict();
++    const std::string* to = rule ? rule->FindString("to") : nullptr;
++    const std::string* from = rule ? rule->FindString("from") : nullptr;
++    if (!to || !from) {
++      ++result.ignored;
++      continue;
++    }
++    // Tor Browser: "Ignoring rule, because of a malformed to".
++    const std::string to_hostname = ToHostname(*to);
++    if (to_hostname.empty()) {
++      VLOG(1) << "davidium: onion aliases: malformed to";
++      ++result.ignored;
++      continue;
++    }
++    // Tor Browser: "Malformed from field".
++    const RE2 from_re(*from, options);
++    if (!from_re.ok()) {
++      VLOG(1) << "davidium: onion aliases: malformed from";
++      ++result.ignored;
++      continue;
++    }
++
++    for (const base::Value& target_value : *targets) {
++      const std::string* target = target_value.GetIfString();
++      if (!target) {
++        ++result.ignored;
++        continue;
++      }
++      const std::string url = base::StrCat({"http://", *target, "/"});
++      // JavaScript's RegExp.test() looks for a match anywhere in the text, as
++      // PartialMatch() does.
++      if (base::EndsWith(*target, kTorOnionSuffix) &&
++          RE2::PartialMatch(url, scope) && RE2::PartialMatch(url, from_re)) {
++        result.mappings.emplace_back(*target, to_hostname);
++      } else {
++        VLOG(1) << "davidium: onion aliases: ignoring malformed rule";
++        ++result.ignored;
++      }
++    }
++  }
++  return result;
++}
++
++bool IsOnionAliasCheckDue(base::Time last_check,
++                          base::Time now,
++                          int64_t ruleset_timestamp) {
++  if (ruleset_timestamp == 0 || last_check.is_null() || last_check > now) {
++    return true;
++  }
++  return now - last_check >= kOnionAliasCheckInterval;
++}
++
++base::TimeDelta TimeUntilOnionAliasCheck(base::Time last_check,
++                                         base::Time now,
++                                         int64_t ruleset_timestamp) {
++  if (IsOnionAliasCheckDue(last_check, now, ruleset_timestamp)) {
++    return base::TimeDelta();
++  }
++  return kOnionAliasCheckInterval - (now - last_check);
++}
++
++base::DictValue OnionAliasMappingsToDict(
++    const std::vector<std::pair<std::string, std::string>>& mappings) {
++  base::DictValue dict;
++  for (const auto& [short_name, long_name] : mappings) {
++    dict.Set(short_name, long_name);
++  }
++  return dict;
++}
++
++std::vector<std::pair<std::string, std::string>> OnionAliasMappingsFromDict(
++    const base::DictValue& dict) {
++  std::vector<std::pair<std::string, std::string>> mappings;
++  for (const auto [short_name, value] : dict) {
++    if (const std::string* long_name = value.GetIfString()) {
++      mappings.emplace_back(short_name, *long_name);
++    }
++  }
++  return mappings;
++}
++
++std::optional<std::string> LookupOnionAliasInDict(const base::DictValue& dict,
++                                                  std::string_view host) {
++  const std::string lower_host = base::ToLowerASCII(host);
++  if (!base::EndsWith(lower_host, ".tor.onion")) {
++    return std::nullopt;
++  }
++  const std::string* long_name = dict.FindString(lower_host);
++  if (!long_name) {
++    return std::nullopt;
++  }
++  std::string lower_long_name = base::ToLowerASCII(*long_name);
++  if (!net::davidium::IsOnionV3Host(lower_long_name)) {
++    return std::nullopt;
++  }
++  return lower_long_name;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_alias_rules.h b/chrome/browser/davidium/onion_alias_rules.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_rules.h
+@@ -0,0 +1,200 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_RULES_H_
++#define CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_RULES_H_
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/time/time.h"
++#include "base/types/expected.h"
++#include "base/values.h"
++
++namespace davidium {
++
++// The pure logic of onion aliases: which names the Tor Project's channel
++// distributes, how an update is checked and how its rules are filtered. No
++// browser objects, no network and no prefs, so that it can be tested without
++// the browser (onion_alias_rules_unittest.cc). The store that fetches and keeps
++// the aliases is onion_alias_store.h; the SOCKS5 client that uses them is
++// net/socket/davidium_onion_alias.h.
++//
++// Tor Browser's code, tag tor-browser-153.9.0esr-16.0-1:
++// browser/components/onionservices/OnionAliasStore.sys.mjs (the channel and its
++// #makeMappings filter) and netwerk/dns/OnionAliasService.cpp (the alias
++// table). This file is davidium's own code (BSD-3-Clause). Only the data of Tor
++// Browser's channel is taken over from OnionAliasStore.sys.mjs (MPL-2.0,
++// Copyright the Tor Project): the name SecureDropTorOnion2021, the path prefix,
++// the scope rule and the RSA public key. NOTICE lists them.
++
++// ---- The channel ------------------------------------------------------------
++
++// Tor Browser's SECURE_DROP channel (OnionAliasStore.sys.mjs): the name, the
++// path prefix of the update files, and the scope that every short name must be
++// in (a subdomain of securedrop.tor.onion). The scope is a regular expression;
++// Tor Browser tests it with a JavaScript RegExp, davidium with RE2 (the pattern
++// is in the common subset).
++inline constexpr char kOnionAliasChannelName[] = "SecureDropTorOnion2021";
++inline constexpr char kOnionAliasPathPrefix[] =
++    "https://securedrop.org/https-everywhere-2021/";
++inline constexpr char kOnionAliasScopePattern[] =
++    R"(^https?://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.securedrop\.tor\.onion/)";
++
++// The key that signs the rulesets: the channel's RSA public key (4096 bits,
++// e = 65537), as a DER SubjectPublicKeyInfo. Tor Browser has it as a JSON Web
++// Key (OnionAliasStore.sys.mjs, SECURE_DROP.jwk, e "AQAB" and the n of the
++// file); the bytes here are that (n, e) pair encoded as an SPKI by a script.
++// The unit test checks the 4096 bits and e = 65537. The key was also checked
++// once, by hand and outside the repository, against the published signature of
++// ruleset 1789068733 with openssl (RSA-PSS, SHA-256, MGF1 with SHA-256, salt
++// length 32); no copy of the channel's files is kept here.
++base::span<const uint8_t> OnionAliasPublicKeySpki();
++
++// ---- The three files of an update -------------------------------------------
++
++// Tor Browser builds the URLs as `pathPrefix + "/latest-rulesets-timestamp"`
++// and so on (Channel.updateLatestTimestamp and downloadVerifiedRules). The
++// prefix ends in "/", so every URL has a double slash after the channel
++// directory
++// ("https://securedrop.org/https-everywhere-2021//latest-rulesets-timestamp").
++// davidium builds them the same way, on purpose: it is what the server sees
++// from Tor Browser's users, so the requests are the same as theirs. The server
++// answers the double-slash URLs (and the ones with one slash) with the file.
++std::string OnionAliasTimestampUrl();
++std::string OnionAliasSignatureUrl(int64_t timestamp);
++std::string OnionAliasRulesetUrl(int64_t timestamp);
++
++// The limits on what is read from the server and on the unpacked rules. The
++// real files are 11 bytes, 512 bytes and about 3 KB (9.5 KB unpacked).
++inline constexpr size_t kMaxOnionAliasTimestampBytes = 256;
++inline constexpr size_t kMaxOnionAliasSignatureBytes = 4096;
++inline constexpr size_t kMaxOnionAliasRulesetBytes = 1024 * 1024;
++inline constexpr size_t kMaxOnionAliasUnpackedBytes = 4 * 1024 * 1024;
++
++// ---- Checks -----------------------------------------------------------------
++
++// The body of latest-rulesets-timestamp: decimal digits (one to fifteen),
++// optionally with white space (space, tab, CR, LF) around them. Tor Browser
++// calls parseInt() on the text and only refuses NaN (Channel.
++// updateLatestTimestamp), which also takes "12abc" for 12 and a minus sign;
++// davidium refuses all of that, because the number goes into a URL.
++std::optional<int64_t> ParseOnionAliasTimestamp(std::string_view text);
++
++// True if `signature` is a valid RSA-PSS signature (SHA-256, MGF1 with SHA-256,
++// salt length 32) of `data` by the key `spki` (a DER SubjectPublicKeyInfo of an
++// RSA key). This is the algorithm Tor Browser verifies with
++// (Channel.SIGN_ALGORITHM: RSA-PSS, saltLength 32, SHA-256); PKCS#1 v1.5
++// signatures and other salt lengths do not pass. `data` is the .gz file as it
++// was downloaded: verify before unpacking.
++bool VerifyOnionAliasSignature(base::span<const uint8_t> spki,
++                               base::span<const uint8_t> signature,
++                               base::span<const uint8_t> data);
++
++// Unpacks a gzip file. Fails if the file is not gzip, is damaged, or would
++// unpack to more than `max_bytes` (the size in the gzip trailer is checked
++// first, and the unpacking cannot produce more than that size).
++std::optional<std::string> GunzipLimited(base::span<const uint8_t> gz,
++                                         size_t max_bytes);
++
++// ---- The rules --------------------------------------------------------------
++
++struct OnionAliasRuleset {
++  OnionAliasRuleset();
++  OnionAliasRuleset(const OnionAliasRuleset&);
++  OnionAliasRuleset& operator=(const OnionAliasRuleset&);
++  ~OnionAliasRuleset();
++
++  // The "timestamp" field of the rules file. Tor Browser keeps this as the
++  // channel's current timestamp (Channel.#makeMappings).
++  int64_t timestamp = 0;
++  // (short name, long name) pairs that passed the filter, in file order. The
++  // short name ends in ".tor.onion" and is in the scope; the long name is a
++  // lowercase v3 onion host name (56 characters and ".onion").
++  std::vector<std::pair<std::string, std::string>> mappings;
++  // How many rules or targets were left out by the filter.
++  size_t ignored = 0;
++};
++
++enum class OnionAliasParseError {
++  kNotJson,
++  kNotAnObject,
++  // "timestamp" is missing, not a number, negative, not whole, or too large.
++  kBadTimestamp,
++  // "rulesets" is missing or not a list.
++  kBadRulesets,
++  // `scope_pattern` does not compile (a programming error).
++  kBadScope,
++};
++
++// Parses the unpacked rules file ({"timestamp": N, "rulesets": [...]}) and
++// applies Tor Browser's filter (Channel.#makeMappings). A ruleset is kept only
++// if:
++//   * it has exactly one rule;
++//   * the rule's "to" is `^https?://[a-zA-Z0-9.]{56}\.onion$` and its host name
++//     (lowercased) is a v3 onion name;
++//   * its "from" compiles as an RE2 expression (Tor Browser compiles it as a
++//     JavaScript RegExp; one that RE2 cannot compile is skipped);
++// and each of its "target" names is kept only if it ends in ".tor.onion" and
++// both the scope and "from" match "http://<target>/".
++//
++// Differences from Tor Browser: a ruleset that is not a dictionary, or whose
++// "rule" or "target" is not a list, or whose "to" or "from" is not a string,
++// is left out (Tor Browser's code would throw on some of these and drop the
++// whole update, and take a missing "from" for an expression that matches
++// everything); and the v3 check on the host name is made here and not only
++// when the alias is added to the table (OnionAliasService.cpp does the same
++// check there; net::davidium::SetOnionAliases() does it too).
++base::expected<OnionAliasRuleset, OnionAliasParseError> ParseOnionAliasRulesets(
++    std::string_view json,
++    std::string_view scope_pattern);
++
++// ---- When to look for an update, and how the aliases are kept ---------------
++
++// Tor Browser checks for new rules once a day, "like HTTPS-Everywhere"
++// (OnionAliasStore.sys.mjs, RULESET_CHECK_INTERVAL).
++inline constexpr base::TimeDelta kOnionAliasCheckInterval = base::Days(1);
++
++// Whether the rules are to be checked now, given when they were last checked
++// (null if never), the time now and the timestamp of the rules that are kept (0
++// if there are none). Tor Browser's #startUpdates: a check is made if the last
++// one is more than a day ago, or if the channel has no rules yet. davidium also
++// checks when `last_check` is in the future (the clock was set back), so that
++// a wrong value cannot stop the checks for ever.
++bool IsOnionAliasCheckDue(base::Time last_check,
++                          base::Time now,
++                          int64_t ruleset_timestamp);
++
++// How long until the next check is due, from 0 to kOnionAliasCheckInterval.
++base::TimeDelta TimeUntilOnionAliasCheck(base::Time last_check,
++                                         base::Time now,
++                                         int64_t ruleset_timestamp);
++
++// The aliases in the form of the Local State pref (a dictionary from the short
++// name to the long name) and back. FromDict() skips values that are not
++// strings; the entries are checked again by net::davidium::SetOnionAliases().
++base::DictValue OnionAliasMappingsToDict(
++    const std::vector<std::pair<std::string, std::string>>& mappings);
++std::vector<std::pair<std::string, std::string>> OnionAliasMappingsFromDict(
++    const base::DictValue& dict);
++
++// The long name of `host` in a dictionary of the Local State form, if `host`
++// ends in ".tor.onion" and has an entry (case-insensitive on the host), and the
++// entry is a v3 onion name. The same answer as
++// net::davidium::LookupOnionAlias() gives for the same entries, for the browser
++// process (the table of the network service is in another process): the Tor
++// circuit display uses it (torCircuitPanel.js, _getOnionAlias).
++std::optional<std::string> LookupOnionAliasInDict(const base::DictValue& dict,
++                                                  std::string_view host);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_RULES_H_
+diff --git a/chrome/browser/davidium/onion_alias_rules_unittest.cc b/chrome/browser/davidium/onion_alias_rules_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_rules_unittest.cc
+@@ -0,0 +1,697 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_alias_rules.h"
++
++#include <stdint.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/strings/strcat.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "crypto/keypair.h"
++#include "crypto/sign.h"
++#include "testing/gmock/include/gmock/gmock.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/boringssl/src/include/openssl/evp.h"
++#include "third_party/boringssl/src/include/openssl/rsa.h"
++#include "third_party/zlib/google/compression_utils.h"
++
++namespace davidium {
++
++namespace {
++
++using ::testing::ElementsAre;
++using ::testing::Pair;
++
++// 56 base32 characters each: made-up v3 onion names, as in the net tests.
++constexpr char kLongA[] =
++    "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
++constexpr char kLongB[] =
++    "2222222222222222222222222222222222222222222222222222222a.onion";
++
++using Mappings = std::vector<std::pair<std::string, std::string>>;
++
++// One ruleset of the file: {"name", "target": [...], "rule": [{from, to}]}.
++std::string Ruleset(const std::string& targets_json,
++                    const std::string& from_json,
++                    const std::string& to_json) {
++  return base::StrCat({R"({"name":"x","target":[)", targets_json,
++                       R"(],"rule":[{"from":)", from_json, R"(,"to":)", to_json,
++                       "}]}"});
++}
++
++std::string File(const std::string& timestamp_json,
++                 const std::string& rulesets_json) {
++  return base::StrCat({R"({"timestamp":)", timestamp_json,
++                       R"(,"reference":"abc","rulesets":[)", rulesets_json,
++                       "]}"});
++}
++
++// The ruleset of the real channel, with a made-up address.
++std::string GoodRuleset() {
++  return Ruleset(R"("abc.securedrop.tor.onion")",
++                 R"("^http[s]?://abc.securedrop.tor.onion")",
++                 base::StrCat({R"("http://)", kLongA, R"(")"}));
++}
++
++base::expected<OnionAliasRuleset, OnionAliasParseError> Parse(
++    const std::string& json) {
++  return ParseOnionAliasRulesets(json, kOnionAliasScopePattern);
++}
++
++// ---- Timestamp --------------------------------------------------------------
++
++TEST(OnionAliasRulesTest, ParsesATimestamp) {
++  EXPECT_EQ(1789068733, ParseOnionAliasTimestamp("1789068733"));
++  // The server sends a newline after the number.
++  EXPECT_EQ(1789068733, ParseOnionAliasTimestamp("1789068733\n"));
++  EXPECT_EQ(1789068733, ParseOnionAliasTimestamp(" \t1789068733\r\n"));
++  EXPECT_EQ(0, ParseOnionAliasTimestamp("0"));
++  EXPECT_EQ(7, ParseOnionAliasTimestamp("0007"));
++  EXPECT_EQ(999999999999999, ParseOnionAliasTimestamp("999999999999999"));
++}
++
++TEST(OnionAliasRulesTest, RefusesATimestampThatIsNotPlainDigits) {
++  for (std::string_view text :
++       {"", " ", "\n", "-1", "+1", "12abc", "abc", "1 2", "1.5", "1e3", "0x10",
++        "12\n13", "NaN", "١٢٣", "1789068733x",
++        // Sixteen digits.
++        "1000000000000000", "99999999999999999999999"}) {
++    EXPECT_EQ(std::nullopt, ParseOnionAliasTimestamp(text)) << text;
++  }
++  // A NUL in the middle or at the end is not white space.
++  EXPECT_EQ(std::nullopt, ParseOnionAliasTimestamp(std::string("12\0", 3)));
++}
++
++// ---- URLs -------------------------------------------------------------------
++
++TEST(OnionAliasRulesTest, UrlsAreBuiltLikeTorBrowsers) {
++  // Tor Browser: pathPrefix + "/latest-rulesets-timestamp" with a prefix that
++  // ends in "/", so there is a double slash. Copied on purpose.
++  EXPECT_EQ(
++      "https://securedrop.org/https-everywhere-2021//latest-rulesets-timestamp",
++      OnionAliasTimestampUrl());
++  EXPECT_EQ(
++      "https://securedrop.org/https-everywhere-2021//"
++      "rulesets-signature.1789068733.sha256",
++      OnionAliasSignatureUrl(1789068733));
++  EXPECT_EQ(
++      "https://securedrop.org/https-everywhere-2021//"
++      "default.rulesets.1789068733.gz",
++      OnionAliasRulesetUrl(1789068733));
++  EXPECT_EQ("SecureDropTorOnion2021", std::string(kOnionAliasChannelName));
++}
++
++// ---- The key ----------------------------------------------------------------
++
++TEST(OnionAliasRulesTest, EmbeddedKeyIs4096BitRsaWithExponent65537) {
++  std::optional<crypto::keypair::PublicKey> key =
++      crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(
++          OnionAliasPublicKeySpki());
++  ASSERT_TRUE(key.has_value());
++  EXPECT_TRUE(key->IsRsa());
++  const std::vector<uint8_t> modulus = key->GetRsaModulus();
++  EXPECT_EQ(512u, modulus.size());
++  // 4096 bits: the top bit of the first byte is set.
++  EXPECT_GE(modulus[0], 0x80);
++  EXPECT_EQ((std::vector<uint8_t>{0x01, 0x00, 0x01}), key->GetRsaExponent());
++  // The bytes are the canonical encoding of the key.
++  const std::vector<uint8_t> reencoded = key->ToSubjectPublicKeyInfo();
++  EXPECT_EQ(std::vector<uint8_t>(OnionAliasPublicKeySpki().begin(),
++                                 OnionAliasPublicKeySpki().end()),
++            reencoded);
++}
++
++TEST(OnionAliasRulesTest, EmbeddedKeyRefusesJunkSignatures) {
++  const std::string data = "data";
++  EXPECT_FALSE(VerifyOnionAliasSignature(OnionAliasPublicKeySpki(),
++                                         std::vector<uint8_t>(512, 0x5a),
++                                         base::as_byte_span(data)));
++  EXPECT_FALSE(VerifyOnionAliasSignature(OnionAliasPublicKeySpki(), {},
++                                         base::as_byte_span(data)));
++}
++
++// ---- Signature --------------------------------------------------------------
++
++class OnionAliasSignatureTest : public testing::Test {
++ protected:
++  OnionAliasSignatureTest()
++      : key_(crypto::keypair::PrivateKey::GenerateRsa2048()),
++        spki_(crypto::keypair::PublicKey::FromPrivateKey(key_)
++                  .ToSubjectPublicKeyInfo()) {}
++
++  std::vector<uint8_t> Sign(crypto::sign::SignatureKind kind,
++                            base::span<const uint8_t> data) {
++    return crypto::sign::Sign(kind, key_, data);
++  }
++
++  crypto::keypair::PrivateKey key_;
++  std::vector<uint8_t> spki_;
++};
++
++TEST_F(OnionAliasSignatureTest, AGoodSignaturePasses) {
++  const std::string data = "the gzip bytes of the rules";
++  const std::vector<uint8_t> signature =
++      Sign(crypto::sign::RSA_PSS_SHA256, base::as_byte_span(data));
++  EXPECT_TRUE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)));
++}
++
++TEST_F(OnionAliasSignatureTest, AChangedByteOfTheDataFails) {
++  std::string data = "the gzip bytes of the rules";
++  const std::vector<uint8_t> signature =
++      Sign(crypto::sign::RSA_PSS_SHA256, base::as_byte_span(data));
++  data[3] ^= 0x01;
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)));
++  // Truncated and extended data.
++  data[3] ^= 0x01;
++  EXPECT_FALSE(VerifyOnionAliasSignature(
++      spki_, signature, base::as_byte_span(data).first(data.size() - 1)));
++  const std::string longer = data + "x";
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(longer)));
++}
++
++TEST_F(OnionAliasSignatureTest, AChangedByteOfTheSignatureFails) {
++  const std::string data = "the gzip bytes of the rules";
++  std::vector<uint8_t> signature =
++      Sign(crypto::sign::RSA_PSS_SHA256, base::as_byte_span(data));
++  for (size_t index : {size_t{0}, signature.size() / 2, signature.size() - 1}) {
++    signature[index] ^= 0x01;
++    EXPECT_FALSE(
++        VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)))
++        << index;
++    signature[index] ^= 0x01;
++  }
++  // The signature itself is still good.
++  EXPECT_TRUE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)));
++  // A short one.
++  signature.pop_back();
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)));
++}
++
++TEST_F(OnionAliasSignatureTest, APkcs1V15SignatureFails) {
++  const std::string data = "the gzip bytes of the rules";
++  const std::vector<uint8_t> signature =
++      Sign(crypto::sign::RSA_PKCS1_SHA256, base::as_byte_span(data));
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)));
++}
++
++TEST_F(OnionAliasSignatureTest, OtherHashesAndKeysFail) {
++  const std::string data = "the gzip bytes of the rules";
++  EXPECT_FALSE(VerifyOnionAliasSignature(
++      spki_, Sign(crypto::sign::RSA_PSS_SHA384, base::as_byte_span(data)),
++      base::as_byte_span(data)));
++  // A signature of another key.
++  const crypto::keypair::PrivateKey other =
++      crypto::keypair::PrivateKey::GenerateRsa2048();
++  EXPECT_FALSE(VerifyOnionAliasSignature(
++      spki_,
++      crypto::sign::Sign(crypto::sign::RSA_PSS_SHA256, other,
++                         base::as_byte_span(data)),
++      base::as_byte_span(data)));
++}
++
++TEST_F(OnionAliasSignatureTest, ABadKeyFails) {
++  const std::string data = "x";
++  const std::vector<uint8_t> signature =
++      Sign(crypto::sign::RSA_PSS_SHA256, base::as_byte_span(data));
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature({}, signature, base::as_byte_span(data)));
++  std::vector<uint8_t> broken = spki_;
++  broken.resize(broken.size() / 2);
++  EXPECT_FALSE(
++      VerifyOnionAliasSignature(broken, signature, base::as_byte_span(data)));
++  // An elliptic curve key is not an RSA key.
++  const crypto::keypair::PrivateKey ec =
++      crypto::keypair::PrivateKey::GenerateEcP256();
++  EXPECT_FALSE(VerifyOnionAliasSignature(
++      crypto::keypair::PublicKey::FromPrivateKey(ec).ToSubjectPublicKeyInfo(),
++      signature, base::as_byte_span(data)));
++}
++
++// A PSS signature (SHA-256, MGF1 with SHA-256) with the given salt length, made
++// with BoringSSL directly: crypto::sign always uses the salt of the digest's
++// length.
++std::vector<uint8_t> SignPss(EVP_PKEY* key,
++                             base::span<const uint8_t> data,
++                             int salt_length) {
++  bssl::ScopedEVP_MD_CTX ctx;
++  EVP_PKEY_CTX* pkey_ctx = nullptr;
++  if (!EVP_DigestSignInit(ctx.get(), &pkey_ctx, EVP_sha256(), nullptr, key) ||
++      !EVP_PKEY_CTX_set_rsa_padding(pkey_ctx, RSA_PKCS1_PSS_PADDING) ||
++      !EVP_PKEY_CTX_set_rsa_pss_saltlen(pkey_ctx, salt_length) ||
++      !EVP_PKEY_CTX_set_rsa_mgf1_md(pkey_ctx, EVP_sha256())) {
++    return {};
++  }
++  size_t length = 0;
++  if (!EVP_DigestSign(ctx.get(), nullptr, &length, data.data(), data.size())) {
++    return {};
++  }
++  std::vector<uint8_t> signature(length);
++  if (!EVP_DigestSign(ctx.get(), signature.data(), &length, data.data(),
++                      data.size())) {
++    return {};
++  }
++  signature.resize(length);
++  return signature;
++}
++
++TEST_F(OnionAliasSignatureTest, OnlyTheSaltOfTheDigestLengthPasses) {
++  const std::string data = "the gzip bytes of the rules";
++  // The helper itself: a salt of 32 bytes (the digest length, Tor Browser's
++  // saltLength) gives a signature that passes.
++  const std::vector<uint8_t> good =
++      SignPss(key_.key(), base::as_byte_span(data), 32);
++  ASSERT_FALSE(good.empty());
++  EXPECT_TRUE(VerifyOnionAliasSignature(spki_, good, base::as_byte_span(data)));
++  for (int salt_length : {0, 20, 31, 33, 64}) {
++    const std::vector<uint8_t> signature =
++        SignPss(key_.key(), base::as_byte_span(data), salt_length);
++    ASSERT_FALSE(signature.empty()) << salt_length;
++    EXPECT_FALSE(
++        VerifyOnionAliasSignature(spki_, signature, base::as_byte_span(data)))
++        << salt_length;
++  }
++}
++
++// ---- gunzip -----------------------------------------------------------------
++
++std::string Gzip(std::string_view data) {
++  std::string out;
++  EXPECT_TRUE(compression::GzipCompress(base::as_byte_span(data), &out));
++  return out;
++}
++
++TEST(OnionAliasRulesTest, GunzipUnpacks) {
++  const std::string data(2000, 'x');
++  const std::string gz = Gzip(data);
++  EXPECT_EQ(data, GunzipLimited(base::as_byte_span(gz), 4096));
++  // Exactly at the limit.
++  EXPECT_EQ(data, GunzipLimited(base::as_byte_span(gz), data.size()));
++}
++
++TEST(OnionAliasRulesTest, GunzipHonoursTheLimit) {
++  const std::string data(2000, 'x');
++  const std::string gz = Gzip(data);
++  EXPECT_EQ(std::nullopt,
++            GunzipLimited(base::as_byte_span(gz), data.size() - 1));
++  EXPECT_EQ(std::nullopt, GunzipLimited(base::as_byte_span(gz), 0));
++
++  // A small file that unpacks to 8 MiB: refused by the size in the trailer,
++  // without unpacking it.
++  const std::string big_gz = Gzip(std::string(8 * 1024 * 1024, '\0'));
++  EXPECT_LT(big_gz.size(), 20u * 1024);
++  EXPECT_EQ(std::nullopt, GunzipLimited(base::as_byte_span(big_gz),
++                                        kMaxOnionAliasUnpackedBytes));
++}
++
++TEST(OnionAliasRulesTest, GunzipRefusesAFileThatLiesAboutItsSize) {
++  // The size in the trailer says 10 bytes, the data is 2000: the limit passes
++  // but the unpacking fails.
++  const std::string data(2000, 'x');
++  std::string gz = Gzip(data);
++  ASSERT_GT(gz.size(), 18u);
++  gz[gz.size() - 4] = 10;
++  gz[gz.size() - 3] = 0;
++  gz[gz.size() - 2] = 0;
++  gz[gz.size() - 1] = 0;
++  EXPECT_EQ(std::nullopt, GunzipLimited(base::as_byte_span(gz), 4096));
++}
++
++TEST(OnionAliasRulesTest, GunzipRefusesJunk) {
++  EXPECT_EQ(std::nullopt, GunzipLimited({}, 4096));
++  const std::string text = "this is not gzip data at all, but is long enough";
++  EXPECT_EQ(std::nullopt, GunzipLimited(base::as_byte_span(text), 4096));
++  std::string gz = Gzip(std::string(2000, 'x'));
++  // Truncated, and a damaged byte in the data (the CRC fails).
++  EXPECT_EQ(std::nullopt,
++            GunzipLimited(base::as_byte_span(gz).first(gz.size() / 2), 4096));
++  gz[12] ^= 0x55;
++  EXPECT_EQ(std::nullopt, GunzipLimited(base::as_byte_span(gz), 4096));
++}
++
++// ---- The filter -------------------------------------------------------------
++
++TEST(OnionAliasRulesTest, KeepsAGoodRule) {
++  auto result = Parse(File("1789068733", GoodRuleset()));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(1789068733, result->timestamp);
++  EXPECT_THAT(result->mappings,
++              ElementsAre(Pair("abc.securedrop.tor.onion", kLongA)));
++  EXPECT_EQ(0u, result->ignored);
++}
++
++TEST(OnionAliasRulesTest, KeepsEveryTargetAndEveryRuleset) {
++  const std::string rulesets = base::StrCat(
++      {Ruleset(R"("a.securedrop.tor.onion","b.securedrop.tor.onion")",
++               R"("^https?://[a-z]\\.securedrop\\.tor\\.onion")",
++               base::StrCat({R"("http://)", kLongA, R"(")"})),
++       ",",
++       Ruleset(R"("c.d.securedrop.tor.onion")", R"("securedrop")",
++               base::StrCat({R"("https://)", kLongB, R"(")"}))});
++  auto result = Parse(File("5", rulesets));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_THAT(result->mappings,
++              ElementsAre(Pair("a.securedrop.tor.onion", kLongA),
++                          Pair("b.securedrop.tor.onion", kLongA),
++                          Pair("c.d.securedrop.tor.onion", kLongB)));
++  EXPECT_EQ(0u, result->ignored);
++}
++
++TEST(OnionAliasRulesTest, AnEmptyListIsValid) {
++  auto result = Parse(File("12", ""));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(12, result->timestamp);
++  EXPECT_TRUE(result->mappings.empty());
++}
++
++TEST(OnionAliasRulesTest, TheHostNameOfToIsLowercased) {
++  std::string upper = kLongA;
++  for (char& c : upper) {
++    if (c >= 'a' && c <= 'z' && c != '.') {
++      c -= 'a' - 'A';
++    }
++  }
++  // Only the host part: the suffix of the expression is a lowercase ".onion".
++  upper.replace(upper.size() - 6, 6, ".onion");
++  auto result = Parse(
++      File("1", Ruleset(R"("abc.securedrop.tor.onion")", R"("^https?://abc")",
++                        "\"http://" + upper + "\"")));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_THAT(result->mappings,
++              ElementsAre(Pair("abc.securedrop.tor.onion", kLongA)));
++}
++
++TEST(OnionAliasRulesTest, RefusesAWrongNumberOfRules) {
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  const std::string rule = base::StrCat({R"({"from":"abc","to":)", to, "}"});
++  for (const std::string& rules :
++       {std::string(), base::StrCat({rule, ",", rule})}) {
++    const std::string ruleset = base::StrCat(
++        {R"({"target":["abc.securedrop.tor.onion"],"rule":[)", rules, "]}"});
++    auto result = Parse(File("1", ruleset));
++    ASSERT_TRUE(result.has_value());
++    EXPECT_TRUE(result->mappings.empty()) << rules;
++    EXPECT_EQ(1u, result->ignored);
++  }
++}
++
++TEST(OnionAliasRulesTest, RefusesABadTo) {
++  const std::string good_label = std::string(kLongA, 56);
++  const std::vector<std::string> bad_to = {
++      // Not http or https.
++      "ftp://" + good_label + ".onion",
++      good_label + ".onion",
++      "//" + good_label + ".onion",
++      // A path, a port, a user name, a trailing dot, white space.
++      "http://" + good_label + ".onion/",
++      "http://" + good_label + ".onion:80",
++      "http://u@" + good_label + ".onion",
++      "http://" + good_label + ".onion.",
++      "http://" + good_label + ".onion ",
++      // 55 and 57 characters.
++      "http://" + good_label.substr(1) + ".onion",
++      "http://a" + good_label + ".onion",
++      // Another suffix, an uppercase suffix.
++      "http://" + good_label + ".onioX",
++      "http://" + good_label + ".ONION",
++      "http://" + good_label + ".tor.onion",
++      // A character outside [a-zA-Z0-9.].
++      "http://" + good_label.substr(0, 10) + "-" + good_label.substr(11) +
++          ".onion",
++      // In [a-zA-Z0-9.] but not in a v3 name (the alphabet is a-z and 2-7):
++      // Tor Browser's expression takes it, its alias service refuses it.
++      "http://" + good_label.substr(0, 10) + "1" + good_label.substr(11) +
++          ".onion",
++      "http://" + good_label.substr(0, 10) + "9" + good_label.substr(11) +
++          ".onion",
++      "http://" + good_label.substr(0, 10) + "." + good_label.substr(11) +
++          ".onion",
++      "",
++  };
++  for (const std::string& to : bad_to) {
++    auto result = Parse(File("1", Ruleset(R"("abc.securedrop.tor.onion")",
++                                          R"("abc")", "\"" + to + "\"")));
++    ASSERT_TRUE(result.has_value()) << to;
++    EXPECT_TRUE(result->mappings.empty()) << to;
++    EXPECT_EQ(1u, result->ignored) << to;
++  }
++}
++
++TEST(OnionAliasRulesTest, SkipsAFromThatDoesNotCompile) {
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  // An unclosed group, a bad repeat, and a look-ahead, which JavaScript has
++  // and RE2 does not.
++  for (const char* from :
++       {R"("(abc")", R"("*abc")", R"("^http(?=s)://abc")", R"("[a-")"}) {
++    auto result =
++        Parse(File("1", Ruleset(R"("abc.securedrop.tor.onion")", from, to)));
++    ASSERT_TRUE(result.has_value()) << from;
++    EXPECT_TRUE(result->mappings.empty()) << from;
++    EXPECT_EQ(1u, result->ignored) << from;
++  }
++}
++
++TEST(OnionAliasRulesTest, RefusesATargetOutsideTheScope) {
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  // Ends in .tor.onion, but is not in *.securedrop.tor.onion; is not lowercase;
++  // is the bare scope; has a bad character; or has a path.
++  const std::string targets = R"("evil.tor.onion",)"
++                              R"("a.example.tor.onion",)"
++                              R"("securedrop.tor.onion",)"
++                              R"(".securedrop.tor.onion",)"
++                              R"("A.securedrop.tor.onion",)"
++                              R"("a_b.securedrop.tor.onion",)"
++                              R"("a/b.securedrop.tor.onion",)"
++                              R"("a.securedrop.tor.onion.evil.tor.onion")";
++  auto result = Parse(File("1", Ruleset(targets, R"("")", to)));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_TRUE(result->mappings.empty());
++  EXPECT_EQ(8u, result->ignored);
++}
++
++TEST(OnionAliasRulesTest, RefusesATargetThatIsNotTorOnion) {
++  // With a scope that would take other names, the .tor.onion suffix is still
++  // required.
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  auto result = ParseOnionAliasRulesets(
++      File("1",
++           Ruleset(R"("a.example.com","a.securedrop.tor.onion")", R"("")", to)),
++      R"(^http://[a-z.]+/)");
++  ASSERT_TRUE(result.has_value());
++  EXPECT_THAT(result->mappings,
++              ElementsAre(Pair("a.securedrop.tor.onion", kLongA)));
++  EXPECT_EQ(1u, result->ignored);
++}
++
++TEST(OnionAliasRulesTest, RefusesATargetThatFromDoesNotMatch) {
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  auto result = Parse(File(
++      "1", Ruleset(R"("abc.securedrop.tor.onion","other.securedrop.tor.onion")",
++                   R"("^https?://abc\\.securedrop\\.tor\\.onion")", to)));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_THAT(result->mappings,
++              ElementsAre(Pair("abc.securedrop.tor.onion", kLongA)));
++  EXPECT_EQ(1u, result->ignored);
++}
++
++TEST(OnionAliasRulesTest, FromIsASearchLikeJavaScriptsTest) {
++  // RegExp.test() finds a match anywhere unless the expression is anchored.
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  auto result = Parse(
++      File("1", Ruleset(R"("abc.securedrop.tor.onion")", R"("abc")", to)));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(1u, result->mappings.size());
++  result = Parse(
++      File("1", Ruleset(R"("abc.securedrop.tor.onion")", R"("^abc")", to)));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_TRUE(result->mappings.empty());
++}
++
++TEST(OnionAliasRulesTest, LeavesOutMalformedRulesets) {
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  const std::vector<std::string> bad = {
++      "1",
++      "null",
++      R"("text")",
++      R"([])",
++      // No rule, no target, rule and target of the wrong type.
++      R"({"target":["a.securedrop.tor.onion"]})",
++      R"({"rule":[{"from":"a","to":)" + to + "}]}",
++      R"({"target":"a.securedrop.tor.onion","rule":[{"from":"a","to":)" + to +
++          "}]}",
++      R"({"target":["a.securedrop.tor.onion"],"rule":{"from":"a"}})",
++      R"({"target":["a.securedrop.tor.onion"],"rule":[1]})",
++      // "from" or "to" missing or not a string. Tor Browser takes a missing
++      // "from" for an expression that matches everything.
++      R"({"target":["a.securedrop.tor.onion"],"rule":[{"to":)" + to + "}]}",
++      R"({"target":["a.securedrop.tor.onion"],"rule":[{"from":5,"to":)" + to +
++          "}]}",
++      R"({"target":["a.securedrop.tor.onion"],"rule":[{"from":"a"}]})",
++      R"({"target":["a.securedrop.tor.onion"],"rule":[{"from":"a","to":7}]})",
++      // A target that is not a string.
++      R"({"target":[5,null],"rule":[{"from":"a","to":)" + to + "}]}",
++  };
++  for (const std::string& ruleset : bad) {
++    auto result = Parse(File("1", ruleset));
++    ASSERT_TRUE(result.has_value()) << ruleset;
++    EXPECT_TRUE(result->mappings.empty()) << ruleset;
++    EXPECT_GT(result->ignored, 0u) << ruleset;
++  }
++  // One bad ruleset does not take the good ones with it.
++  auto result = Parse(File("1", "5," + GoodRuleset()));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(1u, result->mappings.size());
++  EXPECT_EQ(1u, result->ignored);
++}
++
++// ---- The shape of the file --------------------------------------------------
++
++TEST(OnionAliasRulesTest, RefusesAFileOfTheWrongShape) {
++  const auto error = [](const std::string& json) {
++    auto result = Parse(json);
++    EXPECT_FALSE(result.has_value()) << json;
++    return result.has_value() ? OnionAliasParseError::kBadScope
++                              : result.error();
++  };
++  EXPECT_EQ(OnionAliasParseError::kNotJson, error(""));
++  EXPECT_EQ(OnionAliasParseError::kNotJson, error("{"));
++  EXPECT_EQ(OnionAliasParseError::kNotJson, error("not json"));
++  EXPECT_EQ(OnionAliasParseError::kNotJson,
++            error(R"({"timestamp":1,"rulesets":[],})"));
++  EXPECT_EQ(OnionAliasParseError::kNotAnObject, error("[]"));
++  EXPECT_EQ(OnionAliasParseError::kNotAnObject, error("5"));
++  EXPECT_EQ(OnionAliasParseError::kNotAnObject, error(R"("x")"));
++  EXPECT_EQ(OnionAliasParseError::kBadTimestamp, error(R"({"rulesets":[]})"));
++  for (const char* timestamp : {"\"5\"", "null", "-1", "1.5", "true", "[]",
++                                "9007199254740993", "1e300"}) {
++    EXPECT_EQ(OnionAliasParseError::kBadTimestamp, error(File(timestamp, "")))
++        << timestamp;
++  }
++  EXPECT_EQ(OnionAliasParseError::kBadRulesets, error(R"({"timestamp":1})"));
++  EXPECT_EQ(OnionAliasParseError::kBadRulesets,
++            error(R"({"timestamp":1,"rulesets":{}})"));
++  EXPECT_EQ(OnionAliasParseError::kBadRulesets,
++            error(R"({"timestamp":1,"rulesets":"x"})"));
++}
++
++TEST(OnionAliasRulesTest, ReadsATimestampBeyond32Bits) {
++  auto result = Parse(File("1789068733", ""));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(1789068733, result->timestamp);
++  result = Parse(File("0", ""));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(0, result->timestamp);
++  // A whole number written with a fraction is whole.
++  result = Parse(File("12.0", ""));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(12, result->timestamp);
++}
++
++TEST(OnionAliasRulesTest, RefusesJsonThatIsTooDeep) {
++  const std::string deep = std::string(100, '[') + std::string(100, ']');
++  auto result =
++      Parse(base::StrCat({R"({"timestamp":1,"rulesets":[)", deep, "]}"}));
++  EXPECT_FALSE(result.has_value());
++}
++
++TEST(OnionAliasRulesTest, ABadScopeIsAnError) {
++  auto result = ParseOnionAliasRulesets(File("1", GoodRuleset()), "(");
++  ASSERT_FALSE(result.has_value());
++  EXPECT_EQ(OnionAliasParseError::kBadScope, result.error());
++}
++
++TEST(OnionAliasRulesTest, TheChannelScopeCompilesAndHasTheSameMeaning) {
++  // The scope of Tor Browser: a lowercase subdomain of securedrop.tor.onion.
++  const std::string to = base::StrCat({R"("http://)", kLongA, R"(")"});
++  auto result = Parse(File(
++      "1", Ruleset(R"("a.securedrop.tor.onion","a-b.c-d.securedrop.tor.onion",)"
++                   R"("a0.securedrop.tor.onion")",
++                   R"("")", to)));
++  ASSERT_TRUE(result.has_value());
++  EXPECT_EQ(3u, result->mappings.size());
++}
++
++// ---- The check interval and the stored form ---------------------------------
++
++TEST(OnionAliasRulesTest, DecidesWhenACheckIsDue) {
++  const base::Time now = base::Time::FromSecondsSinceUnixEpoch(1'800'000'000);
++  const int64_t kStored = 1789068733;
++  // Never checked, or no rules stored: due.
++  EXPECT_TRUE(IsOnionAliasCheckDue(base::Time(), now, kStored));
++  EXPECT_TRUE(IsOnionAliasCheckDue(now - base::Minutes(1), now, 0));
++  // Within a day: not due, and the delay is what is left of the day.
++  EXPECT_FALSE(IsOnionAliasCheckDue(now - base::Hours(23), now, kStored));
++  EXPECT_EQ(base::Hours(1),
++            TimeUntilOnionAliasCheck(now - base::Hours(23), now, kStored));
++  EXPECT_EQ(kOnionAliasCheckInterval,
++            TimeUntilOnionAliasCheck(now, now, kStored));
++  // A day or more: due.
++  EXPECT_TRUE(IsOnionAliasCheckDue(now - base::Days(1), now, kStored));
++  EXPECT_TRUE(IsOnionAliasCheckDue(now - base::Days(30), now, kStored));
++  EXPECT_EQ(base::TimeDelta(),
++            TimeUntilOnionAliasCheck(now - base::Days(2), now, kStored));
++  // A check time in the future (the clock was set back): due.
++  EXPECT_TRUE(IsOnionAliasCheckDue(now + base::Hours(1), now, kStored));
++  EXPECT_TRUE(IsOnionAliasCheckDue(now + base::Days(400), now, kStored));
++}
++
++TEST(OnionAliasRulesTest, MappingsGoToADictionaryAndBack) {
++  const Mappings mappings = {{"a.securedrop.tor.onion", kLongA},
++                             {"b.securedrop.tor.onion", kLongB}};
++  const base::DictValue dict = OnionAliasMappingsToDict(mappings);
++  EXPECT_EQ(2u, dict.size());
++  EXPECT_THAT(OnionAliasMappingsFromDict(dict),
++              testing::UnorderedElementsAreArray(mappings));
++  EXPECT_TRUE(OnionAliasMappingsToDict({}).empty());
++  EXPECT_TRUE(OnionAliasMappingsFromDict(base::DictValue()).empty());
++
++  // Values that are not strings are skipped.
++  base::DictValue odd;
++  odd.Set("a.securedrop.tor.onion", kLongA);
++  odd.Set("b.securedrop.tor.onion", 5);
++  odd.Set("c.securedrop.tor.onion", base::ListValue());
++  EXPECT_THAT(OnionAliasMappingsFromDict(odd),
++              ElementsAre(Pair("a.securedrop.tor.onion", kLongA)));
++}
++
++TEST(OnionAliasRulesTest, LooksUpAnAliasInTheStoredDictionary) {
++  base::DictValue dict;
++  dict.Set("a.securedrop.tor.onion", kLongA);
++  dict.Set("b.securedrop.tor.onion", "B-NOT-AN-ONION-NAME.onion");
++  dict.Set("c.securedrop.tor.onion", 5);
++  dict.Set("d.example.onion", kLongB);
++
++  EXPECT_EQ(kLongA, LookupOnionAliasInDict(dict, "a.securedrop.tor.onion"));
++  // The host is case-insensitive, as in the network service.
++  EXPECT_EQ(kLongA, LookupOnionAliasInDict(dict, "A.SecureDrop.Tor.Onion"));
++  // No entry, an entry that is not a v3 name, not a string, and a name that is
++  // not a *.tor.onion name even though it has an entry.
++  EXPECT_EQ(std::nullopt,
++            LookupOnionAliasInDict(dict, "z.securedrop.tor.onion"));
++  EXPECT_EQ(std::nullopt,
++            LookupOnionAliasInDict(dict, "b.securedrop.tor.onion"));
++  EXPECT_EQ(std::nullopt,
++            LookupOnionAliasInDict(dict, "c.securedrop.tor.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAliasInDict(dict, "d.example.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAliasInDict(dict, ""));
++  EXPECT_EQ(std::nullopt, LookupOnionAliasInDict(base::DictValue(),
++                                                 "a.securedrop.tor.onion"));
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_alias_store.cc b/chrome/browser/davidium/onion_alias_store.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_store.cc
+@@ -0,0 +1,614 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/onion_alias_store.h"
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/callback_list.h"
++#include "base/command_line.h"
++#include "base/containers/flat_map.h"
++#include "base/containers/span.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/onion_alias_rules.h"
++#include "chrome/browser/davidium/tor_service.h"
++#include "chrome/browser/net/system_network_context_manager.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/network_service_instance.h"
++#include "content/public/browser/service_process_info.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "net/base/isolation_info.h"
++#include "net/base/load_flags.h"
++#include "net/base/net_errors.h"
++#include "net/cookies/site_for_cookies.h"
++#include "net/http/http_util.h"
++#include "net/proxy_resolution/proxy_config.h"
++#include "net/proxy_resolution/proxy_config_with_annotation.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "services/network/public/mojom/network_service.mojom.h"
++#include "services/network/public/mojom/url_loader_factory.mojom.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace davidium {
++
++namespace {
++
++// How long one request may take in all. Through Tor, three small files.
++constexpr base::TimeDelta kRequestTimeout = base::Seconds(120);
++
++// While Tor has not reached 100%, and the control socket has not told the
++// store (see OnionAliasStore::PollTor()), how often Tor's log is read.
++constexpr base::TimeDelta kTorPollInterval = base::Seconds(15);
++
++// The first-party site of the requests. A site of its own, so that they have a
++// circuit of their own (net/socket/davidium_socks_auth.h) and cannot be linked
++// to any page. ".invalid" never resolves, and nothing else uses this name.
++constexpr char kIsolationUrl[] = "https://davidium-onion-aliases.invalid/";
++
++constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("davidium_onion_aliases", R"(
++      semantics {
++        sender: "davidium onion aliases"
++        description:
++          "Looks for a newer list of onion aliases, as Tor Browser does: "
++          "short names such as name.securedrop.tor.onion that stand for long "
++          "onion addresses. It fetches three files from securedrop.org: a "
++          "timestamp, and, if that is newer than the list the browser has, "
++          "the signature and the list. The list is checked against the "
++          "channel's built-in public key before it is used. The requests go "
++          "through Tor."
++        trigger:
++          "Once Tor has finished starting, if the last check was more than a "
++          "day ago or the browser has no list yet, and then once a day while "
++          "the browser runs."
++        data:
++          "Nothing: plain GET requests for fixed file names (the name of the "
++          "list's timestamp is in the URL). No cookies, no referrer, no "
++          "account or user data."
++        destination: OTHER
++        destination_other: "securedrop.org"
++        internal {
++          contacts {
++            owners: "//chrome/browser/davidium/OWNERS"
++          }
++        }
++        user_data {
++          type: NONE
++        }
++        last_reviewed: "2026-12-10"
++      }
++      policy {
++        cookies_allowed: NO
++        setting:
++          "The browser preference davidium.onion_aliases.enabled in Local "
++          "State (true by default; the same switch as Tor Browser's "
++          "browser.urlbar.onionRewrites.enabled) turns the check and the "
++          "use of the list off. There is no settings page for it. Nothing "
++          "is sent in direct (no-Tor) mode."
++        policy_exception_justification: "Not implemented."
++      })");
++
++net::ProxyConfigWithAnnotation Socks5ProxyConfig(int port) {
++  net::ProxyConfig config;
++  config.proxy_rules().ParseFromString(
++      base::StrCat({"socks5://127.0.0.1:", base::NumberToString(port)}));
++  return net::ProxyConfigWithAnnotation(config, kTrafficAnnotation);
++}
++
++}  // namespace
++
++// Not part of the header: see StartOnionAliasStore().
++class OnionAliasStore : public content::NetworkServiceProcessObserver {
++ public:
++  explicit OnionAliasStore(PrefService* local_state);
++  OnionAliasStore(const OnionAliasStore&) = delete;
++  OnionAliasStore& operator=(const OnionAliasStore&) = delete;
++  ~OnionAliasStore() override;
++
++  void Init();
++  void Shutdown();
++
++ private:
++  using FetchCallback = base::OnceCallback<void(std::optional<std::string>)>;
++
++  bool Enabled() const;
++  bool TorIsReady() const;
++
++  // The table of the network service.
++  void PushToNetworkService();
++  void OnEnabledChanged();
++  // content::NetworkServiceProcessObserver:
++  void OnServiceLaunched(const content::ServiceProcessInfo& info) override;
++
++  // Waiting for Tor.
++  void OnTorChanged();
++  void PollTor();
++  void OnTorStatus(TorService::Status status);
++
++  // When to check.
++  void MaybeCheck();
++  void OnTimer();
++  void ScheduleNextCheck(base::TimeDelta delay);
++
++  // One check.
++  void StartCheck();
++  void FinishCheck(bool success);
++  void CancelCheck();
++  void OnTimestamp(std::optional<std::string> body);
++  void OnSignature(int64_t timestamp, std::optional<std::string> body);
++  void OnRuleset(int64_t timestamp,
++                 std::string signature,
++                 std::optional<std::string> body);
++  void Store(const OnionAliasRuleset& ruleset);
++
++  // The requests.
++  void MakeNetworkContext();
++  void TearDownRoute();
++  void Fetch(const std::string& url, size_t max_bytes, FetchCallback callback);
++  void OnFetched(FetchCallback callback, std::optional<std::string> body);
++
++  const raw_ptr<PrefService> local_state_;
++  PrefChangeRegistrar pref_registrar_;
++  base::CallbackListSubscription bootstrap_subscription_;
++  base::RepeatingTimer tor_poll_timer_;
++  base::OneShotTimer next_check_timer_;
++  bool observing_network_service_ = false;
++  bool shut_down_ = false;
++
++  bool check_running_ = false;
++  base::Time check_started_;
++
++  mojo::Remote<network::mojom::NetworkContext> network_context_;
++  mojo::Remote<network::mojom::URLLoaderFactory> url_loader_factory_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++
++  base::WeakPtrFactory<OnionAliasStore> weak_factory_{this};
++};
++
++namespace {
++
++OnionAliasStore* g_instance = nullptr;
++
++}  // namespace
++
++void RegisterOnionAliasPrefs(PrefRegistrySimple* registry) {
++  registry->RegisterBooleanPref(kOnionAliasesEnabledPref, true);
++  registry->RegisterTimePref(kOnionAliasesLastCheckPref, base::Time());
++  registry->RegisterInt64Pref(kOnionAliasesRulesetTimestampPref, 0);
++  registry->RegisterDictionaryPref(kOnionAliasesMappingsPref);
++}
++
++std::optional<std::string> GetOnionAlias(PrefService* local_state,
++                                         std::string_view host) {
++  if (!local_state || IsDirectMode(*base::CommandLine::ForCurrentProcess()) ||
++      !local_state->GetBoolean(kOnionAliasesEnabledPref)) {
++    return std::nullopt;
++  }
++  return LookupOnionAliasInDict(local_state->GetDict(kOnionAliasesMappingsPref),
++                                host);
++}
++
++void StartOnionAliasStore(PrefService* local_state) {
++  // Direct (no-Tor) mode: no table, no request, nothing is even created.
++  if (g_instance || !local_state ||
++      IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    return;
++  }
++  g_instance = new OnionAliasStore(local_state);
++  g_instance->Init();
++}
++
++void ShutdownOnionAliasStore() {
++  if (!g_instance) {
++    return;
++  }
++  g_instance->Shutdown();
++  delete g_instance;
++  g_instance = nullptr;
++}
++
++OnionAliasStore::OnionAliasStore(PrefService* local_state)
++    : local_state_(local_state) {}
++
++OnionAliasStore::~OnionAliasStore() {
++  Shutdown();
++}
++
++void OnionAliasStore::Init() {
++  pref_registrar_.Init(local_state_);
++  pref_registrar_.Add(kOnionAliasesEnabledPref,
++                      base::BindRepeating(&OnionAliasStore::OnEnabledChanged,
++                                          base::Unretained(this)));
++
++  // Whenever the network service is started anew its table is empty. The
++  // observer is told at once if the service already runs, and the first push
++  // below makes sure it runs.
++  content::AddNetworkServiceProcessObserver(this);
++  observing_network_service_ = true;
++  PushToNetworkService();
++
++  bootstrap_subscription_ =
++      TorService::Get().AddBootstrapCallback(base::BindRepeating(
++          &OnionAliasStore::OnTorChanged, base::Unretained(this)));
++  OnTorChanged();
++}
++
++void OnionAliasStore::Shutdown() {
++  if (shut_down_) {
++    return;
++  }
++  shut_down_ = true;
++  weak_factory_.InvalidateWeakPtrs();
++  next_check_timer_.Stop();
++  tor_poll_timer_.Stop();
++  bootstrap_subscription_ = base::CallbackListSubscription();
++  pref_registrar_.RemoveAll();
++  CancelCheck();
++  if (observing_network_service_) {
++    content::RemoveNetworkServiceProcessObserver(this);
++    observing_network_service_ = false;
++  }
++}
++
++bool OnionAliasStore::Enabled() const {
++  return local_state_->GetBoolean(kOnionAliasesEnabledPref);
++}
++
++bool OnionAliasStore::TorIsReady() const {
++  return TorService::Get().bootstrap_info().done;
++}
++
++// ---- The table of the network service ---------------------------------------
++
++void OnionAliasStore::PushToNetworkService() {
++  base::flat_map<std::string, std::string> aliases;
++  // Disabled: an empty table, so that no name is rewritten (Tor Browser's
++  // OnionAliasService::GetOnionAlias() answers the name as it is when
++  // browser.urlbar.onionRewrites.enabled is false).
++  if (Enabled()) {
++    for (auto& [short_name, long_name] : OnionAliasMappingsFromDict(
++             local_state_->GetDict(kOnionAliasesMappingsPref))) {
++      aliases.insert_or_assign(std::move(short_name), std::move(long_name));
++    }
++  }
++  content::GetNetworkService()->SetDavidiumOnionAliases(std::move(aliases));
++}
++
++void OnionAliasStore::OnEnabledChanged() {
++  PushToNetworkService();
++  if (Enabled()) {
++    OnTorChanged();
++  } else {
++    tor_poll_timer_.Stop();
++    next_check_timer_.Stop();
++    CancelCheck();
++  }
++}
++
++void OnionAliasStore::OnServiceLaunched(
++    const content::ServiceProcessInfo& info) {
++  // A task of its own: this is called from inside the launch of the service
++  // (and from AddNetworkServiceProcessObserver()), and PushToNetworkService()
++  // asks for the service.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&OnionAliasStore::PushToNetworkService,
++                                weak_factory_.GetWeakPtr()));
++}
++
++// ---- Waiting for Tor --------------------------------------------------------
++
++void OnionAliasStore::OnTorChanged() {
++  if (shut_down_ || !Enabled()) {
++    return;
++  }
++  if (TorIsReady()) {
++    tor_poll_timer_.Stop();
++    MaybeCheck();
++    return;
++  }
++  // Not at 100% (yet, or again after a restart of Tor). The control socket
++  // reports the progress; without it, Tor's log is read by PollTor().
++  if (!tor_poll_timer_.IsRunning() && !check_running_ &&
++      !next_check_timer_.IsRunning()) {
++    tor_poll_timer_.Start(FROM_HERE, kTorPollInterval, this,
++                          &OnionAliasStore::PollTor);
++  }
++}
++
++void OnionAliasStore::PollTor() {
++  if (TorIsReady()) {
++    OnTorChanged();
++    return;
++  }
++  // The log is only read when somebody asks for the status, and the control
++  // socket, if it is in use, tells the progress by itself.
++  if (!TorService::Get().bootstrap_info().from_control_socket) {
++    TorService::Get().QueryStatus(base::BindOnce(&OnionAliasStore::OnTorStatus,
++                                                 weak_factory_.GetWeakPtr()));
++  }
++}
++
++void OnionAliasStore::OnTorStatus(TorService::Status) {
++  OnTorChanged();
++}
++
++// ---- When to check ----------------------------------------------------------
++
++void OnionAliasStore::MaybeCheck() {
++  if (shut_down_ || !Enabled() || check_running_ ||
++      next_check_timer_.IsRunning() || !TorIsReady()) {
++    return;
++  }
++  // Tor Browser: #startUpdates().
++  const base::Time last_check =
++      local_state_->GetTime(kOnionAliasesLastCheckPref);
++  const int64_t timestamp =
++      local_state_->GetInt64(kOnionAliasesRulesetTimestampPref);
++  const base::Time now = base::Time::Now();
++  if (IsOnionAliasCheckDue(last_check, now, timestamp)) {
++    StartCheck();
++  } else {
++    ScheduleNextCheck(TimeUntilOnionAliasCheck(last_check, now, timestamp));
++  }
++}
++
++void OnionAliasStore::ScheduleNextCheck(base::TimeDelta delay) {
++  next_check_timer_.Start(FROM_HERE, delay, this, &OnionAliasStore::OnTimer);
++}
++
++void OnionAliasStore::OnTimer() {
++  // If Tor has been restarted since, MaybeCheck() goes on when it is at 100%
++  // again (OnTorChanged() is called then).
++  if (!Enabled() || !TorIsReady()) {
++    OnTorChanged();
++    return;
++  }
++  StartCheck();
++}
++
++// ---- One check --------------------------------------------------------------
++
++void OnionAliasStore::StartCheck() {
++  CHECK(!check_running_);
++  // The last of the three guards: never in direct mode, never without Tor at
++  // 100% (the requests could not leave Tor in any case: the context below only
++  // has Tor's SOCKS port).
++  if (IsDirectMode(*base::CommandLine::ForCurrentProcess()) || !Enabled() ||
++      !TorIsReady()) {
++    return;
++  }
++  check_running_ = true;
++  check_started_ = base::Time::Now();
++  VLOG(1) << "davidium: onion aliases: checking for new rules";
++  MakeNetworkContext();
++  Fetch(OnionAliasTimestampUrl(), kMaxOnionAliasTimestampBytes,
++        base::BindOnce(&OnionAliasStore::OnTimestamp,
++                       weak_factory_.GetWeakPtr()));
++}
++
++void OnionAliasStore::FinishCheck(bool success) {
++  if (!check_running_) {
++    return;
++  }
++  check_running_ = false;
++  TearDownRoute();
++  if (success) {
++    // Tor Browser saves the time of the check only when a channel was
++    // updated or found up to date (#periodicRulesetCheck, anyUpdated), so a
++    // failed check is tried again at the next start.
++    local_state_->SetTime(kOnionAliasesLastCheckPref, check_started_);
++  }
++  // Tor Browser schedules the next check after every check, a failed one too.
++  ScheduleNextCheck(kOnionAliasCheckInterval);
++}
++
++void OnionAliasStore::CancelCheck() {
++  check_running_ = false;
++  TearDownRoute();
++}
++
++void OnionAliasStore::OnTimestamp(std::optional<std::string> body) {
++  if (!check_running_) {
++    return;
++  }
++  std::optional<int64_t> latest;
++  if (body) {
++    latest = ParseOnionAliasTimestamp(*body);
++  }
++  if (!latest) {
++    VLOG(1) << "davidium: onion aliases: no usable timestamp";
++    FinishCheck(false);
++    return;
++  }
++  const int64_t current =
++      local_state_->GetInt64(kOnionAliasesRulesetTimestampPref);
++  if (*latest <= current) {
++    VLOG(1) << "davidium: onion aliases: the rules are up to date";
++    FinishCheck(true);
++    return;
++  }
++  // Tor Browser fetches the signature first, then the rules.
++  Fetch(OnionAliasSignatureUrl(*latest), kMaxOnionAliasSignatureBytes,
++        base::BindOnce(&OnionAliasStore::OnSignature,
++                       weak_factory_.GetWeakPtr(), *latest));
++}
++
++void OnionAliasStore::OnSignature(int64_t timestamp,
++                                  std::optional<std::string> body) {
++  if (!check_running_) {
++    return;
++  }
++  if (!body) {
++    VLOG(1) << "davidium: onion aliases: could not fetch the signature";
++    FinishCheck(false);
++    return;
++  }
++  Fetch(OnionAliasRulesetUrl(timestamp), kMaxOnionAliasRulesetBytes,
++        base::BindOnce(&OnionAliasStore::OnRuleset, weak_factory_.GetWeakPtr(),
++                       timestamp, std::move(*body)));
++}
++
++void OnionAliasStore::OnRuleset(int64_t timestamp,
++                                std::string signature,
++                                std::optional<std::string> body) {
++  if (!check_running_) {
++    return;
++  }
++  if (!body) {
++    VLOG(1) << "davidium: onion aliases: could not fetch the rules";
++    FinishCheck(false);
++    return;
++  }
++  // The signature is of the .gz file as it was fetched: verify before
++  // unpacking.
++  if (!VerifyOnionAliasSignature(OnionAliasPublicKeySpki(),
++                                 base::as_byte_span(signature),
++                                 base::as_byte_span(*body))) {
++    VLOG(1) << "davidium: onion aliases: the signature does not match";
++    FinishCheck(false);
++    return;
++  }
++  std::optional<std::string> json =
++      GunzipLimited(base::as_byte_span(*body), kMaxOnionAliasUnpackedBytes);
++  if (!json) {
++    VLOG(1) << "davidium: onion aliases: could not unpack the rules";
++    FinishCheck(false);
++    return;
++  }
++  base::expected<OnionAliasRuleset, OnionAliasParseError> ruleset =
++      ParseOnionAliasRulesets(*json, kOnionAliasScopePattern);
++  if (!ruleset.has_value()) {
++    VLOG(1) << "davidium: onion aliases: the rules are not in the expected "
++               "form (error "
++            << static_cast<int>(ruleset.error()) << ")";
++    FinishCheck(false);
++    return;
++  }
++  // A signed file is not a fresh one: the URL and the timestamp file are not
++  // signed, so whoever answers for securedrop.org could offer an old signed
++  // list in place of the new one and take back aliases. A list older than the
++  // one that is kept is refused. (Tor Browser, #makeMappings, has no such
++  // check: this goes beyond it.)
++  const int64_t kept =
++      local_state_->GetInt64(kOnionAliasesRulesetTimestampPref);
++  if (ruleset->timestamp < kept) {
++    VLOG(1) << "davidium: onion aliases: the rules are older (timestamp "
++            << ruleset->timestamp << ") than the ones that are kept (" << kept
++            << "), refused";
++    FinishCheck(false);
++    return;
++  }
++  VLOG(1) << "davidium: onion aliases: " << ruleset->mappings.size()
++          << " aliases, " << ruleset->ignored << " left out, timestamp "
++          << ruleset->timestamp;
++  Store(*ruleset);
++  FinishCheck(true);
++}
++
++void OnionAliasStore::Store(const OnionAliasRuleset& ruleset) {
++  local_state_->SetDict(kOnionAliasesMappingsPref,
++                        OnionAliasMappingsToDict(ruleset.mappings));
++  local_state_->SetInt64(kOnionAliasesRulesetTimestampPref, ruleset.timestamp);
++  PushToNetworkService();
++}
++
++// ---- The requests -----------------------------------------------------------
++
++void OnionAliasStore::MakeNetworkContext() {
++  // The same defaults as the browser's other contexts (user agent, root store,
++  // certificate verification, and the Accept-Language that every page request
++  // has: Tor Browser's fetch() here is an ordinary request of its parent
++  // process, with the usual headers), but no cache, no cookies on disk, no
++  // referrer and, below, a proxy that is Tor's SOCKS port and nothing else.
++  network::mojom::NetworkContextParamsPtr params =
++      SystemNetworkContextManager::GetInstance()
++          ->CreateDefaultNetworkContextParams();
++  params->http_cache_enabled = false;
++  params->enable_referrers = false;
++  params->accept_language =
++      net::HttpUtil::GenerateAcceptLanguageHeader("en-US,en");
++  params->initial_proxy_config =
++      Socks5ProxyConfig(GetSocksPort(*base::CommandLine::ForCurrentProcess()));
++
++  network_context_.reset();
++  content::CreateNetworkContextInNetworkService(
++      network_context_.BindNewPipeAndPassReceiver(), std::move(params));
++
++  const url::Origin origin = url::Origin::Create(GURL(kIsolationUrl));
++  network::mojom::URLLoaderFactoryParamsPtr factory_params =
++      network::mojom::URLLoaderFactoryParams::New();
++  factory_params->process_id = network::OriginatingProcessId::browser();
++  factory_params->is_orb_enabled = false;
++  factory_params->is_trusted = true;
++  factory_params->isolation_info =
++      net::IsolationInfo::Create(net::IsolationInfo::RequestType::kOther,
++                                 origin, origin, net::SiteForCookies());
++  url_loader_factory_.reset();
++  network_context_->CreateURLLoaderFactory(
++      url_loader_factory_.BindNewPipeAndPassReceiver(),
++      std::move(factory_params));
++}
++
++void OnionAliasStore::TearDownRoute() {
++  loader_.reset();
++  url_loader_factory_.reset();
++  // The network context goes away in the network service.
++  network_context_.reset();
++}
++
++void OnionAliasStore::Fetch(const std::string& url,
++                            size_t max_bytes,
++                            FetchCallback callback) {
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = GURL(url);
++  request->method = "GET";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
++  // Redirects are followed, as Tor Browser's fetch() does; every file is
++  // checked (the timestamp is parsed strictly, the rules are signed).
++
++  loader_ =
++      network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
++  loader_->SetTimeoutDuration(kRequestTimeout);
++  // A status that is not 2xx gives no body (Tor Browser: response.ok).
++  loader_->DownloadToString(
++      url_loader_factory_.get(),
++      base::BindOnce(&OnionAliasStore::OnFetched, weak_factory_.GetWeakPtr(),
++                     std::move(callback)),
++      max_bytes);
++}
++
++void OnionAliasStore::OnFetched(FetchCallback callback,
++                                std::optional<std::string> body) {
++  if (!body && loader_) {
++    // No URL and no error text in the log: only the error code.
++    VLOG(1) << "davidium: onion aliases: request failed: "
++            << net::ErrorToShortString(loader_->NetError());
++  }
++  loader_.reset();
++  std::move(callback).Run(std::move(body));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/onion_alias_store.h b/chrome/browser/davidium/onion_alias_store.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_store.h
+@@ -0,0 +1,113 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_STORE_H_
++#define CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_STORE_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++class PrefRegistrySimple;
++class PrefService;
++
++namespace davidium {
++
++// Local State (browser-wide) preferences of the onion aliases. They are in
++// Local State and not in the profile because Tor Browser keeps its
++// onion-aliases.json in its profile across restarts, and davidium deletes the
++// profile when the browser exits (the reset on exit does not touch Local
++// State).
++//
++// Tor Browser's browser.urlbar.onionRewrites.enabled. True by default. There is
++// no settings page for it, as there is none in Tor Browser (it is an
++// about:config preference there); it can be changed by editing Local State
++// while the browser is closed.
++inline constexpr char kOnionAliasesEnabledPref[] =
++    "davidium.onion_aliases.enabled";
++// When the rules were last checked successfully (Tor Browser's lastCheck in
++// onion-aliases.json).
++inline constexpr char kOnionAliasesLastCheckPref[] =
++    "davidium.onion_aliases.last_check";
++// The "timestamp" of the rules that are kept (Tor Browser's currentTimestamp
++// of the channel). 0 means that there are none yet.
++inline constexpr char kOnionAliasesRulesetTimestampPref[] =
++    "davidium.onion_aliases.ruleset_timestamp";
++// The aliases that are kept: a dictionary from the short name
++// ("name.securedrop.tor.onion") to the long v3 onion name.
++inline constexpr char kOnionAliasesMappingsPref[] =
++    "davidium.onion_aliases.mappings";
++
++void RegisterOnionAliasPrefs(PrefRegistrySimple* registry);
++
++// Onion aliases, Tor Browser's OnionAliasStore (browser/components/
++// onionservices/OnionAliasStore.sys.mjs, tag tor-browser-153.9.0esr-16.0-1).
++//
++// A *.tor.onion short name (for example "name.securedrop.tor.onion") is an
++// alias of a long v3 onion address. The Tor Project's SecureDrop channel
++// publishes a signed list of them. This class keeps that list in Local State,
++// hands it to the network service, whose SOCKS5 client sends the long name to
++// Tor in place of the short one (net/socket/davidium_onion_alias.h), and looks
++// for a newer list once a day while the browser runs.
++//
++// What it does, in Tor mode only and only if kOnionAliasesEnabledPref is true:
++//   * At start: pushes the stored aliases to the network service, and again
++//     whenever the network service is started anew (a crash). Nothing waits for
++//     Tor.
++//   * Once Tor has bootstrapped (TorService::bootstrap_info().done): if the
++//     last check is more than a day old, or no rules are stored, checks for a
++//     newer list (see below). Otherwise it waits until a day has passed since
++//     the last check. After each check, a successful one or not, the next is a
++//     day later, as in Tor Browser (#periodicRulesetCheck); a failed check does
++//     not store the check time, so the next start tries again.
++//   * A check fetches latest-rulesets-timestamp from securedrop.org through
++//     Tor. If that number is greater than the stored one, it fetches the
++//     signature and the rules (.gz), verifies the signature on the .gz, unpacks
++//     it, filters the rules (onion_alias_rules.h) and stores the aliases, the
++//     timestamp and the check time. Any error is logged (VLOG) and leaves the
++//     stored aliases alone, as Tor Browser does.
++//   * If the preference is false it pushes an empty table and fetches nothing
++//     (Tor Browser's service answers every name as it is when the preference is
++//     off). If the preference changes while the browser runs, it follows.
++//   * In direct (no-Tor) mode: nothing at all. The table stays empty and no
++//     request is made; the SOCKS5 client is not used there.
++//
++// The requests: three GETs of a few kilobytes at most, to securedrop.org, in a
++// network context of their own that uses Tor's SOCKS port with the circuit of a
++// reserved first-party site, so they are never on a page's circuit. They send
++// no cookies and no referrer and are not cached. Traffic annotation
++// davidium_onion_aliases. Never any other route: if Tor is not at 100% nothing
++// is sent.
++//
++// UI thread only. The aliases are used by the SOCKS5 client, as Tor Browser's
++// alias service is used by its SOCKS layer, and by the Tor circuit bubble
++// (GetOnionAlias(), below): the URL and the address bar keep the short name.
++//
++// A request watch goes with the table, as Tor Browser's TorRequestWatch goes
++// with its alias store: the network service cancels cross-origin requests to
++// *.tor.onion and *.bit.onion hosts and gives cross-origin top-level loads of
++// them Cross-Origin-Opener-Policy same-origin-allow-popups, so that pages
++// cannot probe the alias mechanism. It does not depend on this store or on the
++// enabled preference (Tor Browser's init() starts it either way); see
++// services/network/davidium_onion_alias_watch.h.
++
++// Starts the store (the first call only). Call once at browser start-up, after
++// Tor was started and before profiles are loaded. Does nothing in direct mode.
++void StartOnionAliasStore(PrefService* local_state);
++
++// The long onion name of `host` if it is a *.tor.onion short name with an
++// alias that is kept in `local_state`, in Tor mode and with the preference on;
++// std::nullopt otherwise. For the browser process (the Tor circuit display,
++// torCircuitPanel.js _getOnionAlias); the SOCKS5 client has its own table in
++// the network service. UI thread only.
++std::optional<std::string> GetOnionAlias(PrefService* local_state,
++                                         std::string_view host);
++
++// Ends the checks, the request that is running and the observers. Safe to call
++// if the store was never started. Call at browser shutdown.
++void ShutdownOnionAliasStore();
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_ONION_ALIAS_STORE_H_
+diff --git a/chrome/browser/davidium/onion_alias_unittest.cc b/chrome/browser/davidium/onion_alias_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/onion_alias_unittest.cc
+@@ -0,0 +1,277 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "net/socket/davidium_onion_alias.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace net::davidium {
++
++namespace {
++
++// Real v3 onion hostnames (56 base32 characters) are only a length and
++// alphabet check here; these are made up.
++constexpr char kLongA[] =
++    "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
++constexpr char kLongB[] =
++    "2222222222222222222222222222222222222222222222222222222a.onion";
++
++class OnionAliasTest : public testing::Test {
++ protected:
++  void TearDown() override { SetOnionAliases({}); }
++};
++
++TEST(OnionAliasHostTest, IsOnionV3Host) {
++  EXPECT_TRUE(IsOnionV3Host(kLongA));
++  EXPECT_TRUE(IsOnionV3Host(kLongB));
++  EXPECT_EQ(std::string(kLongA).size(), 62u);
++
++  // Uppercase is not accepted.
++  EXPECT_FALSE(IsOnionV3Host(
++      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.ONION"));
++  EXPECT_FALSE(IsOnionV3Host(
++      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.onion"));
++  // Wrong length: 55 and 57 characters, and an empty name.
++  EXPECT_FALSE(IsOnionV3Host(
++      "bcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"));
++  EXPECT_FALSE(IsOnionV3Host(
++      "aabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"));
++  EXPECT_FALSE(IsOnionV3Host(""));
++  EXPECT_FALSE(IsOnionV3Host(".onion"));
++  // Characters outside [a-z2-7]: 0, 1, 8, 9, '-', '.', '_'.
++  for (char c : {'0', '1', '8', '9', '-', '.', '_'}) {
++    std::string host = kLongA;
++    host[10] = c;
++    EXPECT_FALSE(IsOnionV3Host(host)) << c;
++  }
++  // Another suffix, a missing dot, a subdomain.
++  EXPECT_FALSE(IsOnionV3Host(
++      "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onioX"));
++  EXPECT_FALSE(IsOnionV3Host(
++      "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwxxonion"));
++  EXPECT_FALSE(IsOnionV3Host(std::string("www.") + kLongA));
++  EXPECT_FALSE(IsOnionV3Host(
++      "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.tor.onion"));
++}
++
++TEST_F(OnionAliasTest, AcceptsAndRefusesEntries) {
++  std::vector<std::pair<std::string, std::string>> aliases = {
++      {"good.tor.onion", kLongA},
++      // Not a .tor.onion name.
++      {"bad.example.com", kLongB},
++      {"bad.onion", kLongB},
++      {"torxonion", kLongB},
++      {".tor.onion", kLongB},
++      // Long name that is not a v3 onion name.
++      {"short.tor.onion", "example.com"},
++      {"short2.tor.onion", "tooshort.onion"},
++      {"short3.tor.onion", "good.tor.onion"},
++      {"short4.tor.onion", ""},
++  };
++  EXPECT_EQ(1u, SetOnionAliases(aliases));
++  EXPECT_EQ(kLongA, LookupOnionAlias("good.tor.onion"));
++  for (const char* name : {"bad.example.com", "bad.onion", "torxonion",
++                           ".tor.onion", "short.tor.onion", "short2.tor.onion",
++                           "short3.tor.onion", "short4.tor.onion"}) {
++    EXPECT_EQ(std::nullopt, LookupOnionAlias(name)) << name;
++  }
++}
++
++TEST_F(OnionAliasTest, Case) {
++  // Short names are lowercased, and so are the long names.
++  std::string upper_long = kLongA;
++  for (char& c : upper_long) {
++    c = (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c;
++  }
++  EXPECT_EQ(2u, SetOnionAliases({{"Mixed.TOR.onion", upper_long},
++                                 {"other.tor.ONION", kLongB}}));
++  EXPECT_EQ(kLongA, LookupOnionAlias("mixed.tor.onion"));
++  EXPECT_EQ(kLongA, LookupOnionAlias("MIXED.tor.onion"));
++  EXPECT_EQ(kLongA, LookupOnionAlias("Mixed.Tor.Onion"));
++  EXPECT_EQ(kLongB, LookupOnionAlias("other.tor.onion"));
++  EXPECT_EQ(kLongB, LookupOnionAlias("OTHER.TOR.ONION"));
++}
++
++TEST_F(OnionAliasTest, ReplacesTheWholeTable) {
++  EXPECT_EQ(2u, SetOnionAliases(
++                    {{"one.tor.onion", kLongA}, {"two.tor.onion", kLongB}}));
++  EXPECT_EQ(kLongA, LookupOnionAlias("one.tor.onion"));
++  EXPECT_EQ(kLongB, LookupOnionAlias("two.tor.onion"));
++
++  EXPECT_EQ(1u, SetOnionAliases({{"two.tor.onion", kLongA}}));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("one.tor.onion"));
++  EXPECT_EQ(kLongA, LookupOnionAlias("two.tor.onion"));
++
++  // A set with only refused entries empties the table.
++  EXPECT_EQ(0u, SetOnionAliases({{"bad.example.com", kLongA}}));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("two.tor.onion"));
++  EXPECT_EQ(0u, SetOnionAliases({}));
++}
++
++TEST_F(OnionAliasTest, DuplicateKeysKeepTheLast) {
++  EXPECT_EQ(1u, SetOnionAliases(
++                    {{"dup.tor.onion", kLongA}, {"DUP.tor.onion", kLongB}}));
++  EXPECT_EQ(kLongB, LookupOnionAlias("dup.tor.onion"));
++}
++
++TEST_F(OnionAliasTest, HostsThatAreNotAliases) {
++  EXPECT_EQ(1u, SetOnionAliases({{"good.tor.onion", kLongA}}));
++  // Only ".tor.onion" names are looked up, even if the table had the key.
++  EXPECT_EQ(std::nullopt, LookupOnionAlias(kLongA));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("good.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("goodtor.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("good.tor.onion.example.com"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("sub.good.tor.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("example.com"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias(".tor.onion"));
++  EXPECT_EQ(std::nullopt, LookupOnionAlias(""));
++  // A *.tor.onion name with no alias is not found either.
++  EXPECT_EQ(std::nullopt, LookupOnionAlias("unknown.tor.onion"));
++}
++
++// Tor Browser's TorRequestWatch (TorRequestWatch.sys.mjs), the pure decisions.
++
++TEST(OnionAliasBlindedHostTest, IsBlindedOnionHost) {
++  EXPECT_TRUE(IsBlindedOnionHost("x.tor.onion"));
++  EXPECT_TRUE(IsBlindedOnionHost("x.bit.onion"));
++  EXPECT_TRUE(IsBlindedOnionHost("a.b.securedrop.tor.onion"));
++  EXPECT_TRUE(IsBlindedOnionHost("X.TOR.ONION"));
++  EXPECT_TRUE(IsBlindedOnionHost("x.Bit.Onion"));
++  // Tor Browser's slice(-10, -6) of ".tor.onion" itself is ".tor".
++  EXPECT_TRUE(IsBlindedOnionHost(".tor.onion"));
++
++  // A plain v3 onion name, and names that merely look like the suffixes.
++  EXPECT_FALSE(IsBlindedOnionHost(kLongA));
++  EXPECT_FALSE(IsBlindedOnionHost("tor.onion"));
++  EXPECT_FALSE(IsBlindedOnionHost("bit.onion"));
++  EXPECT_FALSE(IsBlindedOnionHost("xtor.onion"));
++  EXPECT_FALSE(IsBlindedOnionHost("xbit.onion"));
++  EXPECT_FALSE(IsBlindedOnionHost("x.tor.onion.example.com"));
++  EXPECT_FALSE(IsBlindedOnionHost("x.tor.onion."));
++  EXPECT_FALSE(IsBlindedOnionHost("x.tor.com"));
++  EXPECT_FALSE(IsBlindedOnionHost("x.onion"));
++  EXPECT_FALSE(IsBlindedOnionHost("onion"));
++  EXPECT_FALSE(IsBlindedOnionHost(""));
++}
++
++class OnionAliasRequestWatchTest : public testing::Test {
++ protected:
++  const GURL alias_ = GURL("https://sub.securedrop.tor.onion/path?q=1");
++  const GURL bit_ = GURL("http://x.bit.onion/");
++  const GURL plain_onion_ = GURL(std::string("http://") + kLongA + "/");
++  const GURL web_ = GURL("https://example.com/");
++  const std::optional<url::Origin> web_origin_ =
++      url::Origin::Create(GURL("https://example.com/page"));
++  const std::optional<url::Origin> alias_origin_ =
++      url::Origin::Create(GURL("https://sub.securedrop.tor.onion/other"));
++  const std::optional<url::Origin> opaque_ = url::Origin();
++};
++
++TEST_F(OnionAliasRequestWatchTest, BlockRequest) {
++  // A subresource or subframe of another origin is blocked.
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(alias_, web_origin_, false));
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(bit_, web_origin_, false));
++  // One short name to another is cross-origin too.
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      alias_, url::Origin::Create(GURL("https://other.securedrop.tor.onion/")),
++      false));
++  // Scheme and port are part of the origin.
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      alias_, url::Origin::Create(GURL("http://sub.securedrop.tor.onion/")),
++      false));
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      alias_,
++      url::Origin::Create(GURL("https://sub.securedrop.tor.onion:8443/")),
++      false));
++  // An opaque origin (a sandboxed frame, a data: URL) is cross-origin.
++  ASSERT_TRUE(opaque_->opaque());
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(alias_, opaque_, false));
++  // An opaque origin derived from another origin is that origin's.
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      alias_, web_origin_->DeriveNewOpaqueOrigin(), false));
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      alias_,
++      url::Origin::Create(GURL("http://sub.securedrop.tor.onion/"))
++          .DeriveNewOpaqueOrigin(),
++      false));
++  // A WebSocket from another origin is blocked, from another scheme too.
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      GURL("wss://sub.securedrop.tor.onion/s"), web_origin_, false));
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      GURL("ws://sub.securedrop.tor.onion/s"), alias_origin_, false));
++  EXPECT_TRUE(ShouldBlockOnionAliasRequest(
++      GURL("wss://sub.securedrop.tor.onion:8443/s"), alias_origin_, false));
++
++  // The same origin is not blocked.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(alias_, alias_origin_, false));
++  // A sandboxed document of the alias's own origin keeps that origin.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(
++      alias_, alias_origin_->DeriveNewOpaqueOrigin(), false));
++  // A WebSocket to the page's own host: wss from https, ws from http.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(
++      GURL("wss://sub.securedrop.tor.onion/s"), alias_origin_, false));
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(
++      GURL("ws://sub.securedrop.tor.onion/s"),
++      url::Origin::Create(GURL("http://sub.securedrop.tor.onion/")), false));
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(
++      GURL("wss://sub.securedrop.tor.onion:8443/s"),
++      url::Origin::Create(GURL("https://sub.securedrop.tor.onion:8443/")),
++      false));
++  // No initiator: the browser's own request.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(alias_, std::nullopt, false));
++  // A top-level navigation is never blocked by this rule.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(alias_, web_origin_, true));
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(alias_, opaque_, true));
++  // Other hosts: a plain onion name, an ordinary site, an invalid URL.
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(plain_onion_, web_origin_, false));
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(web_, alias_origin_, false));
++  EXPECT_FALSE(ShouldBlockOnionAliasRequest(GURL(), web_origin_, false));
++}
++
++TEST_F(OnionAliasRequestWatchTest, AddCoop) {
++  const std::vector<std::string> none;
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(alias_, web_origin_, true, none));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(bit_, web_origin_, true, none));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(alias_, opaque_, true, none));
++
++  // The header is replaced unless it is exactly "same-origin".
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(
++      alias_, web_origin_, true, std::vector<std::string>{"same-origin"}));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(
++      alias_, web_origin_, true,
++      std::vector<std::string>{"same-origin-allow-popups"}));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(alias_, web_origin_, true,
++                                      std::vector<std::string>{"unsafe-none"}));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(
++      alias_, web_origin_, true,
++      std::vector<std::string>{"same-origin; report-to=\"x\""}));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(alias_, web_origin_, true,
++                                      std::vector<std::string>{"Same-Origin"}));
++  EXPECT_TRUE(ShouldAddOnionAliasCoop(alias_, web_origin_, true,
++                                      std::vector<std::string>{""}));
++  // Several header lines: one "same-origin" is enough, as in Tor Browser's
++  // loop.
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(
++      alias_, web_origin_, true,
++      std::vector<std::string>{"unsafe-none", "same-origin"}));
++
++  // Not a top-level navigation, same origin, no initiator, another host.
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(alias_, web_origin_, false, none));
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(alias_, alias_origin_, true, none));
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(alias_, std::nullopt, true, none));
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(plain_onion_, web_origin_, true, none));
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(web_, alias_origin_, true, none));
++  EXPECT_FALSE(ShouldAddOnionAliasCoop(GURL(), web_origin_, true, none));
++}
++
++}  // namespace
++
++}  // namespace net::davidium
+diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.cc b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
+--- a/chrome/browser/ui/davidium/tor_circuit_dialog.cc
++++ b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
+@@ -18,9 +18,11 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/davidium/circuit_isolation.h"
+ #include "chrome/browser/davidium/davidium.h"
++#include "chrome/browser/davidium/onion_alias_store.h"
+ #include "chrome/browser/davidium/tor_control_parse.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/prefs/pref_service.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/reload_type.h"
+ #include "content/public/browser/web_contents.h"
+@@ -120,7 +122,22 @@ std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
+ 
+   ui::DialogModel::Builder builder;
+   builder.SetTitle(l10n_util::GetStringFUTF16(
+-      IDS_TOR_CIRCUIT_TITLE, base::UTF8ToUTF16(url.host())));
++      IDS_TOR_CIRCUIT_TITLE,
++      base::UTF8ToUTF16(ShortenOnionAddress(url.host()))));
++  // A *.tor.onion short name that has an alias (torCircuitPanel.js,
++  // _getOnionAlias and _updateCircuitPanel): the panel says "Connected to
++  // <long address>" under the heading, and the list ends with the long
++  // address in place of the short name. Tor Browser makes the address in that
++  // line a link to the same scheme and address; here it is plain text. The
++  // addresses are shortened as TorUIUtils.shortenOnionAddress() does it, in
++  // the heading, the alias line and the last entry of the list.
++  const std::optional<std::string> alias =
++      GetOnionAlias(g_browser_process->local_state(), url.host());
++  if (alias) {
++    builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringFUTF16(
++        IDS_TOR_CIRCUIT_ALIAS,
++        base::UTF8ToUTF16(ShortenOnionAddress(*alias)))));
++  }
+   builder.AddParagraph(
+       ui::DialogModelLabel(l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_INTRO)));
+   builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
+@@ -137,8 +154,9 @@ std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
+         ui::DialogModelLabel(std::u16string()),
+         l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ONION_RELAYS));
+   }
+-  builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
+-                       base::UTF8ToUTF16(url.host()));
++  builder.AddParagraph(
++      ui::DialogModelLabel(std::u16string()),
++      base::UTF8ToUTF16(ShortenOnionAddress(alias ? *alias : url.host())));
+   builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringUTF16(
+       circuit.front().is_bridge ? IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE
+                                 : IDS_TOR_CIRCUIT_NEW_GUARD_NOTE)));
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -190,6 +190,24 @@ rust_static_library("http_chunked_decoder_rust") {
+   allow_unsafe = true
+ }
+ 
++# davidium: the table of onion aliases (*.tor.onion short names) that the SOCKS5
++# client resolves before it writes the destination, and the decisions of the
++# request watch (Tor Browser's TorRequestWatch). It has its own target, with
++# only //base and //url as dependencies, so that its tests can be built and run
++# without building the rest of //net (chrome/browser/davidium/BUILD.gn).
++source_set("davidium_onion_alias") {
++  sources = [
++    "socket/davidium_onion_alias.cc",
++    "socket/davidium_onion_alias.h",
++  ]
++  defines = [ "NET_IMPLEMENTATION" ]
++  public_deps = [
++    "//base",
++    "//net/base:net_export_header",
++    "//url",
++  ]
++}
++
+ component("net") {
+   sources = [
+     "base/address_family.cc",
+@@ -1288,6 +1306,7 @@ component("net") {
+ 
+   public_deps = [
+     ":chrome_root_store_types",
++    ":davidium_onion_alias",
+     ":disk_cache_buildflags",
+     ":net_features",
+     ":net_public_deps",
+diff --git a/net/socket/davidium_onion_alias.cc b/net/socket/davidium_onion_alias.cc
+new file mode 100644
+--- /dev/null
++++ b/net/socket/davidium_onion_alias.cc
+@@ -0,0 +1,161 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "net/socket/davidium_onion_alias.h"
++
++#include <map>
++
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
++#include "url/url_constants.h"
++
++namespace net::davidium {
++
++namespace {
++
++constexpr std::string_view kOnionSuffix = ".onion";
++constexpr std::string_view kShortSuffix = ".tor.onion";
++constexpr std::string_view kBitSuffix = ".bit.onion";
++constexpr size_t kBlindedSuffixLength = 10;
++// A v3 onion address: the base32 of the public key, checksum and version.
++constexpr size_t kOnionV3LabelLength = 56;
++
++class AliasTable {
++ public:
++  size_t Replace(std::map<std::string, std::string> aliases) {
++    base::AutoLock auto_lock(lock_);
++    aliases_ = std::move(aliases);
++    return aliases_.size();
++  }
++
++  std::optional<std::string> Lookup(const std::string& short_name) {
++    base::AutoLock auto_lock(lock_);
++    auto it = aliases_.find(short_name);
++    if (it == aliases_.end()) {
++      return std::nullopt;
++    }
++    return it->second;
++  }
++
++ private:
++  base::Lock lock_;
++  std::map<std::string, std::string> aliases_ GUARDED_BY(lock_);
++};
++
++AliasTable& GetTable() {
++  static base::NoDestructor<AliasTable> table;
++  return *table;
++}
++
++}  // namespace
++
++bool IsOnionV3Host(std::string_view host) {
++  if (host.size() != kOnionV3LabelLength + kOnionSuffix.size() ||
++      !host.ends_with(kOnionSuffix)) {
++    return false;
++  }
++  for (char c : host.substr(0, kOnionV3LabelLength)) {
++    if (!((c >= 'a' && c <= 'z') || (c >= '2' && c <= '7'))) {
++      return false;
++    }
++  }
++  return true;
++}
++
++size_t SetOnionAliases(
++    const std::vector<std::pair<std::string, std::string>>& aliases) {
++  std::map<std::string, std::string> table;
++  for (const auto& [short_name, long_name] : aliases) {
++    std::string short_lower = base::ToLowerASCII(short_name);
++    std::string long_lower = base::ToLowerASCII(long_name);
++    if (short_lower.size() <= kShortSuffix.size() ||
++        !short_lower.ends_with(kShortSuffix) || !IsOnionV3Host(long_lower)) {
++      continue;
++    }
++    table[std::move(short_lower)] = std::move(long_lower);
++  }
++  return GetTable().Replace(std::move(table));
++}
++
++std::optional<std::string> LookupOnionAlias(std::string_view host) {
++  if (host.size() <= kShortSuffix.size()) {
++    return std::nullopt;
++  }
++  // Compare case-insensitively without allocating for the common case: a host
++  // that does not end in ".tor.onion" is not an alias.
++  if (!base::EndsWith(host, kShortSuffix,
++                      base::CompareCase::INSENSITIVE_ASCII)) {
++    return std::nullopt;
++  }
++  return GetTable().Lookup(base::ToLowerASCII(host));
++}
++
++bool IsBlindedOnionHost(std::string_view host) {
++  // ".tor.onion" and ".bit.onion" are both 10 characters.
++  return host.size() >= kBlindedSuffixLength &&
++         (base::EndsWith(host, kShortSuffix,
++                         base::CompareCase::INSENSITIVE_ASCII) ||
++          base::EndsWith(host, kBitSuffix,
++                         base::CompareCase::INSENSITIVE_ASCII));
++}
++
++namespace {
++
++// Tor Browser: isCrossOrigin() compares the origins of the two URLs and is
++// true when either one has none. Two differences from comparing the Origin
++// object with the URL as it is:
++// - A WebSocket request keeps its ws:// or wss:// URL here, while Tor
++//   Browser's channel URI for it is http(s). Compare it as http(s), so that a
++//   page that opens a WebSocket to its own host is same-origin (the same
++//   mapping as the Origin header in net/url_request/url_request_http_job.cc).
++// - An opaque initiator (a document sandboxed without allow-same-origin)
++//   keeps the origin it was derived from as its precursor, which is what Tor
++//   Browser's document URL gives it. An opaque origin with no precursor (a
++//   plain data: document) has no tuple and stays cross-origin.
++bool IsCrossOriginInitiator(const GURL& url, const url::Origin& initiator) {
++  const url::SchemeHostPort& tuple =
++      initiator.GetTupleOrPrecursorTupleIfOpaque();
++  if (!tuple.IsValid()) {
++    return true;
++  }
++  std::string_view scheme = url.scheme();
++  if (scheme == url::kWsScheme) {
++    scheme = url::kHttpScheme;
++  } else if (scheme == url::kWssScheme) {
++    scheme = url::kHttpsScheme;
++  }
++  return tuple.scheme() != scheme || tuple.host() != url.host() ||
++         tuple.port() != url.EffectiveIntPort();
++}
++
++}  // namespace
++
++bool ShouldBlockOnionAliasRequest(const GURL& url,
++                                  const std::optional<url::Origin>& initiator,
++                                  bool is_main_frame_navigation) {
++  return !is_main_frame_navigation && initiator.has_value() && url.is_valid() &&
++         IsBlindedOnionHost(url.host()) &&
++         IsCrossOriginInitiator(url, *initiator);
++}
++
++bool ShouldAddOnionAliasCoop(const GURL& url,
++                             const std::optional<url::Origin>& initiator,
++                             bool is_main_frame_navigation,
++                             base::span<const std::string> coop_header_values) {
++  if (!is_main_frame_navigation || !initiator.has_value() || !url.is_valid() ||
++      !IsBlindedOnionHost(url.host()) ||
++      !IsCrossOriginInitiator(url, *initiator)) {
++    return false;
++  }
++  for (const std::string& value : coop_header_values) {
++    if (value == "same-origin") {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace net::davidium
+diff --git a/net/socket/davidium_onion_alias.h b/net/socket/davidium_onion_alias.h
+new file mode 100644
+--- /dev/null
++++ b/net/socket/davidium_onion_alias.h
+@@ -0,0 +1,97 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef NET_SOCKET_DAVIDIUM_ONION_ALIAS_H_
++#define NET_SOCKET_DAVIDIUM_ONION_ALIAS_H_
++
++#include <stddef.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "net/base/net_export.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace net::davidium {
++
++// Onion aliases (Onion-Location "short names"): a *.tor.onion name that stands
++// for a long v3 onion address, as in Tor Browser's OnionAliasService
++// (OnionAliasService.cpp, which the SOCKS layer in
++// netwerk/socket/nsSOCKSIOLayer.cpp asks before it writes the SOCKS
++// destination; Tor Browser tag tor-browser-153.9.0esr-16.0-1, MPL-2.0; this is
++// davidium's own code, only the ".tor.onion" rule is taken over). davidium's
++// SOCKS5 client does the same: it sends the long name to Tor in place of a
++// short name that has an alias. Nothing else changes: the URL, the connection
++// pool keys and the circuit isolation credentials keep the short name.
++//
++// The table is process-global and guarded by a lock: the network service sets
++// it from its main sequence and sockets read it from any thread.
++
++// True for exactly 56 characters of [a-z2-7] followed by ".onion". Lowercase
++// only: an alias target is never accepted in another case.
++NET_EXPORT bool IsOnionV3Host(std::string_view host);
++
++// Replaces the whole table. Short names are lowercased; an entry is dropped
++// unless the short name ends in ".tor.onion" and the long name (after
++// lowercasing) passes IsOnionV3Host(). Returns the number of entries kept.
++NET_EXPORT size_t SetOnionAliases(
++    const std::vector<std::pair<std::string, std::string>>& aliases);
++
++// The long name of |host| if it ends in ".tor.onion" and has an alias,
++// std::nullopt otherwise. The host is matched case-insensitively.
++NET_EXPORT std::optional<std::string> LookupOnionAlias(std::string_view host);
++
++// Tor Browser's TorRequestWatch (browser/components/onionservices/
++// TorRequestWatch.sys.mjs, tag tor-browser-153.9.0esr-16.0-1, MPL-2.0; this is
++// davidium's own code, only the rules are taken over). It blocks every
++// cross-origin request to a "blinded" name so that a page cannot tell whether
++// the browser knows an alias (or has the alias mechanism at all) by loading
++// "https://x.tor.onion" and watching it work or fail. The network service
++// applies these decisions (services/network/davidium_onion_alias_watch.cc);
++// they are pure so that they can be tested without a network stack.
++
++// Tor Browser's shouldBlindCrossOrigin: the host ends in ".tor.onion" or
++// ".bit.onion" (case-insensitive). A plain v3 onion name, "tor.onion" alone and
++// "xtor.onion" do not match.
++NET_EXPORT bool IsBlindedOnionHost(std::string_view host);
++
++// Tor Browser's onRequest (http-on-modify-request): true if a request must be
++// cancelled: it is not a top-level navigation, it goes to a blinded host, and
++// the document that makes it is not of the URL's origin. |initiator| is that
++// document's origin. A ws:// or wss:// URL is compared as http:// or https://,
++// as Tor Browser's channel URI for a WebSocket is. An opaque origin counts as
++// the origin it was derived from (a document sandboxed without
++// allow-same-origin that was loaded from the alias itself); one with no such
++// origin (a plain data: document) is cross-origin. No initiator means the
++// browser itself made the request (Tor Browser's channel.documentURL is empty
++// and shouldBlind() returns false); it is not blocked.
++NET_EXPORT bool ShouldBlockOnionAliasRequest(
++    const GURL& url,
++    const std::optional<url::Origin>& initiator,
++    bool is_main_frame_navigation);
++
++// Tor Browser's onResponse (http-on-examine-response, -cached-response and
++// -merged-response): true if the response must get
++// "Cross-Origin-Opener-Policy: same-origin-allow-popups": it is the response
++// of a top-level navigation to a blinded host, started by a document of another
++// origin (same test as above, including "no initiator is not blocked"), and
++// none of its Cross-Origin-Opener-Policy header values (whole header lines, not
++// split at commas) is exactly "same-origin". This breaks the window.opener
++// reference to the page that opened it (XS-Leaks). Any other value, such as
++// "same-origin-allow-popups", "unsafe-none" or "same-origin; report-to=x", is
++// replaced, as Tor Browser's setResponseHeader does.
++NET_EXPORT bool ShouldAddOnionAliasCoop(
++    const GURL& url,
++    const std::optional<url::Origin>& initiator,
++    bool is_main_frame_navigation,
++    base::span<const std::string> coop_header_values);
++
++}  // namespace net::davidium
++
++#endif  // NET_SOCKET_DAVIDIUM_ONION_ALIAS_H_
+diff --git a/net/socket/socks5_client_socket.cc b/net/socket/socks5_client_socket.cc
+--- a/net/socket/socks5_client_socket.cc
++++ b/net/socket/socks5_client_socket.cc
+@@ -7,6 +7,7 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <optional>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -23,6 +24,7 @@
+ #include "net/base/sys_addrinfo.h"
+ #include "net/log/net_log.h"
+ #include "net/log/net_log_event_type.h"
++#include "net/socket/davidium_onion_alias.h"
+ #include "net/traffic_annotation/network_traffic_annotation.h"
+ 
+ namespace net {
+@@ -114,6 +116,19 @@ int SOCKS5ClientSocket::Connect(CompletionOnceCallback callback) {
+ 
+   net_log_.BeginEvent(NetLogEventType::SOCKS5_CONNECT);
+ 
++  // davidium: a *.tor.onion short name is replaced by its long v3 onion name
++  // in the request, as Tor Browser's nsSOCKSIOLayer.cpp does through the onion
++  // alias service before it writes the destination. Only the name sent to Tor
++  // changes: the credentials (keyed by the first-party site), the pool keys and
++  // the URL keep the short name. A short name without an alias is sent as is;
++  // Tor then answers 0xF6 (bad onion address).
++  if (std::optional<std::string> alias =
++          davidium::LookupOnionAlias(destination_.host())) {
++    socks_host_ = std::move(*alias);
++  } else {
++    socks_host_ = destination_.host();
++  }
++
+   next_state_ = STATE_GREET_WRITE;
+   write_buf_.reset();
+   read_buf_.reset();
+@@ -339,7 +354,7 @@ static constexpr size_t kUserPassMaxFieldSize = 0xFF;
+ int SOCKS5ClientSocket::DoGreetWrite() {
+   // Since we only have 1 byte to send the hostname length in, if the
+   // URL has a hostname longer than 255 characters we can't send it.
+-  if (0xFF < destination_.host().size()) {
++  if (0xFF < socks_host_.size()) {
+     net_log_.AddEvent(NetLogEventType::SOCKS_HOSTNAME_TOO_BIG);
+     return ERR_SOCKS_CONNECTION_FAILED;
+   }
+@@ -522,7 +537,7 @@ int SOCKS5ClientSocket::DoAuthReadComplete(int result) {
+ scoped_refptr<DrainableIOBuffer> SOCKS5ClientSocket::BuildHandshakeWriteBuffer()
+     const {
+   std::vector<uint8_t> handshake;
+-  handshake.reserve(7 + destination_.host().size());
++  handshake.reserve(7 + socks_host_.size());
+ 
+   handshake.push_back(kSOCKS5Version);
+   handshake.push_back(kTunnelCommand);  // Connect command
+@@ -532,7 +547,7 @@ scoped_refptr<DrainableIOBuffer> SOCKS5ClientSocket::BuildHandshakeWriteBuffer()
+ 
+   // First add the size of the hostname, followed by the hostname. The length of
+   // the hostname must fit within one byte.
+-  const auto& host = destination_.host();
++  const auto& host = socks_host_;
+   handshake.push_back(base::checked_cast<uint8_t>(host.size()));
+   handshake.insert(handshake.end(), host.begin(), host.end());
+ 
+diff --git a/net/socket/socks5_client_socket.h b/net/socket/socks5_client_socket.h
+--- a/net/socket/socks5_client_socket.h
++++ b/net/socket/socks5_client_socket.h
+@@ -170,6 +170,13 @@ class NET_EXPORT_PRIVATE SOCKS5ClientSocket : public StreamSocket {
+ 
+   bool was_ever_used_ = false;
+ 
++  // davidium: the destination host written in the CONNECT request. It is the
++  // long onion name for a *.tor.onion name that has an alias (see
++  // davidium_onion_alias.h), destination_.host() otherwise. Fixed by Connect(),
++  // so the length check and the request use the same name even if the alias
++  // table changes during the handshake.
++  std::string socks_host_;
++
+   // davidium: set if the username/password method must be used.
+   std::optional<DavidiumSocksAuth::Credentials> auth_credentials_;
+   mutable bool credentials_stale_ = false;
+diff --git a/net/socket/socks5_client_socket_unittest.cc b/net/socket/socks5_client_socket_unittest.cc
+--- a/net/socket/socks5_client_socket_unittest.cc
++++ b/net/socket/socks5_client_socket_unittest.cc
+@@ -25,6 +25,7 @@
+ #include "net/log/test_net_log.h"
+ #include "net/log/test_net_log_util.h"
+ #include "net/socket/client_socket_factory.h"
++#include "net/socket/davidium_onion_alias.h"
+ #include "net/socket/socket_test_util.h"
+ #include "net/socket/tcp_client_socket.h"
+ #include "net/test/gtest_util.h"
+@@ -288,6 +289,93 @@ TEST_F(SOCKS5ClientSocketTest, TorOnionServiceReplyCodes) {
+   }
+ }
+ 
++// davidium: a *.tor.onion short name with an alias is replaced by the long
++// onion name in the CONNECT request (Tor Browser: nsSOCKSIOLayer.cpp asks the
++// onion alias service before it writes the destination); a short name without
++// an alias is sent unchanged, and so is any other host.
++TEST_F(SOCKS5ClientSocketTest, TorOnionAlias) {
++  const std::string kLongName =
++      "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
++  ASSERT_TRUE(davidium::IsOnionV3Host(kLongName));
++  ASSERT_EQ(1u, davidium::SetOnionAliases({{"short.tor.onion", kLongName}}));
++
++  struct {
++    std::string_view host;
++    std::string_view sent;
++  } kCases[] = {
++      {"short.tor.onion", kLongName},
++      {"SHORT.Tor.Onion", kLongName},
++      // No alias: sent unchanged (Tor answers 0xF6).
++      {"other.tor.onion", "other.tor.onion"},
++      {"example.com", "example.com"},
++      // The long name itself is never touched.
++      {kLongName, kLongName},
++  };
++
++  for (const auto& test_case : kCases) {
++    SCOPED_TRACE(test_case.host);
++    std::string request = {0x05, 0x01, 0x00, 0x03};
++    request.push_back(static_cast<char>(test_case.sent.size()));
++    request.append(test_case.sent);
++    request.append(base::as_string_view(base::byte_span_from_ref(kNwPort)));
++
++    MockWrite data_writes[] = {MockWrite(ASYNC, kSOCKS5GreetRequest),
++                               MockWrite(ASYNC, request)};
++    MockRead data_reads[] = {MockRead(ASYNC, kSOCKS5GreetResponse),
++                             MockRead(ASYNC, kSOCKS5OkResponse)};
++
++    user_sock_ =
++        BuildMockSocket(data_reads, data_writes, test_case.host, 80, nullptr);
++    int rv = user_sock_->Connect(callback_.callback());
++    EXPECT_THAT(rv, IsError(ERR_IO_PENDING));
++    EXPECT_THAT(callback_.WaitForResult(), IsOk());
++    EXPECT_TRUE(user_sock_->IsConnected());
++  }
++
++  davidium::SetOnionAliases({});
++}
++
++// davidium: the 255 byte limit applies to the name that is sent, not the name
++// of the URL.
++TEST_F(SOCKS5ClientSocketTest, TorOnionAliasLengthCheckUsesSentName) {
++  const std::string kLongName =
++      "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
++  // 256 bytes ending in ".tor.onion": too long to send as is.
++  std::string short_name(256 - 10, 'x');
++  short_name += ".tor.onion";
++  ASSERT_EQ(256u, short_name.size());
++
++  // Without an alias the name is too long.
++  {
++    MockWrite data_writes[] = {MockWrite()};
++    MockRead data_reads[] = {MockRead()};
++    user_sock_ =
++        BuildMockSocket(data_reads, data_writes, short_name, 80, nullptr);
++    EXPECT_THAT(user_sock_->Connect(callback_.callback()),
++                IsError(ERR_SOCKS_CONNECTION_FAILED));
++  }
++
++  // With an alias the 62 byte long name is sent and the handshake goes on.
++  ASSERT_EQ(1u, davidium::SetOnionAliases({{short_name, kLongName}}));
++  {
++    std::string request = {0x05, 0x01, 0x00, 0x03};
++    request.push_back(static_cast<char>(kLongName.size()));
++    request.append(kLongName);
++    request.append(base::as_string_view(base::byte_span_from_ref(kNwPort)));
++    MockWrite data_writes[] = {MockWrite(ASYNC, kSOCKS5GreetRequest),
++                               MockWrite(ASYNC, request)};
++    MockRead data_reads[] = {MockRead(ASYNC, kSOCKS5GreetResponse),
++                             MockRead(ASYNC, kSOCKS5OkResponse)};
++    user_sock_ =
++        BuildMockSocket(data_reads, data_writes, short_name, 80, nullptr);
++    EXPECT_THAT(user_sock_->Connect(callback_.callback()),
++                IsError(ERR_IO_PENDING));
++    EXPECT_THAT(callback_.WaitForResult(), IsOk());
++  }
++
++  davidium::SetOnionAliases({});
++}
++
+ TEST_F(SOCKS5ClientSocketTest, PartialReadWrites) {
+   const std::string_view kHostname = "www.google.com";
+ 
+diff --git a/services/network/BUILD.gn b/services/network/BUILD.gn
+--- a/services/network/BUILD.gn
++++ b/services/network/BUILD.gn
+@@ -41,6 +41,8 @@ component("network_service") {
+     "data_pipe_element_reader.h",
+     "data_remover_util.cc",
+     "data_remover_util.h",
++    "davidium_onion_alias_watch.cc",
++    "davidium_onion_alias_watch.h",
+     "device_bound_session_manager.cc",
+     "device_bound_session_manager.h",
+     "device_bound_session_service_delegate.cc",
+diff --git a/services/network/davidium_onion_alias_watch.cc b/services/network/davidium_onion_alias_watch.cc
+new file mode 100644
+--- /dev/null
++++ b/services/network/davidium_onion_alias_watch.cc
+@@ -0,0 +1,67 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "services/network/davidium_onion_alias_watch.h"
++
++#include <string>
++#include <vector>
++
++#include "base/memory/ref_counted.h"
++#include "base/strings/string_util.h"
++#include "net/base/isolation_info.h"
++#include "net/http/http_response_headers.h"
++#include "net/socket/davidium_onion_alias.h"
++#include "net/url_request/url_request.h"
++
++namespace network {
++
++namespace {
++
++constexpr char kCoopHeader[] = "Cross-Origin-Opener-Policy";
++constexpr char kCoopAllowPopups[] = "same-origin-allow-popups";
++
++bool IsMainFrameNavigation(const net::URLRequest& request) {
++  return request.isolation_info().request_type() ==
++         net::IsolationInfo::RequestType::kMainFrame;
++}
++
++}  // namespace
++
++bool ShouldCancelOnionAliasRequest(const net::URLRequest& request) {
++  return net::davidium::ShouldBlockOnionAliasRequest(
++      request.url(), request.initiator(), IsMainFrameNavigation(request));
++}
++
++void MaybeAddOnionAliasCoop(
++    const net::URLRequest& request,
++    const net::HttpResponseHeaders* original_response_headers,
++    scoped_refptr<net::HttpResponseHeaders>* override_response_headers) {
++  const net::HttpResponseHeaders* headers =
++      override_response_headers->get() ? override_response_headers->get()
++                                       : original_response_headers;
++  if (!headers) {
++    return;
++  }
++  // Whole header lines: EnumerateHeader() would split a value at commas.
++  std::vector<std::string> coop_values;
++  size_t iter = 0;
++  std::string name;
++  std::string value;
++  while (headers->EnumerateHeaderLines(&iter, &name, &value)) {
++    if (base::EqualsCaseInsensitiveASCII(name, kCoopHeader)) {
++      coop_values.push_back(value);
++    }
++  }
++  if (!net::davidium::ShouldAddOnionAliasCoop(
++          request.url(), request.initiator(), IsMainFrameNavigation(request),
++          coop_values)) {
++    return;
++  }
++  auto copy =
++      base::MakeRefCounted<net::HttpResponseHeaders>(headers->raw_headers());
++  copy->SetHeader(kCoopHeader, kCoopAllowPopups);
++  *override_response_headers = std::move(copy);
++}
++
++}  // namespace network
+diff --git a/services/network/davidium_onion_alias_watch.h b/services/network/davidium_onion_alias_watch.h
+new file mode 100644
+--- /dev/null
++++ b/services/network/davidium_onion_alias_watch.h
+@@ -0,0 +1,58 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef SERVICES_NETWORK_DAVIDIUM_ONION_ALIAS_WATCH_H_
++#define SERVICES_NETWORK_DAVIDIUM_ONION_ALIAS_WATCH_H_
++
++#include "base/memory/scoped_refptr.h"
++
++namespace net {
++class HttpResponseHeaders;
++class URLRequest;
++}  // namespace net
++
++namespace network {
++
++// Tor Browser's TorRequestWatch (browser/components/onionservices/
++// TorRequestWatch.sys.mjs, tag tor-browser-153.9.0esr-16.0-1, MPL-2.0; this is
++// davidium's own code). The rules are in net/socket/davidium_onion_alias.h;
++// this file reads them off a URLRequest:
++//
++//  * A top-level navigation is a request whose isolation info has request type
++//    kMainFrame (it stays kMainFrame across redirects). Tor Browser's
++//    "channel.documentURL is empty" is the same test.
++//  * The document that makes a request is URLRequest::initiator(): the origin
++//    of the document or worker that a renderer started the request from. For a
++//    subresource it is the document the resource loads into, as Tor Browser's
++//    documentURL is. For a subframe navigation it is the frame that started
++//    the navigation, which is the parent for <iframe src> (Tor Browser uses
++//    the parent document). The isolation info's frame origin is not used: for
++//    a subframe navigation it is the origin of the URL itself. A request made
++//    by the browser (a typed URL, a request of a component) has no initiator
++//    and is left alone, as in Tor Browser, whose shouldBlind() needs a source
++//    URL.
++//  * WebSocket handshakes and requests of extensions go through the same
++//    network delegate with their initiator (the page's or the extension's
++//    origin), so a cross-origin one is cancelled like any other.
++
++// True if |request| must be cancelled before it starts (Tor Browser's
++// onRequest). Runs for the first request and again for every redirect hop,
++// because URLRequest::Redirect() restarts through URLRequest::Start().
++bool ShouldCancelOnionAliasRequest(const net::URLRequest& request);
++
++// Tor Browser's onResponse: if the response of |request| needs
++// "Cross-Origin-Opener-Policy: same-origin-allow-popups", puts a copy of the
++// headers with that header in |*override_response_headers|. The headers looked
++// at are |*override_response_headers| if set, else |original_response_headers|.
++// Does nothing otherwise. It is called for every response of
++// URLRequestHttpJob, including ones served from the HTTP cache, which still
++// go through NetworkDelegate::NotifyHeadersReceived().
++void MaybeAddOnionAliasCoop(
++    const net::URLRequest& request,
++    const net::HttpResponseHeaders* original_response_headers,
++    scoped_refptr<net::HttpResponseHeaders>* override_response_headers);
++
++}  // namespace network
++
++#endif  // SERVICES_NETWORK_DAVIDIUM_ONION_ALIAS_WATCH_H_
+diff --git a/services/network/network_service.cc b/services/network/network_service.cc
+--- a/services/network/network_service.cc
++++ b/services/network/network_service.cc
+@@ -82,6 +82,7 @@
+ #include "net/net_buildflags.h"
+ #include "net/nqe/network_quality_estimator.h"
+ #include "net/socket/client_socket_pool_manager.h"
++#include "net/socket/davidium_onion_alias.h"
+ #include "net/ssl/ssl_key_logger_impl.h"
+ #include "net/url_request/url_request_context.h"
+ #include "services/network/dns_config_change_manager.h"
+@@ -1086,6 +1087,13 @@ void NetworkService::SetExplicitlyAllowedPorts(
+   net::SetExplicitlyAllowedPorts(ports);
+ }
+ 
++void NetworkService::SetDavidiumOnionAliases(
++    const base::flat_map<std::string, std::string>& aliases) {
++  net::davidium::SetOnionAliases(
++      std::vector<std::pair<std::string, std::string>>(aliases.begin(),
++                                                       aliases.end()));
++}
++
+ #if BUILDFLAG(IS_LINUX)
+ void NetworkService::SetGssapiLibraryLoadObserver(
+     mojo::PendingRemote<mojom::GssapiLibraryLoadObserver>
+diff --git a/services/network/network_service.h b/services/network/network_service.h
+--- a/services/network/network_service.h
++++ b/services/network/network_service.h
+@@ -246,6 +246,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkService
+       mojo::PendingReceiver<mojom::NetworkServiceTest> receiver) override;
+ 
+   void SetExplicitlyAllowedPorts(const std::vector<uint16_t>& ports) override;
++  void SetDavidiumOnionAliases(
++      const base::flat_map<std::string, std::string>& aliases) override;
+ #if BUILDFLAG(IS_LINUX)
+   void SetGssapiLibraryLoadObserver(
+       mojo::PendingRemote<mojom::GssapiLibraryLoadObserver>
+diff --git a/services/network/network_service_network_delegate.cc b/services/network/network_service_network_delegate.cc
+--- a/services/network/network_service_network_delegate.cc
++++ b/services/network/network_service_network_delegate.cc
+@@ -27,6 +27,7 @@
+ #include "net/url_request/url_request.h"
+ #include "services/network/cookie_manager.h"
+ #include "services/network/cookie_settings.h"
++#include "services/network/davidium_onion_alias_watch.h"
+ #include "services/network/network_context.h"
+ #include "services/network/network_service.h"
+ #include "services/network/network_service_proxy_delegate.h"
+@@ -96,6 +97,19 @@ int NetworkServiceNetworkDelegate::OnBeforeURLRequest(
+     GURL* new_url) {
+   DCHECK(request);
+ 
++  // davidium: Tor Browser's TorRequestWatch (onRequest), see
++  // davidium_onion_alias_watch.h. This runs for the first request and for
++  // every redirect hop (URLRequest::Redirect() calls Start() again), as Tor
++  // Browser's http-on-modify-request does for each channel. ERR_ABORTED is
++  // Chromium's silent cancellation, the counterpart of Tor Browser's
++  // NS_ERROR_ABORT: a blocked subresource or WebSocket just fails, and a
++  // blocked subframe navigation leaves the frame as it was. Unlike
++  // ERR_BLOCKED_BY_CLIENT it does not put an error page in the frame (not
++  // observed here; this follows how the navigation code treats ERR_ABORTED).
++  if (ShouldCancelOnionAliasRequest(*request)) {
++    return net::ERR_ABORTED;
++  }
++
+   auto* const loader = URLLoader::ForRequest(*request);
+   const GURL* effective_url = nullptr;
+   if (loader && loader->new_redirect_url()) {
+@@ -145,11 +159,28 @@ int NetworkServiceNetworkDelegate::OnHeadersReceived(
+   auto chain = base::MakeRefCounted<PendingCallbackChain>(std::move(callback));
+   URLLoader* url_loader = URLLoader::ForRequest(*request);
+ 
++  bool headers_pending = false;
+   if (url_loader) {
+-    chain->AddResult(url_loader->OnHeadersReceived(
++    const int result = url_loader->OnHeadersReceived(
+         chain->CreateCallback(), original_response_headers,
+         override_response_headers, endpoint, preserve_fragment_on_redirect_url,
+-        ssl_info));
++        ssl_info);
++    // A header client (the extension web request proxy) answers later and
++    // replaces the headers; URLLoader::OnHeadersReceivedComplete() then does
++    // the step below on the headers it returns.
++    headers_pending = result == net::ERR_IO_PENDING;
++    chain->AddResult(result);
++  }
++
++  // davidium: Tor Browser's TorRequestWatch (onResponse). The override is
++  // what URLRequestHttpJob::GetResponseHeaders() returns afterwards and what
++  // URLLoader parses (parsed_headers, so the Cross-Origin-Opener-Policy) and
++  // sends to the renderer. This runs for responses served from the HTTP cache
++  // too: the cache is inside the HttpTransaction, and the job calls
++  // NotifyHeadersReceived() for every response it gets.
++  if (!headers_pending) {
++    MaybeAddOnionAliasCoop(*request, original_response_headers,
++                           override_response_headers);
+   }
+ 
+ #if BUILDFLAG(ENABLE_WEBSOCKETS)
+diff --git a/services/network/public/mojom/network_service.mojom b/services/network/public/mojom/network_service.mojom
+--- a/services/network/public/mojom/network_service.mojom
++++ b/services/network/public/mojom/network_service.mojom
+@@ -407,6 +407,13 @@ interface NetworkService {
+   // be restricted.
+   SetExplicitlyAllowedPorts(array<uint16> ports);
+ 
++  // davidium: replaces the table of onion aliases of the process: short
++  // `*.tor.onion` names (keys) and the long v3 onion names (values) that the
++  // SOCKS5 client sends to Tor in their place (Tor Browser's OnionAliasService).
++  // Entries whose key does not end in ".tor.onion" or whose value is not a v3
++  // onion name are dropped. See net/socket/davidium_onion_alias.h.
++  SetDavidiumOnionAliases(map<string, string> aliases);
++
+   // Parses response headers and returns a structured version to the caller.
+   // This call originates from the browser process. Used for navigations when
+   // the URLLoader didn't provide ParsedHeader in the first place. This happens
+diff --git a/services/network/url_loader.cc b/services/network/url_loader.cc
+--- a/services/network/url_loader.cc
++++ b/services/network/url_loader.cc
+@@ -88,6 +88,7 @@
+ #include "net/url_request/url_request_http_transaction_factory_override.h"
+ #include "services/network/accept_ch_frame_interceptor.h"
+ #include "services/network/cookie_settings.h"
++#include "services/network/davidium_onion_alias_watch.h"
+ #include "services/network/devtools_durable_msg_writer.h"
+ #include "services/network/file_opener_for_upload.h"
+ #include "services/network/pervasive_resources/shared_resource_checker.h"
+@@ -2435,6 +2436,13 @@ void URLLoader::OnHeadersReceivedComplete(
+         base::MakeRefCounted<net::HttpResponseHeaders>(headers.value());
+   }
+   *out_preserve_fragment_on_redirect_url = preserve_fragment_on_redirect_url;
++  // davidium: Tor Browser's TorRequestWatch (onResponse), after the header
++  // client's changes. NetworkServiceNetworkDelegate::OnHeadersReceived() does
++  // this itself when there is no header client.
++  if (result == net::OK && url_request_->response_headers()) {
++    MaybeAddOnionAliasCoop(*url_request_, url_request_->response_headers(),
++                           out_headers);
++  }
+   std::move(callback).Run(result);
+ }
+ 
+diff --git a/tools/traffic_annotation/summary/annotations.xml b/tools/traffic_annotation/summary/annotations.xml
+--- a/tools/traffic_annotation/summary/annotations.xml
++++ b/tools/traffic_annotation/summary/annotations.xml
+@@ -557,4 +557,5 @@ Refer to README.md for content description and update process.
+  <item id="actor_file_upload_tool" added_in_milestone="159" content_hash_code="07969238" os_list="linux,windows,android,chromeos" file_path="chrome/browser/actor/tools/file_upload_tool.cc" />
+  <item id="context_hub_memory_bank_image_fetch" added_in_milestone="157" content_hash_code="00b233f1" os_list="linux,windows,android,chromeos" file_path="chrome/browser/context_hub/context_hub_service.cc" />
+  <item id="davidium_moat" added_in_milestone="158" content_hash_code="0448820e" os_list="linux" file_path="chrome/browser/davidium/moat_client.cc" />
++ <item id="davidium_onion_aliases" added_in_milestone="159" content_hash_code="06dff2a3" os_list="linux" file_path="chrome/browser/davidium/onion_alias_store.cc" />
+ </annotations>
+diff --git a/tools/traffic_annotation/summary/grouping.xml b/tools/traffic_annotation/summary/grouping.xml
+--- a/tools/traffic_annotation/summary/grouping.xml
++++ b/tools/traffic_annotation/summary/grouping.xml
+@@ -439,6 +439,7 @@ after discussions on the right group.
+       <annotation id="actor_file_upload_tool"/>
+       <annotation id="context_hub_memory_bank_image_fetch"/>
+       <annotation id="davidium_moat"/>
++      <annotation id="davidium_onion_aliases"/>
+     </sender>
+   </group>
+   <group name="Admin Features">
