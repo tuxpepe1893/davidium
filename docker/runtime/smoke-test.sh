@@ -105,6 +105,24 @@ docker exec "$C" sh -c 'tr "\0" "\n" < /proc/$(pgrep -xo chrome)/environ' | grep
 # 2. A page loaded through the browser comes out of Tor (or, in direct mode, does
 # not). A fresh Tor container needs a couple of minutes to download Tor's first
 # consensus.
+# The image connects by itself unless DAVIDIUM_CONNECT_AUTOMATICALLY is not 1; then Tor waits for
+# Connect (like Tor Browser), so this clicks it (the MCP tool), as an agent would.
+if [ "$MODE" = tor ] && [ "$(docker exec "$C" printenv DAVIDIUM_CONNECT_AUTOMATICALLY 2>/dev/null || echo 1)" != 1 ]; then
+  echo "NOTE  DAVIDIUM_CONNECT_AUTOMATICALLY is not 1: Tor waits for Connect, so davidium_connect is called"
+  tor_args | grep -q DisableNetwork && ok "Tor was started with its network disabled" || bad "Tor was started without DisableNetwork 1 although it should wait for Connect"
+  # Tor closes its SOCKS listener while its network is disabled (tor man page, DisableNetwork) and
+  # opens it again when Connect sends SETCONF DisableNetwork=0.
+  socks_port=$(tor_args | sed -n 's/.*--SocksPort [^ :]*:\([0-9][0-9]*\).*/\1/p')
+  socks_listening() { docker exec "$C" sh -c "netstat -tln 2>/dev/null | grep -q ':$socks_port '"; }
+  if [ -n "$socks_port" ]; then
+    socks_listening && bad "Tor listens on its SOCKS port $socks_port before Connect" || ok "Tor's SOCKS port $socks_port is closed before Connect"
+  fi
+  call davidium_connect '{}' | grep -q '^ERROR' && bad "davidium_connect failed" || ok "davidium_connect enabled Tor's network"
+  if [ -n "$socks_port" ]; then
+    sleep 5
+    socks_listening && ok "Tor listens on its SOCKS port $socks_port after Connect" || bad "Tor does not listen on its SOCKS port $socks_port after Connect"
+  fi
+fi
 [ "$MODE" = tor ] && wait_tor
 tab=$(call browser_new_tab '{"url":"https://check.torproject.org/api/ip","timeout":120}' | python3 -c "import sys,json;print(json.loads(sys.stdin.read())['tab_id'])")
 text=$(call browser_get_text "{\"tab_id\":\"$tab\"}")

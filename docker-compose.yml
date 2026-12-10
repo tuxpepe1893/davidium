@@ -88,6 +88,11 @@ services:
       DAVIDIUM_TOR: ${DAVIDIUM_TOR:-1}
       # Direct mode only: comma-separated host names the browser may resolve (empty: no limit).
       DAVIDIUM_ALLOW_HOSTS: ${DAVIDIUM_ALLOW_HOSTS:-}
+      # The image connects to Tor by itself (--davidium-connect-automatically), because it is
+      # driven remotely (noVNC, MCP) and could not be started by a click. Tor Browser waits for
+      # a click on Connect; set DAVIDIUM_CONNECT_AUTOMATICALLY=0 to get that here. Only exactly
+      # 1 connects by itself. No effect in direct mode.
+      DAVIDIUM_CONNECT_AUTOMATICALLY: ${DAVIDIUM_CONNECT_AUTOMATICALLY:-1}
       DAVIDIUM_RESOLUTION: ${DAVIDIUM_RESOLUTION:-1920x1080}
       DAVIDIUM_VNC_PASSWORD: ${DAVIDIUM_VNC_PASSWORD:-}
       # The Chromium sandbox is ON. Set DAVIDIUM_SANDBOX=0 ONLY to opt out of it on purpose

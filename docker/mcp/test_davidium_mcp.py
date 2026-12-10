@@ -111,6 +111,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertNotIn('browser_click', names)
         self.assertNotIn('browser_evaluate', names)
         self.assertNotIn('davidium_new_identity', names)
+        self.assertNotIn('davidium_connect', names)
         response = server.handle(request('tools/call', {'name': 'browser_click', 'arguments': {}}))
         self.assertEqual(-32602, response['error']['code'])
 
@@ -300,9 +301,10 @@ class NetworkModeTest(unittest.TestCase):
     def test_direct_refuses_tor_tools_without_touching_the_browser(self):
         cdp = RecordingCdp()
         server = mcp.McpServer(mcp.Tools(cdp, direct=True))
-        for name, arguments in (('davidium_new_identity', {}), ('davidium_set_exit_country', {
-                'mode': 'us'
-        })):
+        for name, arguments in (('davidium_new_identity', {}), ('davidium_connect', {}),
+                                ('davidium_set_exit_country', {
+                                    'mode': 'us'
+                                })):
             result = call_tool(server, name, arguments)
             self.assertTrue(result['isError'], name)
             self.assertIn('direct (no-Tor) mode', result['content'][0]['text'])
@@ -314,8 +316,10 @@ class NetworkModeTest(unittest.TestCase):
         tools._settings_call = sent.append # pylint: disable=protected-access
         server = mcp.McpServer(tools)
         self.assertNotIn('isError', call_tool(server, 'davidium_new_identity', {}))
+        self.assertNotIn('isError', call_tool(server, 'davidium_connect', {}))
         self.assertNotIn('isError', call_tool(server, 'davidium_set_exit_country', {'mode': 'us'}))
-        self.assertEqual(2, len(sent))
+        self.assertEqual(3, len(sent))
+        self.assertIn('davidiumConnect', sent[1])
 
     def test_exit_country_accepts_only_random_or_a_country(self):
         tools = mcp.Tools(RecordingCdp())
@@ -904,11 +908,13 @@ class LauncherTest(unittest.TestCase):
         self.text(self.tool(process, 'davidium_set_security_level', level='safer'))
         self.text(self.tool(process, 'davidium_set_exit_country', mode='de'))
         self.text(self.tool(process, 'davidium_new_identity'))
+        self.text(self.tool(process, 'davidium_connect'))
         sent = [e for e in read_log(self.log) if e['event'] == 'chrome_send']
         self.assertEqual([
             "chrome.send('davidiumSetSecurityLevel', [1]); true",
             "chrome.send('davidiumSetExitMode', [\"de\"]); true",
-            "chrome.send('davidiumNewCircuit'); true"
+            "chrome.send('davidiumNewCircuit'); true",
+            "chrome.send('davidiumConnect'); true"
         ], [e['expression'] for e in sent])
         self.assertEqual({'chrome://settings/system'}, {e['url'] for e in sent})
         self.assertEqual([], json.loads(self.text(self.tool(process, 'browser_list_tabs'))))

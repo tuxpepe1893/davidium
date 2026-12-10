@@ -1,0 +1,440 @@
+# No Incognito windows, as with Tor Browser's permanent private browsing (browser.privatebrowsing.autostart): the profile preference incognito.mode_availability defaults to disabled, and the IncognitoModeAvailability policy can still override it. The test harness (TestingBrowserProcess, InProcessBrowserTest) gives upstream tests the upstream default.
+diff --git a/chrome/browser/prefs/incognito_mode_prefs.cc b/chrome/browser/prefs/incognito_mode_prefs.cc
+--- a/chrome/browser/prefs/incognito_mode_prefs.cc
++++ b/chrome/browser/prefs/incognito_mode_prefs.cc
+@@ -33,6 +33,37 @@ using policy::IncognitoModeAvailability;
+ const IncognitoModeAvailability IncognitoModePrefs::kDefaultAvailability =
+     policy::IncognitoModeAvailability::kEnabled;
+ 
++// static
++const IncognitoModeAvailability
++    IncognitoModePrefs::kDavidiumDefaultAvailability =
++        policy::IncognitoModeAvailability::kDisabled;
++
++namespace {
++
++// Set by IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting. Read when a
++// profile registers its prefs, on the UI thread.
++bool g_use_upstream_default_for_testing = false;
++
++}  // namespace
++
++IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting::
++    ScopedUseUpstreamDefaultForTesting(bool use_upstream_default)
++    : previous_(g_use_upstream_default_for_testing) {
++  g_use_upstream_default_for_testing = use_upstream_default;
++}
++
++IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting::
++    ~ScopedUseUpstreamDefaultForTesting() {
++  g_use_upstream_default_for_testing = previous_;
++}
++
++// static
++IncognitoModeAvailability
++IncognitoModePrefs::GetRegisteredDefaultAvailability() {
++  return g_use_upstream_default_for_testing ? kDefaultAvailability
++                                            : kDavidiumDefaultAvailability;
++}
++
+ // static
+ bool IncognitoModePrefs::IntToAvailability(
+     int in_value,
+@@ -63,9 +94,11 @@ void IncognitoModePrefs::SetAvailability(
+ // static
+ void IncognitoModePrefs::RegisterProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
++  // davidium: Incognito is off unless a policy turns it on. See
++  // kDavidiumDefaultAvailability.
+   registry->RegisterIntegerPref(
+       policy::policy_prefs::kIncognitoModeAvailability,
+-      static_cast<int>(kDefaultAvailability));
++      static_cast<int>(GetRegisteredDefaultAvailability()));
+ #if BUILDFLAG(IS_ANDROID)
+   registry->RegisterBooleanPref(prefs::kIncognitoReauthenticationForAndroid,
+                                 false);
+@@ -176,6 +209,11 @@ IncognitoModeAvailability IncognitoModePrefs::GetAvailabilityInternal(
+     int pref_value = pref_service->GetInteger(
+         policy::policy_prefs::kIncognitoModeAvailability);
+     bool valid = IntToAvailability(pref_value, &result);
++    if (!valid) {
++      // davidium: a malformed value must not turn Incognito on, so fall back
++      // to the registered default (kDisabled), not to kDefaultAvailability.
++      result = GetRegisteredDefaultAvailability();
++    }
+     CHECK(valid, base::NotFatalUntil::M163);
+   }
+ 
+diff --git a/chrome/browser/prefs/incognito_mode_prefs.h b/chrome/browser/prefs/incognito_mode_prefs.h
+--- a/chrome/browser/prefs/incognito_mode_prefs.h
++++ b/chrome/browser/prefs/incognito_mode_prefs.h
+@@ -43,8 +43,43 @@ class IncognitoModePrefs {
+     kNumTypes,
+   };
+ 
++  // Chromium's default, and the value an invalid pref value is mapped to.
+   static const policy::IncognitoModeAvailability kDefaultAvailability;
+ 
++  // davidium: the value that RegisterProfilePrefs() registers as the default of
++  // the profile pref `kIncognitoModeAvailability`: kDisabled. Tor Browser
++  // never offers a private window next to its normal ones (every window is
++  // private, browser.privatebrowsing.autostart=true), and the bundled NoScript
++  // and uBlock Origin Lite are not enabled in an Incognito window, so there
++  // would be no NoScript policy in it at the Safer and Safest levels. The
++  // enterprise policy IncognitoModeAvailability (and the older
++  // IncognitoEnabled) still overrides the default.
++  static const policy::IncognitoModeAvailability kDavidiumDefaultAvailability;
++
++  // The default that RegisterProfilePrefs() registers now:
++  // kDavidiumDefaultAvailability, or kDefaultAvailability while a
++  // ScopedUseUpstreamDefaultForTesting is alive.
++  static policy::IncognitoModeAvailability GetRegisteredDefaultAvailability();
++
++  // Tests only. The upstream unit and browser tests are written for a browser
++  // that offers Incognito, so the test harness (TestingBrowserProcess and
++  // InProcessBrowserTest) keeps one of these alive for the whole test, which
++  // makes RegisterProfilePrefs() register kDefaultAvailability again. A test of
++  // davidium's own default creates one with `false`. It only changes the
++  // default of a profile that is created while it is alive.
++  class ScopedUseUpstreamDefaultForTesting {
++   public:
++    explicit ScopedUseUpstreamDefaultForTesting(bool use_upstream_default);
++    ScopedUseUpstreamDefaultForTesting(
++        const ScopedUseUpstreamDefaultForTesting&) = delete;
++    ScopedUseUpstreamDefaultForTesting& operator=(
++        const ScopedUseUpstreamDefaultForTesting&) = delete;
++    ~ScopedUseUpstreamDefaultForTesting();
++
++   private:
++    const bool previous_;
++  };
++
+   IncognitoModePrefs() = delete;
+   IncognitoModePrefs(const IncognitoModePrefs&) = delete;
+   IncognitoModePrefs& operator=(const IncognitoModePrefs&) = delete;
+diff --git a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc b/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
+--- a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
++++ b/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
+@@ -4,10 +4,14 @@
+ 
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ 
++#include <memory>
+ #include <optional>
+ 
++#include "base/command_line.h"
+ #include "base/test/gtest_util.h"
+ #include "base/test/scoped_feature_list.h"
++#include "base/values.h"
++#include "chrome/common/chrome_switches.h"
+ #include "chrome/test/base/testing_profile.h"
+ #include "components/enterprise/isolated_mode/isolated_mode_features.h"
+ #include "components/enterprise/isolated_mode/prefs.h"
+@@ -81,6 +85,120 @@ TEST_F(IncognitoModePrefsTest, IsolatedModeHasHigherPriority) {
+             IncognitoModePrefs::GetAvailability(&profile_));
+ }
+ 
++// davidium: Incognito is off by default, as in Tor Browser (no private window
++// next to the normal ones). TestingBrowserProcess makes the profiles of the
++// other tests register the upstream default, so that they keep testing upstream
++// behaviour; these tests ask for davidium's own default.
++TEST_F(IncognitoModePrefsTest, UnitTestProfilesKeepTheUpstreamDefault) {
++  EXPECT_EQ(IncognitoModePrefs::kDefaultAvailability,
++            IncognitoModePrefs::GetRegisteredDefaultAvailability());
++  EXPECT_EQ(policy::IncognitoModeAvailability::kEnabled,
++            IncognitoModePrefs::GetAvailability(&profile_));
++  EXPECT_TRUE(IncognitoModePrefs::IsIncognitoAllowed(&profile_));
++}
++
++TEST_F(IncognitoModePrefsTest, DavidiumRegistersIncognitoAsDisabled) {
++  EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++            IncognitoModePrefs::kDavidiumDefaultAvailability);
++
++  {
++    IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++        /*use_upstream_default=*/false);
++    EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++              IncognitoModePrefs::GetRegisteredDefaultAvailability());
++
++    sync_preferences::TestingPrefServiceSyncable prefs;
++    IncognitoModePrefs::RegisterProfilePrefs(prefs.registry());
++    EXPECT_EQ(
++        static_cast<int>(policy::IncognitoModeAvailability::kDisabled),
++        prefs.GetInteger(policy::policy_prefs::kIncognitoModeAvailability));
++    EXPECT_TRUE(prefs.FindPreference(
++                         policy::policy_prefs::kIncognitoModeAvailability)
++                    ->IsDefaultValue());
++  }
++
++  // The scope above is over: the harness default is back.
++  sync_preferences::TestingPrefServiceSyncable prefs;
++  IncognitoModePrefs::RegisterProfilePrefs(prefs.registry());
++  EXPECT_EQ(static_cast<int>(policy::IncognitoModeAvailability::kEnabled),
++            prefs.GetInteger(policy::policy_prefs::kIncognitoModeAvailability));
++}
++
++TEST_F(IncognitoModePrefsTest, DavidiumProfileHasNoIncognito) {
++  IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++      /*use_upstream_default=*/false);
++  TestingProfile regular_profile;
++  TestingProfile* incognito_profile =
++      TestingProfile::Builder().BuildIncognito(&regular_profile);
++
++  EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++            IncognitoModePrefs::GetAvailability(&regular_profile));
++  EXPECT_FALSE(IncognitoModePrefs::IsIncognitoAllowed(&regular_profile));
++  EXPECT_EQ(IncognitoModePrefs::IncognitoModeType::kNone,
++            IncognitoModePrefs::GetIncognitoModeType(&regular_profile));
++  EXPECT_FALSE(IncognitoModePrefs::IsIncognitoTypeAllowed(
++      &regular_profile, IncognitoModePrefs::IncognitoModeType::kStandard));
++
++  // Regular windows still open, an Incognito window does not.
++  EXPECT_TRUE(IncognitoModePrefs::CanOpenBrowser(&regular_profile));
++  EXPECT_FALSE(IncognitoModePrefs::CanOpenBrowser(incognito_profile));
++
++  // --incognito does not start in Incognito, nor does it open the later
++  // windows in it.
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  command_line.AppendSwitch(switches::kIncognito);
++  EXPECT_FALSE(IncognitoModePrefs::ShouldLaunchIncognito(command_line,
++                                                         &regular_profile));
++  EXPECT_FALSE(IncognitoModePrefs::ShouldOpenSubsequentBrowsersInIncognito(
++      command_line, &regular_profile));
++}
++
++TEST_F(IncognitoModePrefsTest, PolicyOverridesDavidiumDefault) {
++  IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++      /*use_upstream_default=*/false);
++  TestingProfile profile;
++  ASSERT_FALSE(IncognitoModePrefs::IsIncognitoAllowed(&profile));
++
++  // A mandatory value, which is what the policy IncognitoModeAvailability sets.
++  profile.GetTestingPrefService()->SetManagedPref(
++      policy::policy_prefs::kIncognitoModeAvailability,
++      std::make_unique<base::Value>(
++          static_cast<int>(policy::IncognitoModeAvailability::kEnabled)));
++  EXPECT_EQ(policy::IncognitoModeAvailability::kEnabled,
++            IncognitoModePrefs::GetAvailability(&profile));
++  EXPECT_TRUE(IncognitoModePrefs::IsIncognitoAllowed(&profile));
++
++  profile.GetTestingPrefService()->SetManagedPref(
++      policy::policy_prefs::kIncognitoModeAvailability,
++      std::make_unique<base::Value>(
++          static_cast<int>(policy::IncognitoModeAvailability::kForced)));
++  EXPECT_EQ(policy::IncognitoModeAvailability::kForced,
++            IncognitoModePrefs::GetAvailability(&profile));
++}
++
++// A malformed value must not turn Incognito on: it falls back to the registered
++// default, which is kDisabled for davidium and kEnabled for the upstream tests.
++TEST_F(IncognitoModePrefsTest, InvalidValueFallsBackToTheRegisteredDefault) {
++  {
++    IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++        /*use_upstream_default=*/false);
++    TestingProfile profile;
++    profile.GetTestingPrefService()->SetUserPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(7));
++    EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++              IncognitoModePrefs::GetAvailability(&profile));
++    EXPECT_FALSE(IncognitoModePrefs::IsIncognitoAllowed(&profile));
++  }
++
++  // The harness default (upstream) is back.
++  profile_.GetTestingPrefService()->SetUserPref(
++      policy::policy_prefs::kIncognitoModeAvailability,
++      std::make_unique<base::Value>(7));
++  EXPECT_EQ(policy::IncognitoModeAvailability::kEnabled,
++            IncognitoModePrefs::GetAvailability(&profile_));
++}
++
+ struct TypeTestCase {
+   const char* test_name;
+   enterprise_isolated_mode::IsolatedModeSetting isolated_mode_setting;
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -709,6 +709,56 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerSingleProfileBrowserTest,
+ }
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
++// davidium: no Incognito windows by default, as in Tor Browser (every window is
++// the same mode, and the bundled NoScript runs in all of them). The other tests
++// in this file run with the upstream default (Incognito allowed), which
++// InProcessBrowserTest::SetUp() puts back. This fixture runs with the default
++// that davidium registers for the profile pref kIncognitoModeAvailability.
++class BrowserCommandControllerNoIncognitoBrowserTest
++    : public BrowserCommandControllerBrowserTest {
++ public:
++  bool ShouldRestoreUpstreamIncognitoDefault() const override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerNoIncognitoBrowserTest,
++                       IncognitoCommandsAreOffByDefault) {
++  EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++            IncognitoModePrefs::GetAvailability(browser()->GetProfile()));
++
++  const CommandUpdater* command_updater =
++      chrome::BrowserCommandController::From(browser());
++  EXPECT_FALSE(command_updater->IsCommandEnabled(IDC_NEW_INCOGNITO_WINDOW));
++  // Regular windows still open.
++  EXPECT_TRUE(command_updater->IsCommandEnabled(IDC_NEW_WINDOW));
++
++  actions::ActionItem* const incognito_action =
++      actions::ActionManager::Get().FindAction(
++          kActionNewIncognitoWindow,
++          BrowserActions::From(browser())->root_action_item());
++  ASSERT_TRUE(incognito_action);
++  EXPECT_FALSE(incognito_action->GetEnabled());
++
++  // Ctrl+Shift+N runs this command: nothing happens.
++  EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_NEW_INCOGNITO_WINDOW));
++  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
++}
++
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerNoIncognitoBrowserTest,
++                       CommandsFollowTheAvailabilityPref) {
++  // The command controller observes the preference, so a value that replaces
++  // davidium's default (a policy sets a managed value, which the unit test
++  // IncognitoModePrefsTest.PolicyOverridesDavidiumDefault covers) turns the
++  // command on. This test sets a user value to check the observer.
++  const CommandUpdater* command_updater =
++      chrome::BrowserCommandController::From(browser());
++  ASSERT_FALSE(command_updater->IsCommandEnabled(IDC_NEW_INCOGNITO_WINDOW));
++
++  IncognitoModePrefs::SetAvailability(
++      browser()->GetProfile()->GetPrefs(),
++      policy::IncognitoModeAvailability::kEnabled);
++  EXPECT_TRUE(command_updater->IsCommandEnabled(IDC_NEW_INCOGNITO_WINDOW));
++}
++
+ #if !BUILDFLAG(IS_CHROMEOS)
+ // TODO(crbug.com/549506876): Fix test on MacOS.
+ #if BUILDFLAG(IS_MAC)
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -525,6 +525,13 @@ void InProcessBrowserTest::SetUp() {
+   // Browser tests will create their own g_browser_process later.
+   DCHECK(!g_browser_process);
+ 
++  // davidium: the profiles of this test register the upstream Incognito default
++  // (allowed) unless the test checks davidium's own default. This is before
++  // the browser starts, so before the first profile is created. See
++  // ShouldRestoreUpstreamIncognitoDefault().
++  upstream_incognito_default_.emplace(
++      /*use_upstream_default=*/ShouldRestoreUpstreamIncognitoDefault());
++
+   ui_controls::ResetUIControlsIfEnabled();
+ 
+   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+@@ -713,6 +720,9 @@ void InProcessBrowserTest::TearDown() {
+ #endif
+   BrowserTestBase::TearDown();
+ 
++  // davidium: after the browser, and so its profiles, are gone.
++  upstream_incognito_default_.reset();
++
+   StubResolverConfigReader::SetDnsOverriddenForTesting(false);
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -817,6 +827,10 @@ bool InProcessBrowserTest::ShouldRestoreUpstreamProfilePrefDefaults() const {
+   return true;
+ }
+ 
++bool InProcessBrowserTest::ShouldRestoreUpstreamIncognitoDefault() const {
++  return true;
++}
++
+ Profile* InProcessBrowserTest::GetProfile() const {
+   return browser() ? browser()->GetProfile() : nullptr;
+ }
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -18,6 +18,7 @@
+ #include "base/run_loop.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "components/feature_engagement/test/scoped_iph_feature_list.h"
+ #include "content/public/test/browser_test_base.h"
+@@ -225,6 +226,15 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // overrides this to return false, and then sees the registered defaults.
+   virtual bool ShouldRestoreUpstreamProfilePrefDefaults() const;
+ 
++  // davidium: davidium registers the profile pref kIncognitoModeAvailability as
++  // kDisabled (no Incognito windows, like Tor Browser), but the upstream tests
++  // open Incognito windows (CreateIncognitoBrowser() and many others). By
++  // default SetUp() makes every profile of the test register the upstream
++  // default (Incognito allowed), before the browser creates its first profile.
++  // A test that checks davidium's own default overrides this to return false.
++  // The policy IncognitoModeAvailability still overrides either default.
++  virtual bool ShouldRestoreUpstreamIncognitoDefault() const;
++
+   // Returns the profile. Prefer this method to browser()->GetProfile() for
+   // cross-platform compatibility.
+   Profile* GetProfile() const;
+@@ -478,6 +488,10 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // unless `--disable-omnibox-popup-on-demand-creation` is passed.
+   std::optional<base::AutoReset<bool>> create_popup_webui_on_demand_;
+ 
++  // davidium: see ShouldRestoreUpstreamIncognitoDefault().
++  std::optional<IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting>
++      upstream_incognito_default_;
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS does not create a browser by default when the full restore feature
+   // is enabled. However almost all existing browser tests assume a browser is
+diff --git a/chrome/test/base/testing_browser_process.cc b/chrome/test/base/testing_browser_process.cc
+--- a/chrome/test/base/testing_browser_process.cc
++++ b/chrome/test/base/testing_browser_process.cc
+@@ -206,6 +206,15 @@ TestingBrowserProcess::TestingBrowserProcess()
+       base::Value(
+           static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled)));
+ 
++  // davidium: davidium registers the profile pref
++  // kIncognitoModeAvailability as kDisabled (no Incognito windows, like Tor
++  // Browser). The upstream unit tests build a TestingProfile and expect
++  // Incognito to be allowed, so the profiles of these tests register the
++  // upstream default. A test of davidium's own default creates a
++  // IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting(false) before it
++  // builds its profile.
++  upstream_incognito_default_.emplace(/*use_upstream_default=*/true);
++
+   // Observe TaskEnvironment to get a chance to teardown components before
+   // ThreadPool is destroyed.
+   // In production, BrowserProcess is destroyed while ThreadPool is still
+diff --git a/chrome/test/base/testing_browser_process.h b/chrome/test/base/testing_browser_process.h
+--- a/chrome/test/base/testing_browser_process.h
++++ b/chrome/test/base/testing_browser_process.h
+@@ -13,6 +13,7 @@
+ #include <stdint.h>
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ 
+ #include "base/callback_list.h"
+@@ -22,6 +23,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/browser_process_platform_part.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/common/buildflags.h"
+ #include "components/signin/core/browser/active_primary_accounts_metrics_recorder.h"
+ #include "extensions/buildflags/buildflags.h"
+@@ -408,6 +410,12 @@ class TestingBrowserProcess
+ 
+   std::unique_ptr<StatusTray> status_tray_;
+   std::unique_ptr<os_crypt_async::OSCryptAsync> os_crypt_async_;
++
++  // davidium: the profiles of the unit tests register the upstream default of
++  // the Incognito availability pref (Incognito allowed), not davidium's
++  // (disabled). See IncognitoModePrefs::kDavidiumDefaultAvailability.
++  std::optional<IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting>
++      upstream_incognito_default_;
+ };
+ 
+ // RAII (resource acquisition is initialization) for TestingBrowserProcess.

@@ -15,6 +15,19 @@
 #                           only exactly "0" turns it on, anything else (or
 #                           nothing) keeps Tor. Meant for automation against
 #                           sites that block Tor exits.
+#   DAVIDIUM_CONNECT_AUTOMATICALLY
+#                           1 (the default in this image) makes Tor connect when the browser
+#                           starts, by passing --davidium-connect-automatically. Tor Browser
+#                           and a desktop davidium start Tor with its network disabled and
+#                           wait for a click on "Connect" (about:torconnect there, the home
+#                           page here), unless "Always connect automatically" is on. This
+#                           image is driven remotely (noVNC, MCP), so waiting for a click
+#                           would leave it unusable until someone clicks: it differs from
+#                           Tor Browser here on purpose. Any value other than exactly 1 (0,
+#                           say) restores Tor Browser's behaviour: Tor waits, nothing
+#                           reaches the network, and page loads go to the home page until
+#                           Connect is clicked (or the MCP tool davidium_connect is called).
+#                           It has no effect in direct mode (DAVIDIUM_TOR=0).
 #   DAVIDIUM_RESOLUTION     Display size, default 1920x1080. The first window is not
 #                           maximized: it gets Tor Browser's new-window size (content
 #                           area up to 1400x900) if the display is large enough, and
@@ -101,6 +114,15 @@ if [ "$direct" = 1 ]; then
   echo "davidium: DIRECT MODE (DAVIDIUM_TOR=0): Tor is NOT started and traffic does NOT go through Tor"
 fi
 
+# Connect by itself, as the image is driven remotely. Only the exact value 1 does; the browser
+# ignores the switch in direct mode, which starts no Tor.
+connect=()
+if [ "${DAVIDIUM_CONNECT_AUTOMATICALLY:-1}" = 1 ]; then
+  connect=(--davidium-connect-automatically)
+elif [ "$direct" = 0 ]; then
+  echo "davidium: Tor waits for Connect (DAVIDIUM_CONNECT_AUTOMATICALLY is not 1): nothing reaches the network until it is clicked" >&2
+fi
+
 # The sandbox is the default. Only the exact value 0 turns it off.
 sandbox=()
 if [ "${DAVIDIUM_SANDBOX:-1}" = 0 ]; then
@@ -137,6 +159,7 @@ websockify --web /usr/share/novnc 6080 localhost:5900 &
 
 browser_args=(
   "${sandbox[@]}"
+  "${connect[@]}"
   --user-data-dir="$PROFILE"
   --no-first-run --no-default-browser-check
   --ozone-platform=x11

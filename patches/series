@@ -196,3 +196,5 @@ davidium/tor-browser-parity-13-new-identity-profiles.patch
 davidium/tor-browser-parity-14-letterboxing-ui.patch
 davidium/tor-browser-parity-15-onion-aliases.patch
 davidium/tor-browser-parity-16-new-identity-confirm.patch
+davidium/tor-browser-parity-17-no-incognito.patch
+davidium/tor-browser-parity-18-tor-connect.patch

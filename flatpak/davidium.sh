@@ -18,6 +18,11 @@
 #       With the stdio transport an agent starts it as
 #           flatpak run io.github.tuxpepe1893.Davidium --mcp --transport stdio
 #
+# Like Tor Browser, the browser starts Tor with its network disabled and waits for a click on
+# "Connect" on its home page (or "Always connect automatically" being on). Nothing here changes
+# that: this script passes no --davidium-connect-automatically, unlike the Docker image, which
+# is driven remotely. Under --mcp, the MCP tool davidium_connect is the click.
+#
 # Tor is always used. The browser's explicit direct mode (--davidium-no-tor, or
 # DAVIDIUM_TOR=0 in the environment, e.g. flatpak run --env=DAVIDIUM_TOR=0 ...) is
 # the browser's own opt-in; this script never turns it on.

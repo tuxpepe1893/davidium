@@ -895,6 +895,55 @@ bundled components is added by patches/davidium/credits.patch
        its two strings (IDS_SETTINGS_DAVIDIUM_NEW_IDENTITY_CONFIRM_LABEL and
        _DESC), are davidium's own code and text, written after
        browser/components/newidentity/content/newidentity.js, onCommand().
+    s. The Connect stage and the Tor log (tor_connect.{h,cc}, tor_log.{h,cc},
+       connect_redirect_throttle.{h,cc}, TorService, the Connect view of the
+       home page and the Tor log dialog of chrome://settings/system). The
+       code is davidium's own re-implementation (BSD-3-Clause), written after
+       toolkit/modules/TorConnect.sys.mjs (the Start stage, the quickstart
+       rule, prompt_at_startup, the reset when the bridge settings change),
+       toolkit/components/tor-launcher/TorProcess.sys.mjs and
+       TorProvider.sys.mjs (DisableNetwork 1 at launch; connect() and
+       stopBootstrap(), SETCONF DisableNetwork), TorControlPort.sys.mjs
+       (the NOTICE, WARN and ERR events), TorLauncherUtil.sys.mjs (log()),
+       TorProviderBuilder.sys.mjs (the list of the log entries and its
+       limit), browser/components/torconnect/TorConnectParent.sys.mjs
+       (getRedirectURL() and the "torconnect:redirect" message),
+       browser/components/torconnect/content/aboutTorConnect.js (showStart())
+       and browser/components/torpreferences/content/torLogDialog.js (the
+       rows of the dialog, the text that Copy puts on the clipboard, the
+       time the button says "Copied!"). No code of them is copied. What is
+       taken are names, defaults and facts (MPL-2.0, Copyright the Tor
+       Project, Inc., and Mozilla contributors, at tag
+       tor-browser-153.9.0esr-16.0-1): the preference names and defaults
+       torbrowser.settings.quickstart.enabled (false) and
+       extensions.torlauncher.prompt_at_startup (true), the limit of 1000 log
+       entries (extensions.torlauncher.max_tor_log_entries), the three event
+       names that make the log, the timestamp format ("2026-12-10
+       12:00:00.123 UTC") and the 1200 ms of the "Copied!" button, the query
+       parameter name "redirect", and the Tor option and command
+       "DisableNetwork". English strings, MPL-2.0, with "Tor Browser"
+       replaced by the product name where it occurs, compared with the files
+       of the branch on 2026-12-10:
+        - chrome/app/davidium_home_strings.grdp:
+          IDS_DAVIDIUM_HOME_CONNECT_HEADING (torConnect.torConnect of
+          torConnect.properties, also tor-connect-page-title of
+          tor-browser.ftl), _CONNECT_BUTTON (torConnectButton), _CONNECT_TRY_
+          AGAIN (tryAgain), _CONNECT_CONFIGURE (torConfigure),
+          _CONNECT_DESCRIPTION (settings.torPreferencesDescription of
+          TorStrings.sys.mjs, the same sentence as
+          tor-connection-internet-status-group of tor-browser.ftl) and
+          _QUICKSTART_LABEL (settings.quickstartCheckbox of TorStrings.sys.mjs,
+          tor-connection-quickstart-checkbox of tor-browser.ftl).
+        - chrome/app/settings_strings.grdp: IDS_SETTINGS_DAVIDIUM_CONNECT_
+          BUTTON (torConnectButton), _QUICKSTART_LABEL (as above),
+          _VIEW_LOG_BUTTON (tor-view-log-button2 of tor-browser.ftl),
+          _LOG_TITLE (tor-log-dialog-title), _LOG_COPY
+          (tor-log-dialog-copy-button) and _LOG_COPIED
+          (tor-log-dialog-copy-button-copied). Of _TOR_WAITING only the words
+          "Not connected" are Tor Browser's (torConnect.titlebarStatusNot
+          Connected). _QUICKSTART_DESC, _LOG_EMPTY and _LOG_NOTE are
+          davidium's own. The desc attribute of each Tor Browser message names
+          its source and the license, and a comment above the block says so.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote
