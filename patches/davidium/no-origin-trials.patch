@@ -1,0 +1,465 @@
+# Turn Chromium's origin trials off. Tor Browser accepts no Chromium token (Firefox has only a few Mozilla trials of its own), and a token could turn a feature that davidium hides back on (XSLT, CpuPerformance, CrashReportingStorageAPI) or opt a page out of a deprecation (DeprecateUnloadOptOut, LocalNetworkAccessForWebRTCOptOut, DisableDifferentOriginSubframeDialogSuppression and others). The browser and every renderer get --davidium-no-origin-trials (chrome/browser/davidium/fingerprinting.cc), and OriginTrialPolicyImpl::IsOriginTrialsSupported() is then false, so TrialTokenValidator refuses every token. Features that are on by default keep their flag. Upstream browser tests keep upstream's trials. fingerprinting.cc gets its own source_set so davidium_unittests can test the switches.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1014,8 +1014,6 @@
+     "davidium/connection_assist_controller.h",
+     "davidium/davidium.cc",
+     "davidium/davidium.h",
+-    "davidium/fingerprinting.cc",
+-    "davidium/fingerprinting.h",
+     "davidium/moat_client.cc",
+     "davidium/moat_client.h",
+     "davidium/moat_pt.cc",
+@@ -1078,6 +1076,7 @@
+     "//chrome/browser/davidium:connection_assist_regions",
+     "//chrome/browser/davidium:crypto_address_matcher",
+     "//chrome/browser/davidium:exit_country",
++    "//chrome/browser/davidium:fingerprinting",
+     "//chrome/browser/davidium:moat_json",
+     "//chrome/browser/davidium:moat_pt_parse",
+     "//chrome/browser/davidium:new_identity_confirm",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -13,6 +13,24 @@
+   ]
+ }
+ 
++# Browser-wide fingerprinting switches (the hidden Blink features, and
++# --davidium-no-origin-trials, which turns origin trials off) and the service
++# worker scope rule. Plain C++ on base, url and the light
++# components/embedder_support switches target, so the switches can be tested
++# without building the browser.
++source_set("fingerprinting") {
++  sources = [
++    "fingerprinting.cc",
++    "fingerprinting.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    ":tor_connection_config",
++    "//components/embedder_support",
++    "//url",
++  ]
++}
++
+ # How Tor connects to the network (bridges, an upstream proxy, a firewall):
+ # validation of the settings and the torrc options they become. Plain C++ with
+ # no dependencies at all, so it can be tested without building the browser.
+@@ -307,6 +325,7 @@
+     "connection_assist_unittest.cc",
+     "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
++    "fingerprinting_unittest.cc",
+     "incognito_rules_unittest.cc",
+     "moat_json_unittest.cc",
+     "moat_pt_parse_unittest.cc",
+@@ -335,6 +354,7 @@
+     ":connection_assist_regions",
+     ":crypto_address_matcher",
+     ":exit_country",
++    ":fingerprinting",
+     ":incognito_rules",
+     ":moat_json",
+     ":moat_pt_parse",
+@@ -353,7 +373,9 @@
+     ":tor_control_parse",
+     ":tor_log",
+     ":tor_pt_config",
++    "//base",
+     "//base:i18n",
++    "//components/embedder_support",
+     "//components/prefs",
+     "//components/regional_capabilities:davidium_search_engines",
+     "//crypto",
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -10,6 +10,7 @@
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
++#include "components/embedder_support/switches.h"
+ #include "url/gurl.h"
+ 
+ namespace davidium {
+@@ -60,11 +61,12 @@
+ //     documents (XSLTProcessor::IsXSLTEnabled). The XML viewer
+ //     (core/xml/DocumentXMLTreeViewer.js) is plain JavaScript and no chrome://
+ //     or extension page ships XSLT, so nothing else needs it.
+-//     Known gap: XSLT has a deprecation origin trial, so a page with a valid
+-//     token can still turn it on for itself. Not blocked: disabling every
+-//     origin-trial feature would also switch off stable features that carry
+-//     a trial name. CpuPerformance and CrashReportingStorageAPI have a trial
+-//     too, with the same gap.
++//     XSLT has a deprecation origin trial, so without more a page with a valid
++//     token could turn it on for itself. It cannot: davidium turns origin
++//     trials off (--davidium-no-origin-trials, see
++//     AppendFingerprintingSwitches()). CpuPerformance and
++//     CrashReportingStorageAPI have a trial too, closed the same way
++//     (DigitalGoods' trial, DigitalGoodsV2, is for Android and Chrome OS only).
+ //   File System Access pickers (FileSystemAccessLocal):
+ //     window.showOpenFilePicker, showSaveFilePicker and showDirectoryPicker,
+ //     and DataTransferItem.getAsFileSystemHandle. Firefox has none of them.
+@@ -93,7 +95,8 @@
+ //     cleared profile). Nothing davidium ships calls them (DevTools'
+ //     BuiltInAi.ts catches the failure when LanguageModel is missing).
+ //     The Writer, Rewriter and Proofreader APIs are experimental (origin trial
+-//     only), so a page does not get them by default.
++//     only), so a page does not get them by default, and with origin trials
++//     off it cannot ask for them either.
+ //   Not hidden here, because the API is the same for every davidium user and
+ //     reaches nothing, or Tor Browser has it too (Picture-in-Picture,
+ //     Encrypted Media Extensions): see "Fingerprinting" in docs/design.md.
+@@ -141,6 +144,36 @@
+   if (!g_use_upstream_blink_features_for_testing) {
+     AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
+                                  kDisabledBlinkFeatures);
++    // Chromium's origin trials off. Tor Browser accepts no Chromium token
++    // (Firefox's own mechanism, dom.origin-trials.enabled, has only a few
++    // Mozilla trials signed with Mozilla's key), and a token here could turn a
++    // feature that davidium hides back on, or opt a page out of a deprecation.
++    // With
++    // --davidium-no-origin-trials in the process,
++    // embedder_support::OriginTrialPolicyImpl::IsOriginTrialsSupported()
++    // (components/embedder_support/origin_trials/origin_trial_policy_impl.cc)
++    // is false and blink::TrialTokenValidator (third_party/blink/common/
++    // origin_trials/trial_token_validator.cc) refuses every token
++    // (kNotSupported): ValidateToken(), the revalidation of persisted tokens,
++    // IsTrialPossibleOnOrigin() and the deprecation trial check. Only what a
++    // token would turn on is lost (experimental, third-party and deprecation
++    // trials, persistent trials, Critical-Origin-Trial restarts). Features
++    // that are on by default and merely carry a trial name keep their runtime
++    // flag and do not change. The features of kDisabledBlinkFeatures that have
++    // a trial (XSLT, CpuPerformance, CrashReportingStorageAPI) could be turned
++    // back on with a valid token before: --disable-blink-features only clears
++    // the runtime flag, and for a feature with an origin_trial_feature_name
++    // Blink asks "flag, or a valid token for this document or worker". Those
++    // trials are closed now too. Tokens are validated only in the browser
++    // process (navigations, service worker scripts, persisted trials) and in
++    // renderers (documents and every kind of worker), so the switch is in the
++    // browser here, and in every renderer (AppendFingerprintingRendererSwitches
++    // copies it). Upstream browser tests keep upstream's origin trials, like
++    // their Blink features. This runs from
++    // ChromeMainDelegate::BasicStartupComplete(), before any
++    // OriginTrialPolicyImpl is created. The name lives in
++    // components/embedder_support because components/ cannot depend on chrome/.
++    command_line->AppendSwitch(embedder_support::kDavidiumNoOriginTrials);
+   } else {
+     // The Blink runtime features that hide navigator.vibrate(),
+     // ReportingObserver (with the report bodies) and the clipboardchange event
+@@ -219,6 +252,16 @@
+   // an unparsable one as the strictest level.
+   command_line->AppendSwitchASCII(kSecurityLevelSwitch,
+                                   base::NumberToString(security_level));
++  // Origin trials off in the renderer too (AppendFingerprintingSwitches()):
++  // documents and workers validate their own tokens there. Copied from the
++  // browser, not added blindly, so an upstream browser test (which has none in
++  // the browser) keeps upstream's origin trials in its renderers.
++  if (base::CommandLine::InitializedForCurrentProcess()) {
++    static const char* const kCopied[] = {
++        embedder_support::kDavidiumNoOriginTrials};
++    command_line->CopySwitchesFrom(*base::CommandLine::ForCurrentProcess(),
++                                   kCopied);
++  }
+ }
+ 
+ }  // namespace davidium
+diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/fingerprinting.h
+--- a/chrome/browser/davidium/fingerprinting.h
++++ b/chrome/browser/davidium/fingerprinting.h
+@@ -20,7 +20,10 @@
+ namespace davidium {
+ 
+ // Browser process, before anything else runs (from ApplyEarlyStartupSwitches).
+-// Adds browser-wide switches. Not called for child processes.
++// Adds browser-wide switches. Not called for child processes. Besides
++// --disable-blink-features it adds --davidium-no-origin-trials
++// (embedder_support::kDavidiumNoOriginTrials): Tor Browser has no origin
++// trials, so no origin trial token is accepted (see fingerprinting.cc).
+ void AppendFingerprintingSwitches(base::CommandLine* command_line);
+ 
+ // True if `value` is a --disable-blink-features value that davidium made: its
+@@ -35,8 +38,9 @@
+ // code, which hides Blink features that upstream tests use (the file pickers,
+ // WebUSB, the built-in AI APIs, ...) with --disable-blink-features. While one
+ // of these with `use_upstream` true is alive, AppendFingerprintingSwitches()
+-// leaves that switch alone, so the renderers of the test have upstream's
+-// features. InProcessBrowserTest keeps one alive from SetUp(), before the
++// leaves that switch, and --davidium-no-origin-trials, alone, so the browser
++// and the renderers of the test have upstream's features and upstream's origin
++// trials. InProcessBrowserTest keeps one alive from SetUp(), before the
+ // browser starts; a test of davidium's own list creates one with `false`.
+ // It also adds --enable-blink-features for the three DavidiumExpose* features
+ // that upstream browser tests need (DavidiumExposeVibration,
+@@ -55,7 +59,10 @@
+ };
+ 
+ // Called for every renderer process with the security level that applies
+-// (kSecurityLevelSafe/Safer/Safest from davidium.h, already clamped).
++// (kSecurityLevelSafe/Safer/Safest from davidium.h, already clamped). Also
++// copies --davidium-no-origin-trials from the browser command line, if it has
++// it, because documents and workers validate origin trial tokens in the
++// renderer.
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+                                           int security_level);
+ 
+diff --git a/chrome/browser/davidium/fingerprinting_unittest.cc b/chrome/browser/davidium/fingerprinting_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/fingerprinting_unittest.cc
+@@ -0,0 +1,144 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/fingerprinting.h"
++
++#include <optional>
++
++#include "base/command_line.h"
++#include "components/embedder_support/switches.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// AppendFingerprintingRendererSwitches() copies from the command line of the
++// current process (the browser). This binary uses the plain gtest main, which
++// does not initialize it, so the fixture does, and puts everything back.
++class DavidiumFingerprintingTest : public testing::Test {
++ protected:
++  void SetUp() override {
++    if (!base::CommandLine::InitializedForCurrentProcess()) {
++      static const char* const kArgv[] = {"davidium_unittests"};
++      ASSERT_TRUE(base::CommandLine::Init(1, kArgv));
++      initialized_command_line_ = true;
++    }
++    original_command_line_.emplace(*base::CommandLine::ForCurrentProcess());
++  }
++
++  void TearDown() override {
++    if (original_command_line_) {
++      *base::CommandLine::ForCurrentProcess() = *original_command_line_;
++    }
++    if (initialized_command_line_) {
++      base::CommandLine::Reset();
++    }
++  }
++
++  base::CommandLine* process_command_line() {
++    return base::CommandLine::ForCurrentProcess();
++  }
++
++ private:
++  bool initialized_command_line_ = false;
++  std::optional<base::CommandLine> original_command_line_;
++};
++
++}  // namespace
++
++// The browser process gets --davidium-no-origin-trials, next to the hidden
++// Blink features it protects (a token could turn them back on).
++TEST_F(DavidiumFingerprintingTest, BrowserSwitchIsAdded) {
++  ScopedUseUpstreamBlinkFeaturesForTesting davidium_list(false);
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingSwitches(&command_line);
++
++  EXPECT_TRUE(
++      command_line.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++  // A switch without a value, and not the per-trial list of upstream.
++  EXPECT_EQ("", command_line.GetSwitchValueASCII(
++                    embedder_support::kDavidiumNoOriginTrials));
++  EXPECT_FALSE(
++      command_line.HasSwitch(embedder_support::kOriginTrialDisabledFeatures));
++  EXPECT_TRUE(command_line.HasSwitch("disable-blink-features"));
++}
++
++// A relaunch merges the switches again: the switch is still there, once.
++TEST_F(DavidiumFingerprintingTest, BrowserSwitchSurvivesARepeatedCall) {
++  ScopedUseUpstreamBlinkFeaturesForTesting davidium_list(false);
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingSwitches(&command_line);
++  AppendFingerprintingSwitches(&command_line);
++
++  EXPECT_TRUE(
++      command_line.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++}
++
++// Upstream browser tests keep upstream's Blink features and so upstream's
++// origin trials (chrome_origin_trials_browsertest.cc and others).
++TEST_F(DavidiumFingerprintingTest, UpstreamModeDoesNotAddTheBrowserSwitch) {
++  ScopedUseUpstreamBlinkFeaturesForTesting upstream(true);
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingSwitches(&command_line);
++
++  EXPECT_FALSE(
++      command_line.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++  EXPECT_FALSE(command_line.HasSwitch("disable-blink-features"));
++}
++
++// The mode ends with the scope: the switch is added again after it.
++TEST_F(DavidiumFingerprintingTest, UpstreamModeEndsWithItsScope) {
++  { ScopedUseUpstreamBlinkFeaturesForTesting upstream(true); }
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingSwitches(&command_line);
++
++  EXPECT_TRUE(
++      command_line.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++}
++
++// A renderer gets the switch the browser has, whatever its security level.
++TEST_F(DavidiumFingerprintingTest, RendererSwitchIsCopiedFromTheBrowser) {
++  process_command_line()->AppendSwitch(
++      embedder_support::kDavidiumNoOriginTrials);
++
++  for (int level = 0; level <= 2; ++level) {
++    base::CommandLine renderer(base::CommandLine::NO_PROGRAM);
++    AppendFingerprintingRendererSwitches(&renderer, level);
++    EXPECT_TRUE(renderer.HasSwitch(embedder_support::kDavidiumNoOriginTrials))
++        << level;
++    EXPECT_TRUE(renderer.HasSwitch("davidium-security-level")) << level;
++  }
++}
++
++// The whole path of a davidium browser: the start-up code adds the switch to
++// the browser command line, and the renderer gets it from there.
++TEST_F(DavidiumFingerprintingTest, RendererOfADavidiumBrowserHasTheSwitch) {
++  ScopedUseUpstreamBlinkFeaturesForTesting davidium_list(false);
++  AppendFingerprintingSwitches(process_command_line());
++  base::CommandLine renderer(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingRendererSwitches(&renderer, 0);
++
++  EXPECT_TRUE(renderer.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++}
++
++// The renderer of an upstream browser test has none, as its browser has none.
++TEST_F(DavidiumFingerprintingTest, RendererOfAnUpstreamTestHasNoSwitch) {
++  ScopedUseUpstreamBlinkFeaturesForTesting upstream(true);
++  AppendFingerprintingSwitches(process_command_line());
++  base::CommandLine renderer(base::CommandLine::NO_PROGRAM);
++
++  AppendFingerprintingRendererSwitches(&renderer, 0);
++
++  EXPECT_FALSE(renderer.HasSwitch(embedder_support::kDavidiumNoOriginTrials));
++  // The security level is written either way.
++  EXPECT_TRUE(renderer.HasSwitch("davidium-security-level"));
++}
++
++}  // namespace davidium
+diff --git a/chrome/test/base/BUILD.gn b/chrome/test/base/BUILD.gn
+--- a/chrome/test/base/BUILD.gn
++++ b/chrome/test/base/BUILD.gn
+@@ -841,6 +841,7 @@
+     public_deps = [
+       "//base",
+       "//base/test:test_support",
++      "//chrome/browser/davidium:fingerprinting",
+       "//chrome/browser/davidium:persistent_data",
+       "//chrome/browser/davidium:tor_connect",
+       "//components/feature_engagement/test:test_support",
+diff --git a/components/embedder_support/origin_trials/origin_trial_policy_impl.cc b/components/embedder_support/origin_trials/origin_trial_policy_impl.cc
+--- a/components/embedder_support/origin_trials/origin_trial_policy_impl.cc
++++ b/components/embedder_support/origin_trials/origin_trial_policy_impl.cc
+@@ -61,6 +61,16 @@
+ OriginTrialPolicyImpl::~OriginTrialPolicyImpl() = default;
+ 
+ bool OriginTrialPolicyImpl::IsOriginTrialsSupported() const {
++  // davidium: Chromium's origin trials are off (Tor Browser accepts no
++  // Chromium token, and a token could turn a feature davidium hides back on).
++  // The browser and every renderer carry --davidium-no-origin-trials, and
++  // TrialTokenValidator then refuses every token (kNotSupported). The switch is set at start-up and
++  // never changed afterwards, so reading it here, on any thread, is safe.
++  if (base::CommandLine::InitializedForCurrentProcess() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          kDavidiumNoOriginTrials)) {
++    return false;
++  }
+   return true;
+ }
+ 
+diff --git a/components/embedder_support/origin_trials/origin_trial_policy_impl_unittest.cc b/components/embedder_support/origin_trials/origin_trial_policy_impl_unittest.cc
+--- a/components/embedder_support/origin_trials/origin_trial_policy_impl_unittest.cc
++++ b/components/embedder_support/origin_trials/origin_trial_policy_impl_unittest.cc
+@@ -10,6 +10,7 @@
+ #include "base/command_line.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/strings/string_util.h"
++#include "base/test/scoped_command_line.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "components/embedder_support/origin_trials/features.h"
+ #include "components/embedder_support/switches.h"
+@@ -253,6 +254,36 @@
+   EXPECT_TRUE(manager()->IsTokenDisabled(token3_signature_));
+ }
+ 
++// davidium: origin trials off (--davidium-no-origin-trials). Without the
++// switch the policy is the upstream one, with it no token is validated
++// (TrialTokenValidator returns kNotSupported).
++TEST_F(OriginTrialPolicyImplTest, OriginTrialsAreSupportedByDefault) {
++  base::test::ScopedCommandLine scoped_command_line;
++  ASSERT_FALSE(scoped_command_line.GetProcessCommandLine()->HasSwitch(
++      kDavidiumNoOriginTrials));
++  EXPECT_TRUE(manager()->IsOriginTrialsSupported());
++  EXPECT_TRUE(OriginTrialPolicyImpl().IsOriginTrialsSupported());
++}
++
++TEST_F(OriginTrialPolicyImplTest, DavidiumSwitchTurnsOriginTrialsOff) {
++  base::test::ScopedCommandLine scoped_command_line;
++  scoped_command_line.GetProcessCommandLine()->AppendSwitch(
++      kDavidiumNoOriginTrials);
++  // A policy that exists already (the process creates its policy once, and a
++  // worker thread can ask it at any time) and a new one both follow the switch.
++  EXPECT_FALSE(manager()->IsOriginTrialsSupported());
++  EXPECT_FALSE(OriginTrialPolicyImpl().IsOriginTrialsSupported());
++}
++
++TEST_F(OriginTrialPolicyImplTest, UpstreamSwitchesDoNotTurnOriginTrialsOff) {
++  base::test::ScopedCommandLine scoped_command_line;
++  // The upstream switches change which trials and tokens are refused, not
++  // whether origin trials are supported.
++  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
++      kOriginTrialDisabledFeatures, kOneDisabledFeature);
++  EXPECT_TRUE(OriginTrialPolicyImpl().IsOriginTrialsSupported());
++}
++
+ TEST_F(OriginTrialPolicyImplTest, AllNonDeprecationTrialsAreDisabledByFlag) {
+   const char kFrobulateThirdPartyTrialName[] = "FrobulateThirdParty";
+   const char kFrobulateDeprecationTrialName[] = "FrobulateDeprecation";
+diff --git a/components/embedder_support/switches.cc b/components/embedder_support/switches.cc
+--- a/components/embedder_support/switches.cc
++++ b/components/embedder_support/switches.cc
+@@ -6,6 +6,14 @@
+ 
+ namespace embedder_support {
+ 
++// davidium: turns origin trials off in the process: OriginTrialPolicyImpl
++// reports them as unsupported, so no token is validated (a header, a <meta>
++// tag, a token a script injects, a third-party token, a persisted token, an
++// extension's trial_tokens). Tor Browser accepts no Chromium token: Firefox
++// has only a few Mozilla trials of its own. The browser adds the switch
++// (chrome/browser/davidium/fingerprinting.cc) and copies it to every renderer.
++const char kDavidiumNoOriginTrials[] = "davidium-no-origin-trials";
++
+ // Disables pop-up blocking.
+ const char kDisablePopupBlocking[] = "disable-popup-blocking";
+ 
+diff --git a/components/embedder_support/switches.h b/components/embedder_support/switches.h
+--- a/components/embedder_support/switches.h
++++ b/components/embedder_support/switches.h
+@@ -11,6 +11,8 @@
+ // Switches used by multiple embedders.
+ namespace embedder_support {
+ 
++// davidium: turns origin trials off in the process (see switches.cc).
++extern const char kDavidiumNoOriginTrials[];
+ extern const char kDisablePopupBlocking[];
+ extern const char kHeadless[];
+ extern const char kOriginTrialDisabledFeatures[];

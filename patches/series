@@ -206,3 +206,4 @@ davidium/tor-browser-parity-22-chromium-only-apis.patch
 davidium/tor-browser-parity-23-onion-identity-and-circuit.patch
 davidium/tor-browser-parity-24-connection-status.patch
 davidium/moat-no-meek-by-default.patch
+davidium/no-origin-trials.patch
