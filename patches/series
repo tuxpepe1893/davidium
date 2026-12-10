@@ -198,3 +198,5 @@ davidium/tor-browser-parity-15-onion-aliases.patch
 davidium/tor-browser-parity-16-new-identity-confirm.patch
 davidium/tor-browser-parity-17-no-incognito.patch
 davidium/tor-browser-parity-18-tor-connect.patch
+davidium/tor-browser-parity-19-search-engines.patch
+davidium/tor-browser-parity-20-kept-across-restarts.patch

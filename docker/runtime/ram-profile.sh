@@ -15,11 +15,13 @@
 # Only what must survive a restart is kept on the persistent volume, in the
 # "persistent directory":
 #   davidium/     Tor's data directory (the consensus cache), the copied bundled
-#                 extensions, the security level and the MCP token. The user data
-#                 directory has a symbolic link to it, so the browser finds it at
-#                 <user data dir>/davidium as always.
+#                 extensions, the security level, the MCP token and the bookmarks
+#                 (davidium/bookmarks, which the browser writes there directly). The
+#                 user data directory has a symbolic link to it, so the browser finds
+#                 it at <user data dir>/davidium as always.
 #   Local State   Chromium's browser-wide settings (security level, Tor exit setting,
-#   First Run     profile list). Copied to the tmpfs at start, copied back every 2
+#   First Run     profile list, and the copy of the user's allowlisted chrome://settings
+#                 choices). Copied to the tmpfs at start, copied back every 2
 #                 seconds when they changed, and when the browser has exited.
 # The profile itself (Default/) is never copied back: the browser deletes it when it
 # exits (patches/davidium/session-reset.patch), and the tmpfs is removed afterwards.

@@ -1,0 +1,2414 @@
+# Tor Browser 16.0's six search engines (DuckDuckGo, DuckDuckGo (no AI), DuckDuckGo (.onion), Startpage, Startpage (.onion), Wikipedia (en)) for every region, DuckDuckGo by default, no choice screen. The user's default engine and the engines the user added are kept in Local State across the reset on exit. Upstream tests keep the regional lists.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1083,6 +1083,8 @@ source_set("core") {
+     "//chrome/browser/davidium:onion_alias_rules",
+     "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
++    "//chrome/browser/davidium:search_engine_persistence",
++    "//components/regional_capabilities:davidium_search_engines",
+     "//chrome/browser/davidium:security_level",
+     "//chrome/browser/davidium:tor_circuit_table",
+     "//chrome/browser/davidium:tor_connect",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -195,6 +195,25 @@ source_set("crypto_address_matcher") {
+   deps = [ ":bech32_checksum" ]
+ }
+ 
++# What of the user's search settings survives the reset on exit (the default
++# engine and the engines the user added, kept in Local State) and the rules for
++# saving and restoring it. Needs base, GURL and Tor Browser's engine list.
++source_set("search_engine_persistence") {
++  sources = [
++    "search_engine_persistence.cc",
++    "search_engine_persistence.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/prefs",
++  ]
++  deps = [
++    "//components/regional_capabilities:davidium_search_engines",
++    "//third_party/search_engines_data:prepopulated_engines",
++    "//url",
++  ]
++}
++
+ # The security levels and their fail-safe rule (header only).
+ source_set("security_level") {
+   sources = [ "security_level.h" ]
+@@ -216,6 +235,8 @@ test("davidium_unittests") {
+     "onion_alias_unittest.cc",
+     "onion_auth_temporary_keys_unittest.cc",
+     "onion_location_unittest.cc",
++    "search_engine_list_unittest.cc",
++    "search_engine_persistence_unittest.cc",
+     "security_level_unittest.cc",
+     "tor_circuit_table_unittest.cc",
+     "tor_connect_unittest.cc",
+@@ -235,6 +256,7 @@ test("davidium_unittests") {
+     ":onion_alias_rules",
+     ":onion_auth_temporary_keys",
+     ":onion_location",
++    ":search_engine_persistence",
+     ":security_level",
+     ":tor_circuit_table",
+     ":tor_connect",
+@@ -244,10 +266,12 @@ test("davidium_unittests") {
+     ":tor_pt_config",
+     "//base:i18n",
+     "//components/prefs",
++    "//components/regional_capabilities:davidium_search_engines",
+     "//crypto",
+     "//net:davidium_onion_alias",
+     "//testing/gmock",
+     "//testing/gtest",
++    "//third_party/search_engines_data:prepopulated_engines",
+     "//third_party/zlib/google:compression_utils",
+     "//ui/base/clipboard:clipboard_exit_policy",
+ 
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -35,12 +35,14 @@
+ #include "chrome/browser/davidium/new_identity_confirm.h"
+ #include "chrome/browser/davidium/onion_alias_store.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"
++#include "chrome/browser/davidium/search_engine_persistence.h"
+ #include "chrome/browser/davidium/tor_connect.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_service.h"
+ #include "chrome/common/chrome_paths.h"
+ #include "components/prefs/pref_registry_simple.h"
+ #include "components/prefs/pref_service.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
+ 
+ namespace davidium {
+ 
+@@ -308,6 +310,9 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   RegisterOnionAliasPrefs(registry);
+   RegisterNewIdentityConfirmPrefs(registry);
+   RegisterTorConnectPrefs(registry);
++  // The default search engine and the engines the user added (they stay across
++  // the reset on exit).
++  RegisterSearchEnginePersistencePrefs(registry);
+ }
+ 
+ TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
+@@ -392,6 +397,14 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+   // 000-tor-browser.js turn nothing else on). Tor mode and direct mode.
+   command_line->AppendSwitch("disable-search-engine-collection");
+ 
++  // No search engine choice screen. Chromium shows one in the EEA countries
++  // (picked from the system locale, or --search-engine-choice-country), with
++  // that region's list of engines. davidium offers Tor Browser's six engines
++  // everywhere (components/regional_capabilities/davidium_search_engines.h),
++  // and Tor Browser has no such screen: DuckDuckGo is the default and the user
++  // changes it in the settings. Tor mode and direct mode.
++  command_line->AppendSwitch("disable-search-engine-choice-screen");
++
+   // Keep shader caches off the disk. They live in the user data directory,
+   // outside the profile that is deleted at exit. Tor Browser keeps no such
+   // cache either.
+@@ -406,6 +419,10 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+ void OnBrowserStartup(PrefService* local_state,
+                       const base::FilePath& user_data_dir) {
+   // One-time startup work, before any profile or window exists.
++  // Tor Browser's six search engines, for every region, from the first
++  // TemplateURLService on (components/regional_capabilities/
++  // davidium_search_engines.h). In direct mode too: only the proxy changes there.
++  regional_capabilities::davidium::SetTorBrowserEngineListActive(true);
+   // Reports of an earlier crash. Direct mode too: they are about the browser,
+   // not about Tor.
+   PurgeCrashReports();
+diff --git a/chrome/browser/davidium/search_engine_list_unittest.cc b/chrome/browser/davidium/search_engine_list_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/search_engine_list_unittest.cc
+@@ -0,0 +1,214 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tor Browser 16.0's list of search engines, as davidium offers it. The expected
++// values are copied from toolkit/components/search/content/
++// base-browser-search-engines.json of tor-browser-153.9.0esr-16.0-1.
++
++#include <set>
++#include <string>
++#include <string_view>
++
++#include "components/regional_capabilities/davidium_search_engines.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
++#include "url/gurl.h"
++
++namespace regional_capabilities::davidium {
++namespace {
++
++using ::TemplateURLPrepopulateData::PrepopulatedEngine;
++
++struct Expected {
++  std::string_view identifier;
++  std::u16string_view name;
++  std::u16string_view keyword;  // The first alias of Tor Browser.
++  std::string_view search_url;
++};
++
++// Tor Browser's order. {searchTerms} stands for the parameter of
++// "searchTermParamName" ("q", and "search" for Wikipedia).
++constexpr Expected kExpected[] = {
++    {"ddg", u"DuckDuckGo", u"duckduckgo",
++     "https://duckduckgo.com/?q={searchTerms}"},
++    {"ddg-noai", u"DuckDuckGo (no AI)", u"ddgnoai",
++     "https://noai.duckduckgo.com/?q={searchTerms}"},
++    {"ddg-onion", u"DuckDuckGo (.onion)", u"ddgonion",
++     "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/"
++     "?q={searchTerms}"},
++    {"startpage", u"Startpage", u"startpage",
++     "https://www.startpage.com/sp/search?q={searchTerms}"},
++    {"startpage-onion", u"Startpage (.onion)", u"startpage-onion",
++     "http://startpagel6srwcjlue4zgq3zevrujfaow726kjytqbbjyrswwmjzcqd.onion/sp/"
++     "search?q={searchTerms}"},
++    {"wikipedia", u"Wikipedia (en)", u"wikipedia",
++     "https://en.wikipedia.org/wiki/Special:Search?search={searchTerms}"},
++};
++
++TEST(DavidiumSearchEngineList, IsTorBrowsersListInItsOrder) {
++  const auto engines = GetTorBrowserEngines();
++  ASSERT_EQ(engines.size(), std::size(kExpected));
++  for (size_t i = 0; i < engines.size(); ++i) {
++    SCOPED_TRACE(kExpected[i].identifier);
++    EXPECT_EQ(engines[i].identifier, kExpected[i].identifier);
++    ASSERT_TRUE(engines[i].engine);
++    EXPECT_EQ(std::u16string_view(engines[i].engine->name), kExpected[i].name);
++    EXPECT_EQ(std::u16string_view(engines[i].engine->keyword),
++              kExpected[i].keyword);
++    EXPECT_EQ(std::string_view(engines[i].engine->search_url),
++              kExpected[i].search_url);
++  }
++}
++
++TEST(DavidiumSearchEngineList, DefaultIsDuckDuckGo) {
++  // "globalDefault" and "globalDefaultPrivate" of Tor Browser are "ddg".
++  EXPECT_EQ(&GetTorBrowserDefaultEngine(), GetTorBrowserEngines()[0].engine);
++  EXPECT_EQ(&GetTorBrowserDefaultEngine(),
++            &TemplateURLPrepopulateData::davidium_ddg);
++  EXPECT_EQ(std::u16string_view(GetTorBrowserDefaultEngine().name),
++            u"DuckDuckGo");
++}
++
++TEST(DavidiumSearchEngineList, PrepopulatedEnginesFollowTheOrder) {
++  const auto engines = GetTorBrowserPrepopulatedEngines();
++  ASSERT_EQ(engines.size(), GetTorBrowserEngines().size());
++  for (size_t i = 0; i < engines.size(); ++i) {
++    EXPECT_EQ(engines[i].get(), GetTorBrowserEngines()[i].engine);
++  }
++}
++
++TEST(DavidiumSearchEngineList, EnginesHaveNoSuggestionsAndNoOtherServices) {
++  // Tor Browser's entries have a search URL and nothing else: no suggestions
++  // (browser.search.suggest.enabled is false there), no image or translate
++  // search, no new tab page, no logo.
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    SCOPED_TRACE(entry.identifier);
++    const PrepopulatedEngine& engine = *entry.engine;
++    EXPECT_EQ(engine.suggest_url, nullptr);
++    EXPECT_EQ(engine.image_url, nullptr);
++    EXPECT_EQ(engine.image_translate_url, nullptr);
++    EXPECT_EQ(engine.new_tab_url, nullptr);
++    EXPECT_EQ(engine.contextual_search_url, nullptr);
++    EXPECT_EQ(engine.logo_url, nullptr);
++    EXPECT_EQ(engine.doodle_url, nullptr);
++    EXPECT_EQ(engine.search_url_post_params, nullptr);
++    EXPECT_TRUE(engine.alternate_urls.empty());
++    EXPECT_TRUE(engine.regulatory_extensions.empty());
++    // No pre-connection and no prefetch: not "ALLOWED".
++    EXPECT_EQ(engine.preconnect_to_search_url, nullptr);
++    EXPECT_EQ(engine.prefetch_likely_navigations, nullptr);
++    // No other engine is this one under an old id.
++    EXPECT_EQ(engine.migrate_to_id, 0);
++  }
++}
++
++TEST(DavidiumSearchEngineList, SearchUrlsAreValidAndTakeTheTerms) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    SCOPED_TRACE(entry.identifier);
++    std::string url = entry.engine->search_url;
++    const size_t at = url.find("{searchTerms}");
++    ASSERT_NE(at, std::string::npos);
++    url.replace(at, std::string_view("{searchTerms}").size(), "x");
++    const GURL parsed(url);
++    EXPECT_TRUE(parsed.is_valid());
++    EXPECT_TRUE(parsed.SchemeIsHTTPOrHTTPS());
++  }
++}
++
++TEST(DavidiumSearchEngineList, EnginesHaveNoIconAddress) {
++  // The settings page downloads the favicon_url of an engine when it is shown,
++  // and Tor Browser, which has its icons built in, makes no such request: six
++  // requests (two to onion services) for icons would be new traffic.
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    SCOPED_TRACE(entry.identifier);
++    EXPECT_EQ(std::string_view(entry.engine->favicon_url), "");
++    EXPECT_EQ(entry.engine->base_builtin_resource_id, nullptr);
++  }
++}
++
++TEST(DavidiumSearchEngineList, OnionEnginesAreOnOnionAddresses) {
++  for (std::string_view identifier : {"ddg-onion", "startpage-onion"}) {
++    SCOPED_TRACE(identifier);
++    const TorBrowserEngine* entry = FindTorBrowserEngineByIdentifier(identifier);
++    ASSERT_TRUE(entry);
++    std::string url = entry->engine->search_url;
++    url.replace(url.find("{searchTerms}"), std::string_view("{searchTerms}").size(), "x");
++    EXPECT_TRUE(GURL(url).DomainIs("onion"));
++  }
++  // And the others are not.
++  for (std::string_view identifier :
++       {"ddg", "ddg-noai", "startpage", "wikipedia"}) {
++    SCOPED_TRACE(identifier);
++    const TorBrowserEngine* entry = FindTorBrowserEngineByIdentifier(identifier);
++    ASSERT_TRUE(entry);
++    EXPECT_FALSE(GURL(entry->engine->search_url).DomainIs("onion"));
++  }
++}
++
++TEST(DavidiumSearchEngineList, IdsAndKeywordsAreUnique) {
++  std::set<int> ids;
++  std::set<std::u16string> keywords;
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    EXPECT_TRUE(ids.insert(entry.engine->id).second) << entry.identifier;
++    EXPECT_TRUE(keywords.insert(entry.engine->keyword).second)
++        << entry.identifier;
++  }
++  EXPECT_EQ(ids.size(), 6u);
++}
++
++TEST(DavidiumSearchEngineList, IdsDoNotCollideWithUpstreamEngines) {
++  const int kUpstreamMax = 117;
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    SCOPED_TRACE(entry.identifier);
++    EXPECT_GT(entry.engine->id, kUpstreamMax);
++    EXPECT_LE(entry.engine->id, TemplateURLPrepopulateData::kMaxPrepopulatedEngineID);
++    for (const PrepopulatedEngine* other :
++         TemplateURLPrepopulateData::kAllEngines) {
++      if (other == entry.engine) {
++        continue;
++      }
++      EXPECT_NE(other->id, entry.engine->id);
++      EXPECT_NE(std::u16string_view(other->keyword),
++                std::u16string_view(entry.engine->keyword));
++    }
++  }
++}
++
++TEST(DavidiumSearchEngineList, FindByIdentifierAndId) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++    EXPECT_EQ(FindTorBrowserEngineByIdentifier(entry.identifier), &entry);
++    EXPECT_EQ(FindTorBrowserEngineByPrepopulateId(entry.engine->id), &entry);
++  }
++  EXPECT_EQ(FindTorBrowserEngineByIdentifier("google"), nullptr);
++  EXPECT_EQ(FindTorBrowserEngineByIdentifier(""), nullptr);
++  EXPECT_EQ(FindTorBrowserEngineByIdentifier("DDG"), nullptr);
++  // Upstream's DuckDuckGo (92) and Google (1) are not in the list.
++  EXPECT_EQ(FindTorBrowserEngineByPrepopulateId(TemplateURLPrepopulateData::duckduckgo.id),
++            nullptr);
++  EXPECT_EQ(FindTorBrowserEngineByPrepopulateId(TemplateURLPrepopulateData::google.id),
++            nullptr);
++  EXPECT_EQ(FindTorBrowserEngineByPrepopulateId(0), nullptr);
++}
++
++TEST(DavidiumSearchEngineList, IsOffUntilTheStartupCodeTurnsItOn) {
++  EXPECT_FALSE(IsTorBrowserEngineListActive());
++  SetTorBrowserEngineListActive(true);
++  EXPECT_TRUE(IsTorBrowserEngineListActive());
++  {
++    // The harness of the upstream tests keeps it off.
++    ScopedUseUpstreamEngineListForTesting upstream(true);
++    EXPECT_FALSE(IsTorBrowserEngineListActive());
++    {
++      ScopedUseUpstreamEngineListForTesting own(false);
++      EXPECT_TRUE(IsTorBrowserEngineListActive());
++    }
++    EXPECT_FALSE(IsTorBrowserEngineListActive());
++  }
++  EXPECT_TRUE(IsTorBrowserEngineListActive());
++  SetTorBrowserEngineListActive(false);
++  EXPECT_FALSE(IsTorBrowserEngineListActive());
++}
++
++}  // namespace
++}  // namespace regional_capabilities::davidium
+diff --git a/chrome/browser/davidium/search_engine_persistence.cc b/chrome/browser/davidium/search_engine_persistence.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/search_engine_persistence.cc
+@@ -0,0 +1,250 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/search_engine_persistence.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/strings/string_util.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
++#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kNameKey[] = "name";
++constexpr char kKeywordKey[] = "keyword";
++constexpr char kUrlKey[] = "url";
++constexpr char kKindKey[] = "kind";
++constexpr char kValueKey[] = "value";
++constexpr char kKindBuiltIn[] = "builtin";
++constexpr char kKindUser[] = "user";
++
++constexpr std::string_view kSearchTermsPlaceholder = "{searchTerms}";
++
++bool HasControlCharacter(std::string_view text) {
++  return std::ranges::any_of(text, [](char c) {
++    // ASCII control characters, including the DEL character. A byte >= 0x80
++    // is part of a multi-byte UTF-8 character (checked separately).
++    const unsigned char u = static_cast<unsigned char>(c);
++    return u < 0x20 || u == 0x7f;
++  });
++}
++
++bool HasAsciiWhitespace(std::string_view text) {
++  return std::ranges::any_of(text, [](char c) {
++    return base::IsAsciiWhitespace(c);
++  });
++}
++
++std::string LowerKeyword(std::string_view keyword) {
++  return base::ToLowerASCII(keyword);
++}
++
++}  // namespace
++
++void RegisterSearchEnginePersistencePrefs(PrefRegistrySimple* registry) {
++  registry->RegisterListPref(kSearchUserEnginesPref);
++  registry->RegisterDictionaryPref(kSearchDefaultEnginePref);
++}
++
++bool IsValidSavedSearchEngine(const SavedSearchEngine& engine) {
++  if (engine.name.empty() || engine.name.size() > kMaxSavedNameLength ||
++      !base::IsStringUTF8(engine.name) || HasControlCharacter(engine.name)) {
++    return false;
++  }
++  if (engine.keyword.empty() || engine.keyword.size() > kMaxSavedKeywordLength ||
++      !base::IsStringUTF8(engine.keyword) ||
++      HasControlCharacter(engine.keyword) || HasAsciiWhitespace(engine.keyword)) {
++    return false;
++  }
++  if (engine.url.empty() || engine.url.size() > kMaxSavedUrlLength ||
++      !base::IsStringUTF8(engine.url) || HasControlCharacter(engine.url)) {
++    return false;
++  }
++  const size_t placeholder = engine.url.find(kSearchTermsPlaceholder);
++  if (placeholder == std::string::npos) {
++    return false;
++  }
++
++  // The URL with the search terms in it must be an http(s) URL with a host.
++  std::string expanded = engine.url;
++  for (size_t at = expanded.find(kSearchTermsPlaceholder);
++       at != std::string::npos; at = expanded.find(kSearchTermsPlaceholder, at)) {
++    expanded.replace(at, kSearchTermsPlaceholder.size(), "x");
++  }
++  const GURL parsed(expanded);
++  if (!parsed.is_valid() || !parsed.SchemeIsHTTPOrHTTPS() ||
++      !parsed.has_host()) {
++    return false;
++  }
++  // The search terms belong in the path or the query. A host that is made of
++  // them ("https://{searchTerms}") is not a host: the URL as it is stored must
++  // have one on its own.
++  const GURL raw(engine.url);
++  return raw.is_valid() && raw.SchemeIsHTTPOrHTTPS() && raw.has_host() &&
++         raw.host().find_first_of("{}%") == std::string::npos;
++}
++
++std::vector<SavedSearchEngine> ParseSavedSearchEngines(
++    const base::ListValue& list) {
++  std::vector<SavedSearchEngine> result;
++  std::vector<std::string> keywords;
++  for (const base::Value& item : list) {
++    if (result.size() >= kMaxSavedSearchEngines) {
++      break;
++    }
++    const base::DictValue* dict = item.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* name = dict->FindString(kNameKey);
++    const std::string* keyword = dict->FindString(kKeywordKey);
++    const std::string* url = dict->FindString(kUrlKey);
++    if (!name || !keyword || !url) {
++      continue;
++    }
++    SavedSearchEngine engine{*name, *keyword, *url};
++    if (!IsValidSavedSearchEngine(engine)) {
++      continue;
++    }
++    const std::string lowered = LowerKeyword(engine.keyword);
++    if (std::ranges::find(keywords, lowered) != keywords.end()) {
++      continue;
++    }
++    keywords.push_back(lowered);
++    result.push_back(std::move(engine));
++  }
++  return result;
++}
++
++base::ListValue SerializeSavedSearchEngines(
++    const std::vector<SavedSearchEngine>& engines) {
++  base::ListValue list;
++  for (const SavedSearchEngine& engine : engines) {
++    if (list.size() >= kMaxSavedSearchEngines) {
++      break;
++    }
++    if (!IsValidSavedSearchEngine(engine)) {
++      continue;
++    }
++    list.Append(base::DictValue()
++                    .Set(kNameKey, engine.name)
++                    .Set(kKeywordKey, engine.keyword)
++                    .Set(kUrlKey, engine.url));
++  }
++  return list;
++}
++
++SavedDefaultEngine ParseSavedDefaultEngine(const base::DictValue& dict) {
++  const std::string* kind = dict.FindString(kKindKey);
++  const std::string* value = dict.FindString(kValueKey);
++  if (!kind || !value) {
++    return {};
++  }
++  if (*kind == kKindBuiltIn) {
++    if (!regional_capabilities::davidium::FindTorBrowserEngineByIdentifier(
++            *value)) {
++      return {};
++    }
++    return {SavedDefaultEngine::Kind::kBuiltIn, *value};
++  }
++  if (*kind == kKindUser) {
++    // Only the keyword rules of IsValidSavedSearchEngine() apply here: whether
++    // an engine with this keyword exists is up to the caller.
++    if (value->empty() || value->size() > kMaxSavedKeywordLength ||
++        !base::IsStringUTF8(*value) || HasControlCharacter(*value) ||
++        HasAsciiWhitespace(*value)) {
++      return {};
++    }
++    return {SavedDefaultEngine::Kind::kUser, *value};
++  }
++  return {};
++}
++
++base::DictValue SerializeSavedDefaultEngine(
++    const SavedDefaultEngine& engine) {
++  switch (engine.kind) {
++    case SavedDefaultEngine::Kind::kNone:
++      return base::DictValue();
++    case SavedDefaultEngine::Kind::kBuiltIn:
++      return base::DictValue()
++          .Set(kKindKey, kKindBuiltIn)
++          .Set(kValueKey, engine.value);
++    case SavedDefaultEngine::Kind::kUser:
++      return base::DictValue()
++          .Set(kKindKey, kKindUser)
++          .Set(kValueKey, engine.value);
++  }
++  return base::DictValue();
++}
++
++std::vector<SavedSearchEngine> SelectEnginesToRestore(
++    const std::vector<SavedSearchEngine>& saved,
++    const std::vector<std::string>& taken_keywords) {
++  std::vector<std::string> taken;
++  taken.reserve(taken_keywords.size() + saved.size());
++  for (const std::string& keyword : taken_keywords) {
++    taken.push_back(LowerKeyword(keyword));
++  }
++
++  std::vector<SavedSearchEngine> result;
++  for (const SavedSearchEngine& engine : saved) {
++    if (!IsValidSavedSearchEngine(engine)) {
++      continue;
++    }
++    const std::string lowered = LowerKeyword(engine.keyword);
++    if (std::ranges::find(taken, lowered) != taken.end()) {
++      continue;
++    }
++    // Two saved engines with one keyword: the first wins.
++    taken.push_back(lowered);
++    result.push_back(engine);
++  }
++  return result;
++}
++
++std::optional<SavedDefaultEngine> ComputeDefaultEngineToSave(
++    const DefaultEngineState& state) {
++  switch (state.source) {
++    case DefaultEngineSource::kOther:
++      return std::nullopt;
++    case DefaultEngineSource::kFallback:
++      return SavedDefaultEngine();
++    case DefaultEngineSource::kUser:
++      break;
++  }
++
++  if (state.prepopulate_id != 0) {
++    const auto* entry =
++        regional_capabilities::davidium::FindTorBrowserEngineByPrepopulateId(
++            state.prepopulate_id);
++    if (!entry) {
++      // An upstream engine: not one that exists in davidium's list.
++      return std::nullopt;
++    }
++    return SavedDefaultEngine{SavedDefaultEngine::Kind::kBuiltIn,
++                              std::string(entry->identifier)};
++  }
++  if (state.keyword.empty()) {
++    return std::nullopt;
++  }
++  return SavedDefaultEngine{SavedDefaultEngine::Kind::kUser, state.keyword};
++}
++
++int PrepopulateIdForSavedDefault(const SavedDefaultEngine& saved) {
++  if (saved.kind != SavedDefaultEngine::Kind::kBuiltIn) {
++    return 0;
++  }
++  const auto* entry =
++      regional_capabilities::davidium::FindTorBrowserEngineByIdentifier(
++          saved.value);
++  return entry ? entry->engine->id : 0;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/search_engine_persistence.h b/chrome/browser/davidium/search_engine_persistence.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/search_engine_persistence.h
+@@ -0,0 +1,161 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_SEARCH_ENGINE_PERSISTENCE_H_
++#define CHROME_BROWSER_DAVIDIUM_SEARCH_ENGINE_PERSISTENCE_H_
++
++#include <stddef.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++class PrefRegistrySimple;
++
++// What davidium keeps of the user's search settings across the reset on exit,
++// and the rules for saving and restoring it. Plain C++ over base::Value, so it
++// can be tested without building the browser. The browser side that reads the
++// TemplateURLService and calls these is
++// chrome/browser/search_engines/davidium_search_engines_service.h.
++//
++// davidium deletes the profile when the browser exits (docs/design.md, "Session
++// reset"), and the search engines live in the profile (Web Data). Tor Browser
++// keeps the user's choice of the default engine and the engines the user added
++// (search.json.mozlz4 in its profile, and the profile survives there), so
++// davidium keeps the same two things in Local State, which the reset does not
++// delete:
++//   * the default engine the user chose: one of Tor Browser's six engines,
++//     named by Tor Browser's identifier ("ddg", "startpage-onion", ...), or an
++//     engine the user added, named by its keyword;
++//   * the engines the user added by hand in chrome://settings/search: name,
++//     keyword and search URL. The suggestions URL is not kept (search
++//     suggestions are off, as in Tor Browser, and Tor Browser's own engines
++//     have none).
++// Nothing that comes from a visited site is kept (that is also why
++// --disable-search-engine-collection is always set): no engine that a page
++// offered, no keyword that was made from a visit.
++
++namespace davidium {
++
++// Local State: the list of engines the user added, each a dictionary with the
++// string keys "name", "keyword" and "url".
++inline constexpr char kSearchUserEnginesPref[] = "davidium.search.user_engines";
++// Local State: the default engine the user chose, a dictionary with the string
++// keys "kind" ("builtin" or "user") and "value" (Tor Browser's identifier, or
++// the keyword). An empty dictionary means that the user made no choice.
++inline constexpr char kSearchDefaultEnginePref[] =
++    "davidium.search.default_engine";
++
++// Registers the two preferences above in Local State.
++void RegisterSearchEnginePersistencePrefs(PrefRegistrySimple* registry);
++
++// More than this are not kept or restored. Chromium puts no limit on the
++// number of engines a user can add; a limit keeps Local State from growing
++// without bound (and from being filled by a script that drives the settings
++// page).
++inline constexpr size_t kMaxSavedSearchEngines = 100;
++// Longest accepted name and keyword, in bytes, and longest search URL.
++inline constexpr size_t kMaxSavedNameLength = 256;
++inline constexpr size_t kMaxSavedKeywordLength = 256;
++inline constexpr size_t kMaxSavedUrlLength = 2048;
++
++// A search engine the user added. `url` is the form that TemplateURLData::url()
++// has: the search terms are "{searchTerms}".
++struct SavedSearchEngine {
++  std::string name;
++  std::string keyword;
++  std::string url;
++
++  bool operator==(const SavedSearchEngine&) const = default;
++};
++
++// The user's choice of the default engine.
++struct SavedDefaultEngine {
++  enum class Kind {
++    // No choice was made (or none is kept): the default is Tor Browser's "ddg".
++    kNone,
++    // One of Tor Browser's six engines. `value` is its identifier.
++    kBuiltIn,
++    // An engine the user added. `value` is its keyword.
++    kUser,
++  };
++
++  Kind kind = Kind::kNone;
++  std::string value;
++
++  bool operator==(const SavedDefaultEngine&) const = default;
++};
++
++// True for an engine that is safe to add again: a non-empty name without
++// control characters, a keyword without whitespace or control characters, and
++// an http or https search URL (a valid one once "{searchTerms}" is replaced)
++// that contains "{searchTerms}", all valid UTF-8 and within the limits above.
++// This is a first filter for what comes out of Local State: the browser side
++// still applies Chromium's own check (search_engines::
++// IsSearchEngineURLValidToUse()) before it adds the engine.
++bool IsValidSavedSearchEngine(const SavedSearchEngine& engine);
++
++// Reads the pref. A malformed entry, an engine that fails
++// IsValidSavedSearchEngine(), a second engine with a keyword that is already
++// taken (compared ASCII case-insensitively), and everything after
++// kMaxSavedSearchEngines are dropped.
++std::vector<SavedSearchEngine> ParseSavedSearchEngines(
++    const base::ListValue& list);
++
++base::ListValue SerializeSavedSearchEngines(
++    const std::vector<SavedSearchEngine>& engines);
++
++// Reads the pref. Anything that is not a valid choice (an unknown identifier,
++// an empty keyword, another kind) is kNone, which gives the default "ddg".
++SavedDefaultEngine ParseSavedDefaultEngine(const base::DictValue& dict);
++
++// Empty for kNone.
++base::DictValue SerializeSavedDefaultEngine(const SavedDefaultEngine& engine);
++
++// The engines of `saved` to add at start, in order: those whose keyword is not
++// in `taken_keywords` (the keywords of the engines that already exist: Tor
++// Browser's six, the starter pack, ...), compared ASCII case-insensitively, so
++// that a saved engine never replaces or shadows one that is there.
++std::vector<SavedSearchEngine> SelectEnginesToRestore(
++    const std::vector<SavedSearchEngine>& saved,
++    const std::vector<std::string>& taken_keywords);
++
++// Where the default engine of the service comes from.
++enum class DefaultEngineSource {
++  // The user chose it (TemplateURLService: DefaultSearchManager::FROM_USER).
++  kUser,
++  // Nobody chose: the fallback of the prepopulated data
++  // (DefaultSearchManager::FROM_FALLBACK).
++  kFallback,
++  // A policy or an extension decides (FROM_POLICY, FROM_POLICY_RECOMMENDED,
++  // FROM_EXTENSION). The user's own choice stays as it was kept.
++  kOther,
++};
++
++// What the service says about its default engine.
++struct DefaultEngineState {
++  DefaultEngineSource source = DefaultEngineSource::kFallback;
++  // TemplateURL::prepopulate_id(): 0 for an engine the user added.
++  int prepopulate_id = 0;
++  // TemplateURL::keyword() in UTF-8.
++  std::string keyword;
++};
++
++// What to keep as the default engine for `state`. std::nullopt means: leave the
++// stored value as it is (a policy or an extension decides, or the engine is
++// not one that can be restored). kNone clears it (the user's engine is gone, or
++// nothing was chosen).
++std::optional<SavedDefaultEngine> ComputeDefaultEngineToSave(
++    const DefaultEngineState& state);
++
++// The prepopulated id of the Tor Browser engine that `saved` names, or 0 if
++// `saved` is not kBuiltIn or names an engine that does not exist.
++int PrepopulateIdForSavedDefault(const SavedDefaultEngine& saved);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_SEARCH_ENGINE_PERSISTENCE_H_
+diff --git a/chrome/browser/davidium/search_engine_persistence_unittest.cc b/chrome/browser/davidium/search_engine_persistence_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/search_engine_persistence_unittest.cc
+@@ -0,0 +1,320 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/search_engine_persistence.h"
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/json/json_reader.h"
++#include "base/values.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
++#include "testing/gmock/include/gmock/gmock.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
++
++namespace davidium {
++namespace {
++
++using ::testing::ElementsAre;
++using ::testing::IsEmpty;
++
++SavedSearchEngine Engine(std::string name = "Example",
++                         std::string keyword = "ex",
++                         std::string url = "https://example.com/s?q={searchTerms}") {
++  return {std::move(name), std::move(keyword), std::move(url)};
++}
++
++base::ListValue ListFromJson(std::string_view json) {
++  std::optional<base::Value> value =
++      base::JSONReader::Read(json, base::JSON_PARSE_RFC);
++  CHECK(value && value->is_list());
++  return std::move(value->GetList());
++}
++
++base::DictValue DictFromJson(std::string_view json) {
++  std::optional<base::DictValue> value =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  CHECK(value);
++  return std::move(*value);
++}
++
++// ---- IsValidSavedSearchEngine ----
++
++TEST(SearchEnginePersistenceTest, AcceptsAnOrdinaryEngine) {
++  EXPECT_TRUE(IsValidSavedSearchEngine(Engine()));
++  // Non-ASCII names are fine, so are http and a port, a path and other
++  // Chromium replacement fields.
++  EXPECT_TRUE(IsValidSavedSearchEngine(
++      Engine("\xe6\x90\x9c\xe7\xb4\xa2", "ss",
++             "http://search.example:8080/a/b?s={searchTerms}&e={inputEncoding}")));
++  // An onion address, as the bundled engines have.
++  EXPECT_TRUE(IsValidSavedSearchEngine(
++      Engine("Onion", "on",
++             "http://exampleexampleexampleexampleexampleexampleexampleexample"
++             "ab.onion/?q={searchTerms}")));
++}
++
++TEST(SearchEnginePersistenceTest, RejectsBadUrls) {
++  // No search terms.
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "e", "https://example.com/")));
++  // Not http(s).
++  EXPECT_FALSE(IsValidSavedSearchEngine(
++      Engine("E", "e", "javascript:alert({searchTerms})")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(
++      Engine("E", "e", "file:///etc/passwd?{searchTerms}")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(
++      Engine("E", "e", "chrome://settings/?q={searchTerms}")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(
++      Engine("E", "e", "ftp://example.com/{searchTerms}")));
++  // No host.
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "e", "https://{searchTerms}")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "e", "{searchTerms}")));
++  // Empty, too long, a control character.
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "e", "")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine(
++      "E", "e",
++      "https://example.com/?q={searchTerms}&x=" +
++          std::string(kMaxSavedUrlLength, 'a'))));
++  EXPECT_FALSE(IsValidSavedSearchEngine(
++      Engine("E", "e", "https://example.com/?q={searchTerms}\n")));
++}
++
++TEST(SearchEnginePersistenceTest, RejectsBadNamesAndKeywords) {
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("", "e")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("two\nlines", "e")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "a b")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "tab\t")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", std::string("nul\0x", 5))));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine(std::string(kMaxSavedNameLength + 1, 'n'))));
++  EXPECT_TRUE(IsValidSavedSearchEngine(Engine(std::string(kMaxSavedNameLength, 'n'))));
++  EXPECT_FALSE(
++      IsValidSavedSearchEngine(Engine("E", std::string(kMaxSavedKeywordLength + 1, 'k'))));
++  // Invalid UTF-8.
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("bad\xff", "e")));
++  EXPECT_FALSE(IsValidSavedSearchEngine(Engine("E", "bad\xc3")));
++}
++
++// ---- the list of engines ----
++
++TEST(SearchEnginePersistenceTest, EnginesRoundTrip) {
++  const std::vector<SavedSearchEngine> engines = {
++      Engine("One", "one", "https://one.example/?q={searchTerms}"),
++      Engine("Zwei", "zwei", "http://zwei.example/s/{searchTerms}")};
++  EXPECT_EQ(ParseSavedSearchEngines(SerializeSavedSearchEngines(engines)),
++            engines);
++}
++
++TEST(SearchEnginePersistenceTest, SerializedFormIsStable) {
++  // Local State written by one version is read by the next: the keys are part
++  // of the format.
++  const base::ListValue list =
++      SerializeSavedSearchEngines({Engine("One", "one", "https://o.example/?q={searchTerms}")});
++  EXPECT_EQ(list, ListFromJson(R"([{"name": "One", "keyword": "one",
++                                    "url": "https://o.example/?q={searchTerms}"}])"));
++}
++
++TEST(SearchEnginePersistenceTest, ParseDropsBadEntries) {
++  const base::ListValue list = ListFromJson(R"([
++      42,
++      "text",
++      {"name": "no keyword", "url": "https://a.example/?q={searchTerms}"},
++      {"name": 1, "keyword": "k", "url": "https://a.example/?q={searchTerms}"},
++      {"name": "no terms", "keyword": "nt", "url": "https://a.example/"},
++      {"name": "script", "keyword": "js", "url": "javascript:{searchTerms}"},
++      {"name": "Good", "keyword": "good", "url": "https://good.example/?q={searchTerms}"}
++  ])");
++  EXPECT_THAT(ParseSavedSearchEngines(list),
++              ElementsAre(Engine("Good", "good",
++                                 "https://good.example/?q={searchTerms}")));
++}
++
++TEST(SearchEnginePersistenceTest, ParseDropsALaterEngineWithTheSameKeyword) {
++  const base::ListValue list = ListFromJson(R"([
++      {"name": "First", "keyword": "kw", "url": "https://first.example/?q={searchTerms}"},
++      {"name": "Second", "keyword": "KW", "url": "https://second.example/?q={searchTerms}"},
++      {"name": "Third", "keyword": "other", "url": "https://third.example/?q={searchTerms}"}
++  ])");
++  const auto engines = ParseSavedSearchEngines(list);
++  ASSERT_EQ(engines.size(), 2u);
++  EXPECT_EQ(engines[0].name, "First");
++  EXPECT_EQ(engines[1].name, "Third");
++}
++
++TEST(SearchEnginePersistenceTest, ParseAndSerializeKeepAtMostTheLimit) {
++  std::vector<SavedSearchEngine> many;
++  for (size_t i = 0; i < kMaxSavedSearchEngines + 20; ++i) {
++    many.push_back(Engine("E" + std::to_string(i), "k" + std::to_string(i)));
++  }
++  const base::ListValue list = SerializeSavedSearchEngines(many);
++  EXPECT_EQ(list.size(), kMaxSavedSearchEngines);
++
++  // A list that was written by something else and is longer is cut as well.
++  base::ListValue longer;
++  for (const SavedSearchEngine& engine : many) {
++    longer.Append(base::DictValue()
++                      .Set("name", engine.name)
++                      .Set("keyword", engine.keyword)
++                      .Set("url", engine.url));
++  }
++  const auto parsed = ParseSavedSearchEngines(longer);
++  ASSERT_EQ(parsed.size(), kMaxSavedSearchEngines);
++  EXPECT_EQ(parsed.front().keyword, "k0");
++}
++
++TEST(SearchEnginePersistenceTest, SerializeSkipsInvalidEngines) {
++  const base::ListValue list = SerializeSavedSearchEngines(
++      {Engine("Bad", "bad", "https://example.com/"), Engine()});
++  EXPECT_EQ(ParseSavedSearchEngines(list).size(), 1u);
++  EXPECT_EQ(list.size(), 1u);
++}
++
++TEST(SearchEnginePersistenceTest, EmptyListGivesNothing) {
++  EXPECT_THAT(ParseSavedSearchEngines(base::ListValue()), IsEmpty());
++  EXPECT_TRUE(SerializeSavedSearchEngines({}).empty());
++}
++
++// ---- the default engine ----
++
++TEST(SearchEnginePersistenceTest, DefaultEngineRoundTrip) {
++  for (const SavedDefaultEngine& engine :
++       {SavedDefaultEngine{SavedDefaultEngine::Kind::kBuiltIn, "startpage"},
++        SavedDefaultEngine{SavedDefaultEngine::Kind::kBuiltIn, "ddg-onion"},
++        SavedDefaultEngine{SavedDefaultEngine::Kind::kUser, "mine"}}) {
++    EXPECT_EQ(ParseSavedDefaultEngine(SerializeSavedDefaultEngine(engine)),
++              engine);
++  }
++  EXPECT_TRUE(SerializeSavedDefaultEngine(SavedDefaultEngine()).empty());
++  EXPECT_EQ(ParseSavedDefaultEngine(base::DictValue()), SavedDefaultEngine());
++}
++
++TEST(SearchEnginePersistenceTest, DefaultEngineSerializedFormIsStable) {
++  EXPECT_EQ(SerializeSavedDefaultEngine(
++                {SavedDefaultEngine::Kind::kBuiltIn, "wikipedia"}),
++            DictFromJson(R"({"kind": "builtin", "value": "wikipedia"})"));
++  EXPECT_EQ(SerializeSavedDefaultEngine({SavedDefaultEngine::Kind::kUser, "mine"}),
++            DictFromJson(R"({"kind": "user", "value": "mine"})"));
++}
++
++TEST(SearchEnginePersistenceTest, DefaultEngineRejectsWhatIsNotAChoice) {
++  // An identifier that is not one of Tor Browser's six, Chromium's names for
++  // engines, a wrong kind, a missing field, an empty or odd keyword: no choice.
++  for (std::string_view json : {
++           R"({"kind": "builtin", "value": "google"})",
++           R"({"kind": "builtin", "value": ""})",
++           R"({"kind": "builtin", "value": "DDG"})",
++           R"({"kind": "builtin", "value": 5})",
++           R"({"kind": "user", "value": ""})",
++           R"({"kind": "user", "value": "a b"})",
++           R"({"kind": "user"})",
++           R"({"kind": "other", "value": "ddg"})",
++           R"({"value": "ddg"})",
++           R"({"kind": 1, "value": "ddg"})",
++           R"({})"}) {
++    SCOPED_TRACE(json);
++    EXPECT_EQ(ParseSavedDefaultEngine(DictFromJson(json)),
++              SavedDefaultEngine());
++  }
++}
++
++TEST(SearchEnginePersistenceTest, EveryBuiltInIdentifierIsAcceptedAndMapsToItsId) {
++  for (const auto& entry : regional_capabilities::davidium::GetTorBrowserEngines()) {
++    const SavedDefaultEngine saved{SavedDefaultEngine::Kind::kBuiltIn,
++                                   std::string(entry.identifier)};
++    EXPECT_EQ(ParseSavedDefaultEngine(SerializeSavedDefaultEngine(saved)), saved);
++    EXPECT_EQ(PrepopulateIdForSavedDefault(saved), entry.engine->id);
++  }
++  EXPECT_EQ(PrepopulateIdForSavedDefault(SavedDefaultEngine()), 0);
++  EXPECT_EQ(PrepopulateIdForSavedDefault(
++                {SavedDefaultEngine::Kind::kUser, "ddg"}),
++            0);
++  EXPECT_EQ(PrepopulateIdForSavedDefault(
++                {SavedDefaultEngine::Kind::kBuiltIn, "nope"}),
++            0);
++}
++
++// ---- restoring the engines ----
++
++TEST(SearchEnginePersistenceTest, RestoreSkipsKeywordsThatAreTaken) {
++  const std::vector<SavedSearchEngine> saved = {
++      Engine("A", "a"), Engine("Ddg", "duckduckgo"), Engine("B", "b"),
++      Engine("Wiki", "WIKIPEDIA")};
++  // The keywords of Tor Browser's six engines, and one more.
++  const std::vector<std::string> taken = {"duckduckgo", "ddgnoai", "ddgonion",
++                                          "startpage", "startpage-onion",
++                                          "wikipedia", "@history"};
++  const auto restore = SelectEnginesToRestore(saved, taken);
++  ASSERT_EQ(restore.size(), 2u);
++  EXPECT_EQ(restore[0].keyword, "a");
++  EXPECT_EQ(restore[1].keyword, "b");
++}
++
++TEST(SearchEnginePersistenceTest, RestoreKeepsTheFirstOfTwoWithOneKeyword) {
++  const auto restore = SelectEnginesToRestore(
++      {Engine("First", "k"), Engine("Second", "K"), Engine("Third", "t")}, {});
++  ASSERT_EQ(restore.size(), 2u);
++  EXPECT_EQ(restore[0].name, "First");
++  EXPECT_EQ(restore[1].name, "Third");
++}
++
++TEST(SearchEnginePersistenceTest, RestoreDropsInvalidEngines) {
++  EXPECT_THAT(SelectEnginesToRestore(
++                  {Engine("Bad", "bad", "javascript:{searchTerms}")}, {}),
++              IsEmpty());
++}
++
++TEST(SearchEnginePersistenceTest, RestoreOfNothingIsNothing) {
++  EXPECT_THAT(SelectEnginesToRestore({}, {"a"}), IsEmpty());
++}
++
++// ---- saving the default ----
++
++TEST(SearchEnginePersistenceTest, SavesTheUsersChoiceOfABuiltInEngine) {
++  const auto& startpage = TemplateURLPrepopulateData::davidium_startpage;
++  const auto saved = ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kUser, startpage.id, "startpage"});
++  ASSERT_TRUE(saved);
++  EXPECT_EQ(*saved, (SavedDefaultEngine{SavedDefaultEngine::Kind::kBuiltIn,
++                                        "startpage"}));
++}
++
++TEST(SearchEnginePersistenceTest, SavesTheUsersChoiceOfTheirOwnEngine) {
++  const auto saved = ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kUser, 0, "mine"});
++  ASSERT_TRUE(saved);
++  EXPECT_EQ(*saved,
++            (SavedDefaultEngine{SavedDefaultEngine::Kind::kUser, "mine"}));
++}
++
++TEST(SearchEnginePersistenceTest, ClearsTheChoiceWhenTheDefaultIsTheFallback) {
++  const auto saved = ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kFallback,
++       TemplateURLPrepopulateData::davidium_ddg.id, "duckduckgo"});
++  ASSERT_TRUE(saved);
++  EXPECT_EQ(*saved, SavedDefaultEngine());
++}
++
++TEST(SearchEnginePersistenceTest, LeavesTheChoiceAloneWhilePolicyOrAnExtensionDecides) {
++  EXPECT_FALSE(ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kOther, 0, "policy"}));
++  EXPECT_FALSE(ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kOther, TemplateURLPrepopulateData::davidium_wikipedia.id,
++       "wikipedia"}));
++}
++
++TEST(SearchEnginePersistenceTest, DoesNotSaveWhatCannotBeRestored) {
++  // An upstream engine (Google, Bing: ids 1 and 3), or no keyword.
++  EXPECT_FALSE(ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kUser, TemplateURLPrepopulateData::google.id, "google.com"}));
++  EXPECT_FALSE(ComputeDefaultEngineToSave(
++      {DefaultEngineSource::kUser, TemplateURLPrepopulateData::duckduckgo.id,
++       "duckduckgo.com"}));
++  EXPECT_FALSE(ComputeDefaultEngineToSave({DefaultEngineSource::kUser, 0, ""}));
++}
++
++}  // namespace
++}  // namespace davidium
+diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -221,6 +221,7 @@
+ #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
+ #include "chrome/browser/search_engine_choice/search_engine_choice_service_factory.h"
+ #include "chrome/browser/search_engines/ai_mode_button_service_factory.h"
++#include "chrome/browser/search_engines/davidium_search_engines_service_factory.h"
+ #include "chrome/browser/search_engines/template_url_fetcher_factory.h"
+ #include "chrome/browser/search_engines/template_url_prepopulate_data_resolver_factory.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+@@ -1516,6 +1517,9 @@ void ChromeBrowserMainExtraPartsProfiles::
+ #if BUILDFLAG(IS_ANDROID)
+   tabs::TabStateStorageServiceFactory::GetInstance();
+ #endif
++  // davidium: keeps the user's default search engine and added engines across
++  // the reset on exit.
++  DavidiumSearchEnginesServiceFactory::GetInstance();
+   TemplateURLFetcherFactory::GetInstance();
+   TemplateURLPrepopulateData::ResolverFactory::GetInstance();
+   TemplateURLServiceFactory::GetInstance();
+diff --git a/chrome/browser/search_engines/BUILD.gn b/chrome/browser/search_engines/BUILD.gn
+--- a/chrome/browser/search_engines/BUILD.gn
++++ b/chrome/browser/search_engines/BUILD.gn
+@@ -11,6 +11,8 @@ source_set("search_engines") {
+   public = [
+     "ai_mode_button_service_factory.h",
+     "chrome_template_url_service_client.h",
++    "davidium_search_engines_service.h",
++    "davidium_search_engines_service_factory.h",
+     "template_url_fetcher_factory.h",
+     "template_url_prepopulate_data_resolver_factory.h",
+     "template_url_service_factory.h",
+@@ -20,6 +22,8 @@ source_set("search_engines") {
+   sources = [
+     "ai_mode_button_service_factory.cc",
+     "chrome_template_url_service_client.cc",
++    "davidium_search_engines_service.cc",
++    "davidium_search_engines_service_factory.cc",
+     "template_url_fetcher_factory.cc",
+     "template_url_prepopulate_data_resolver_factory.cc",
+     "template_url_service_factory.cc",
+@@ -35,6 +39,7 @@ source_set("search_engines") {
+ 
+   deps = [
+     "//chrome/browser:browser_process",
++    "//chrome/browser/davidium:search_engine_persistence",
+     "//chrome/browser/google",
+     "//chrome/browser/history",
+     "//chrome/browser/metrics",
+@@ -46,6 +51,7 @@ source_set("search_engines") {
+     "//components/google/core/common",
+     "//components/pref_registry",
+     "//components/regional_capabilities",
++    "//components/regional_capabilities:davidium_search_engines",
+     "//components/strings",
+     "//components/version_info",
+     "//content/public/browser",
+@@ -125,6 +131,7 @@ source_set("test_support") {
+ source_set("unit_tests") {
+   testonly = true
+   sources = [
++    "davidium_search_engines_service_unittest.cc",
+     "template_url_fetcher_unittest.cc",
+     "template_url_parser_unittest.cc",
+     "template_url_service_sync_unittest.cc",
+@@ -134,8 +141,11 @@ source_set("unit_tests") {
+     ":search_engines",
+     "//base",
+     "//base/test:test_support",
++    "//chrome/browser/davidium:search_engine_persistence",
+     "//chrome/test:test_support",
+     "//components/google/core/common",
++    "//components/prefs:test_support",
++    "//components/regional_capabilities:davidium_search_engines",
+     "//components/search_engines",
+     "//components/search_engines:test_support",
+     "//components/sync:test_support",
+@@ -143,6 +153,7 @@ source_set("unit_tests") {
+     "//services/data_decoder/public/cpp:test_support",
+     "//testing/gmock",
+     "//testing/gtest",
++    "//third_party/search_engines_data:prepopulated_engines",
+   ]
+ 
+   if (enable_extensions_core && is_android) {
+diff --git a/chrome/browser/search_engines/davidium_search_engines_service.cc b/chrome/browser/search_engines/davidium_search_engines_service.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/search_engines/davidium_search_engines_service.cc
+@@ -0,0 +1,199 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/search_engines/davidium_search_engines_service.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/auto_reset.h"
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/davidium/search_engine_persistence.h"
++#include "components/prefs/pref_service.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
++#include "components/search_engines/default_search_manager.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_data.h"
++#include "components/search_engines/template_url_starter_pack_data.h"
++#include "components/search_engines/util.h"
++
++namespace {
++
++// The engines that the user added by hand: a normal engine with no prepopulated
++// id and no starter pack id, that no policy made and that was not made from a
++// site (an engine made from a site is "safe for autoreplace").
++bool IsAddedByTheUser(const TemplateURL& turl) {
++  return turl.type() == TemplateURL::NORMAL && turl.prepopulate_id() == 0 &&
++         turl.starter_pack_id() ==
++             template_url_starter_pack_data::StarterPackId::kNone &&
++         turl.policy_origin() == TemplateURLData::PolicyOrigin::kNoPolicy &&
++         !turl.safe_for_autoreplace();
++}
++
++davidium::DefaultEngineSource ToDefaultEngineSource(
++    DefaultSearchManager::Source source) {
++  switch (source) {
++    case DefaultSearchManager::FROM_USER:
++      return davidium::DefaultEngineSource::kUser;
++    case DefaultSearchManager::FROM_FALLBACK:
++      return davidium::DefaultEngineSource::kFallback;
++    case DefaultSearchManager::FROM_POLICY:
++    case DefaultSearchManager::FROM_POLICY_RECOMMENDED:
++    case DefaultSearchManager::FROM_EXTENSION:
++      return davidium::DefaultEngineSource::kOther;
++  }
++  return davidium::DefaultEngineSource::kOther;
++}
++
++}  // namespace
++
++DavidiumSearchEnginesService::DavidiumSearchEnginesService(
++    TemplateURLService* template_url_service,
++    PrefService* local_state)
++    : template_url_service_(template_url_service), local_state_(local_state) {
++  if (!regional_capabilities::davidium::IsTorBrowserEngineListActive() ||
++      !template_url_service_ || !local_state_) {
++    return;
++  }
++  observation_.Observe(template_url_service_);
++  if (template_url_service_->loaded()) {
++    OnTemplateURLServiceLoaded();
++  } else {
++    on_loaded_subscription_ = template_url_service_->RegisterOnLoadedCallback(
++        base::BindOnce(&DavidiumSearchEnginesService::OnTemplateURLServiceLoaded,
++                       base::Unretained(this)));
++    template_url_service_->Load();
++  }
++}
++
++DavidiumSearchEnginesService::~DavidiumSearchEnginesService() = default;
++
++void DavidiumSearchEnginesService::Shutdown() {
++  on_loaded_subscription_ = base::CallbackListSubscription();
++  observation_.Reset();
++  template_url_service_ = nullptr;
++  local_state_ = nullptr;
++}
++
++void DavidiumSearchEnginesService::OnTemplateURLServiceShuttingDown() {
++  on_loaded_subscription_ = base::CallbackListSubscription();
++  observation_.Reset();
++  template_url_service_ = nullptr;
++}
++
++void DavidiumSearchEnginesService::OnTemplateURLServiceChanged() {
++  // Before the saved settings are back, a change is the load or the restore, not
++  // the user, and saving it would replace what is stored with the defaults.
++  if (!restored_ || restoring_ || !template_url_service_ || !local_state_) {
++    return;
++  }
++  Save();
++}
++
++void DavidiumSearchEnginesService::OnTemplateURLServiceLoaded() {
++  if (!template_url_service_ || !local_state_) {
++    return;
++  }
++  Restore();
++  restored_ = true;
++  // What could not be restored (an engine that no longer passes the checks, a
++  // keyword that is now taken) is dropped from Local State now, not kept for
++  // ever.
++  Save();
++}
++
++void DavidiumSearchEnginesService::Restore() {
++  base::AutoReset<bool> restoring(&restoring_, true);
++
++  // The engines the user added.
++  const std::vector<davidium::SavedSearchEngine> saved =
++      davidium::ParseSavedSearchEngines(
++          local_state_->GetList(davidium::kSearchUserEnginesPref));
++  std::vector<std::string> taken_keywords;
++  for (const TemplateURL* turl : template_url_service_->GetTemplateURLs()) {
++    taken_keywords.push_back(base::UTF16ToUTF8(turl->keyword()));
++  }
++  for (const davidium::SavedSearchEngine& engine :
++       davidium::SelectEnginesToRestore(saved, taken_keywords)) {
++    // The same check that the settings page applies to the URL of an engine the
++    // user adds.
++    if (!IsSearchEngineURLValidToUse(
++            engine.url, template_url_service_, /*existing_url=*/nullptr)) {
++      continue;
++    }
++    TemplateURLData data;
++    data.SetShortName(base::UTF8ToUTF16(engine.name));
++    data.SetKeyword(base::UTF8ToUTF16(engine.keyword));
++    data.SetURL(engine.url);
++    data.is_active = TemplateURLData::ActiveStatus::kTrue;
++    template_url_service_->Add(std::make_unique<TemplateURL>(data));
++  }
++
++  // The default engine. A policy or an extension that decides the default keeps
++  // deciding: CanMakeDefault() is false then.
++  const davidium::SavedDefaultEngine saved_default =
++      davidium::ParseSavedDefaultEngine(
++          local_state_->GetDict(davidium::kSearchDefaultEnginePref));
++  TemplateURL* chosen = nullptr;
++  switch (saved_default.kind) {
++    case davidium::SavedDefaultEngine::Kind::kNone:
++      break;
++    case davidium::SavedDefaultEngine::Kind::kBuiltIn: {
++      const int id = davidium::PrepopulateIdForSavedDefault(saved_default);
++      for (TemplateURL* turl : template_url_service_->GetTemplateURLs()) {
++        if (id != 0 && turl->prepopulate_id() == id) {
++          chosen = turl;
++          break;
++        }
++      }
++      break;
++    }
++    case davidium::SavedDefaultEngine::Kind::kUser: {
++      TemplateURL* turl = template_url_service_->GetTemplateURLForKeyword(
++          base::UTF8ToUTF16(saved_default.value));
++      if (turl && IsAddedByTheUser(*turl)) {
++        chosen = turl;
++      }
++      break;
++    }
++  }
++  if (chosen && template_url_service_->CanMakeDefault(chosen)) {
++    template_url_service_->SetUserSelectedDefaultSearchProvider(chosen);
++  }
++}
++
++void DavidiumSearchEnginesService::Save() {
++  std::vector<davidium::SavedSearchEngine> engines;
++  for (const TemplateURL* turl : template_url_service_->GetTemplateURLs()) {
++    if (!IsAddedByTheUser(*turl)) {
++      continue;
++    }
++    engines.push_back({base::UTF16ToUTF8(turl->short_name()),
++                       base::UTF16ToUTF8(turl->keyword()), turl->url()});
++  }
++  base::ListValue list = davidium::SerializeSavedSearchEngines(engines);
++  if (list != local_state_->GetList(davidium::kSearchUserEnginesPref)) {
++    local_state_->SetList(davidium::kSearchUserEnginesPref, std::move(list));
++  }
++
++  davidium::DefaultEngineState state;
++  state.source =
++      ToDefaultEngineSource(template_url_service_->default_search_provider_source());
++  if (const TemplateURL* default_provider =
++          template_url_service_->GetDefaultSearchProvider()) {
++    state.prepopulate_id = default_provider->prepopulate_id();
++    state.keyword = base::UTF16ToUTF8(default_provider->keyword());
++  }
++  if (std::optional<davidium::SavedDefaultEngine> to_save =
++          davidium::ComputeDefaultEngineToSave(state)) {
++    base::DictValue dict = davidium::SerializeSavedDefaultEngine(*to_save);
++    if (dict != local_state_->GetDict(davidium::kSearchDefaultEnginePref)) {
++      local_state_->SetDict(davidium::kSearchDefaultEnginePref,
++                            std::move(dict));
++    }
++  }
++}
+diff --git a/chrome/browser/search_engines/davidium_search_engines_service.h b/chrome/browser/search_engines/davidium_search_engines_service.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/search_engines/davidium_search_engines_service.h
+@@ -0,0 +1,75 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_H_
++#define CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_H_
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/search_engines/template_url_service_observer.h"
++
++class PrefService;
++
++// Keeps the user's search settings across davidium's reset on exit, like Tor
++// Browser, whose search.json.mozlz4 stays in its profile: the default engine
++// the user chose, and the engines the user added by hand in
++// chrome://settings/search (name, keyword and search URL). davidium deletes the
++// profile at exit (docs/design.md, "Session reset"), and the search engines are
++// in the profile, so this service keeps them in Local State and puts them back
++// when the TemplateURLService has loaded. The rules (what is kept, what is
++// accepted back) are in chrome/browser/davidium/search_engine_persistence.h.
++//
++// Nothing that comes from a visited site is kept: an engine that a page offers
++// is never added (--disable-search-engine-collection is always set) and an
++// engine that is not `!safe_for_autoreplace()`, or that a policy or an
++// extension made, is not saved.
++//
++// The service does nothing unless Tor Browser's list of search engines is on
++// (regional_capabilities::davidium::IsTorBrowserEngineListActive()), which only
++// davidium's start-up code turns on, so the upstream tests are not affected.
++class DavidiumSearchEnginesService : public KeyedService,
++                                     public TemplateURLServiceObserver {
++ public:
++  // `template_url_service` and `local_state` must outlive this service
++  // (KeyedService order and the browser process).
++  DavidiumSearchEnginesService(TemplateURLService* template_url_service,
++                               PrefService* local_state);
++  DavidiumSearchEnginesService(const DavidiumSearchEnginesService&) = delete;
++  DavidiumSearchEnginesService& operator=(const DavidiumSearchEnginesService&) =
++      delete;
++  ~DavidiumSearchEnginesService() override;
++
++  // KeyedService:
++  void Shutdown() override;
++
++  // TemplateURLServiceObserver:
++  void OnTemplateURLServiceChanged() override;
++  void OnTemplateURLServiceShuttingDown() override;
++
++  // True once the saved engines and default are back, and changes are saved.
++  bool restored() const { return restored_; }
++
++ private:
++  // Called when the TemplateURLService has loaded (or at once if it has).
++  void OnTemplateURLServiceLoaded();
++  // Adds the saved engines and selects the saved default.
++  void Restore();
++  // Writes the user's engines and default to Local State if they changed.
++  void Save();
++
++  raw_ptr<TemplateURLService> template_url_service_;
++  raw_ptr<PrefService> local_state_;
++  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
++      observation_{this};
++  base::CallbackListSubscription on_loaded_subscription_;
++  // True while Restore() changes the service, so that Save() does not take its
++  // half-done state for a change by the user.
++  bool restoring_ = false;
++  bool restored_ = false;
++};
++
++#endif  // CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_H_
+diff --git a/chrome/browser/search_engines/davidium_search_engines_service_factory.cc b/chrome/browser/search_engines/davidium_search_engines_service_factory.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/search_engines/davidium_search_engines_service_factory.cc
+@@ -0,0 +1,69 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/search_engines/davidium_search_engines_service_factory.h"
++
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_selections.h"
++#include "chrome/browser/search_engines/davidium_search_engines_service.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "components/search_engines/template_url_service.h"
++
++// static
++DavidiumSearchEnginesService*
++DavidiumSearchEnginesServiceFactory::GetForProfile(Profile* profile) {
++  return static_cast<DavidiumSearchEnginesService*>(
++      GetInstance()->GetServiceForBrowserContext(profile, /*create=*/true));
++}
++
++// static
++DavidiumSearchEnginesServiceFactory*
++DavidiumSearchEnginesServiceFactory::GetInstance() {
++  static base::NoDestructor<DavidiumSearchEnginesServiceFactory> instance;
++  return instance.get();
++}
++
++DavidiumSearchEnginesServiceFactory::DavidiumSearchEnginesServiceFactory()
++    : ProfileKeyedServiceFactory(
++          "DavidiumSearchEnginesService",
++          // davidium is a single-profile browser with no Guest windows. An
++          // Incognito profile (a policy can allow one) shares the engines of
++          // the regular profile and has nothing of its own to keep.
++          ProfileSelections::Builder()
++              .WithRegular(ProfileSelection::kOriginalOnly)
++              .WithGuest(ProfileSelection::kNone)
++              .WithSystem(ProfileSelection::kNone)
++              .WithAshInternals(ProfileSelection::kNone)
++              .Build()) {
++  DependsOn(TemplateURLServiceFactory::GetInstance());
++}
++
++DavidiumSearchEnginesServiceFactory::~DavidiumSearchEnginesServiceFactory() =
++    default;
++
++std::unique_ptr<KeyedService>
++DavidiumSearchEnginesServiceFactory::BuildServiceInstanceForBrowserContext(
++    content::BrowserContext* context) const {
++  Profile* profile = Profile::FromBrowserContext(context);
++  TemplateURLService* template_url_service =
++      TemplateURLServiceFactory::GetForProfile(profile);
++  if (!template_url_service || !g_browser_process) {
++    return nullptr;
++  }
++  return std::make_unique<DavidiumSearchEnginesService>(
++      template_url_service, g_browser_process->local_state());
++}
++
++bool DavidiumSearchEnginesServiceFactory::ServiceIsCreatedWithBrowserContext()
++    const {
++  return true;
++}
++
++bool DavidiumSearchEnginesServiceFactory::ServiceIsNULLWhileTesting() const {
++  // The unit tests build a TestingProfile with no TemplateURLService (its
++  // factory is null there too), and the service does nothing while Tor
++  // Browser's search engine list is off, which is what every test runs with.
++  return true;
++}
+diff --git a/chrome/browser/search_engines/davidium_search_engines_service_factory.h b/chrome/browser/search_engines/davidium_search_engines_service_factory.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/search_engines/davidium_search_engines_service_factory.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_FACTORY_H_
++#define CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_FACTORY_H_
++
++#include <memory>
++
++#include "base/no_destructor.h"
++#include "chrome/browser/profiles/profile_keyed_service_factory.h"
++
++class DavidiumSearchEnginesService;
++class Profile;
++
++namespace content {
++class BrowserContext;
++}
++
++// Creates the DavidiumSearchEnginesService of the regular profile, together
++// with the profile, so that the saved search settings are back before the user
++// searches.
++class DavidiumSearchEnginesServiceFactory : public ProfileKeyedServiceFactory {
++ public:
++  static DavidiumSearchEnginesService* GetForProfile(Profile* profile);
++  static DavidiumSearchEnginesServiceFactory* GetInstance();
++
++ private:
++  friend base::NoDestructor<DavidiumSearchEnginesServiceFactory>;
++  DavidiumSearchEnginesServiceFactory();
++  ~DavidiumSearchEnginesServiceFactory() override;
++
++  // BrowserContextKeyedServiceFactory:
++  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
++      content::BrowserContext* context) const override;
++  bool ServiceIsCreatedWithBrowserContext() const override;
++  bool ServiceIsNULLWhileTesting() const override;
++};
++
++#endif  // CHROME_BROWSER_SEARCH_ENGINES_DAVIDIUM_SEARCH_ENGINES_SERVICE_FACTORY_H_
+diff --git a/chrome/browser/search_engines/davidium_search_engines_service_unittest.cc b/chrome/browser/search_engines/davidium_search_engines_service_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/search_engines/davidium_search_engines_service_unittest.cc
+@@ -0,0 +1,246 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/search_engines/davidium_search_engines_service.h"
++
++#include <memory>
++#include <set>
++#include <string>
++#include <utility>
++
++#include "base/run_loop.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/davidium/search_engine_persistence.h"
++#include "chrome/browser/search_engines/template_url_service_test_util.h"
++#include "components/prefs/testing_pref_service.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_data.h"
++#include "components/search_engines/template_url_service.h"
++#include "content/public/test/browser_task_environment.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
++
++namespace {
++
++using regional_capabilities::davidium::GetTorBrowserEngines;
++
++constexpr char16_t kMyKeyword[] = u"mine";
++constexpr char kMyUrl[] = "https://search.example.com/find?q={searchTerms}";
++
++// One run of the browser: a profile that is new (davidium deletes the profile at
++// exit), a TemplateURLService that loads, and the service. Local State, which
++// the reset on exit keeps, is shared by the runs of a test.
++class BrowserRun {
++ public:
++  explicit BrowserRun(PrefService* local_state, bool create_service_before_load) {
++    if (create_service_before_load) {
++      service_ = std::make_unique<DavidiumSearchEnginesService>(
++          util_.model(), local_state);
++      base::RunLoop().RunUntilIdle();
++      EXPECT_TRUE(util_.model()->loaded());
++    } else {
++      util_.VerifyLoad();
++      service_ = std::make_unique<DavidiumSearchEnginesService>(
++          util_.model(), local_state);
++    }
++  }
++  ~BrowserRun() {
++    service_.reset();
++  }
++
++  TemplateURLService* model() { return util_.model(); }
++  DavidiumSearchEnginesService* service() { return service_.get(); }
++
++  const TemplateURL* ByPrepopulateId(int id) {
++    for (const TemplateURL* turl : model()->GetTemplateURLs()) {
++      if (turl->prepopulate_id() == id) {
++        return turl;
++      }
++    }
++    return nullptr;
++  }
++
++  // What the user does in chrome://settings/search: adds an engine.
++  TemplateURL* UserAddsEngine(const std::u16string& keyword,
++                              const std::string& url) {
++    TemplateURLData data;
++    data.SetShortName(u"My engine");
++    data.SetKeyword(keyword);
++    data.SetURL(url);
++    data.is_active = TemplateURLData::ActiveStatus::kTrue;
++    return model()->Add(std::make_unique<TemplateURL>(data));
++  }
++
++ private:
++  TemplateURLServiceTestUtil util_;
++  std::unique_ptr<DavidiumSearchEnginesService> service_;
++};
++
++class DavidiumSearchEnginesServiceTest : public testing::Test {
++ protected:
++  void SetUp() override {
++    davidium::RegisterSearchEnginePersistencePrefs(local_state_.registry());
++    regional_capabilities::davidium::SetTorBrowserEngineListActive(true);
++  }
++  void TearDown() override {
++    regional_capabilities::davidium::SetTorBrowserEngineListActive(false);
++  }
++
++  content::BrowserTaskEnvironment task_environment_;
++  TestingPrefServiceSimple local_state_;
++};
++
++TEST_F(DavidiumSearchEnginesServiceTest, OffersTorBrowsersSixEnginesWithDdgAsDefault) {
++  BrowserRun run(&local_state_, /*create_service_before_load=*/false);
++  std::set<int> prepopulated_ids;
++  for (const TemplateURL* turl : run.model()->GetTemplateURLs()) {
++    if (turl->prepopulate_id() != 0) {
++      prepopulated_ids.insert(turl->prepopulate_id());
++    }
++  }
++  std::set<int> expected;
++  for (const auto& entry : GetTorBrowserEngines()) {
++    expected.insert(entry.engine->id);
++  }
++  EXPECT_EQ(prepopulated_ids, expected);
++
++  const TemplateURL* default_provider = run.model()->GetDefaultSearchProvider();
++  ASSERT_TRUE(default_provider);
++  EXPECT_EQ(default_provider->prepopulate_id(),
++            TemplateURLPrepopulateData::davidium_ddg.id);
++  EXPECT_TRUE(run.service()->restored());
++  // Nothing was chosen, so nothing is kept.
++  EXPECT_TRUE(local_state_.GetList(davidium::kSearchUserEnginesPref).empty());
++  EXPECT_TRUE(local_state_.GetDict(davidium::kSearchDefaultEnginePref).empty());
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, TheChoiceOfABuiltInDefaultSurvivesTheReset) {
++  {
++    BrowserRun run(&local_state_, false);
++    const TemplateURL* startpage_onion =
++        run.ByPrepopulateId(TemplateURLPrepopulateData::davidium_startpage_onion.id);
++    ASSERT_TRUE(startpage_onion);
++    run.model()->SetUserSelectedDefaultSearchProvider(
++        const_cast<TemplateURL*>(startpage_onion));
++    EXPECT_EQ(run.model()->GetDefaultSearchProvider(), startpage_onion);
++  }
++  EXPECT_EQ(local_state_.GetDict(davidium::kSearchDefaultEnginePref),
++            davidium::SerializeSavedDefaultEngine(
++                {davidium::SavedDefaultEngine::Kind::kBuiltIn,
++                 "startpage-onion"}));
++
++  // A new profile, a new run: the choice is back.
++  BrowserRun second(&local_state_, false);
++  const TemplateURL* default_provider = second.model()->GetDefaultSearchProvider();
++  ASSERT_TRUE(default_provider);
++  EXPECT_EQ(default_provider->prepopulate_id(),
++            TemplateURLPrepopulateData::davidium_startpage_onion.id);
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, AnAddedEngineAndItsChoiceAsDefaultSurvive) {
++  {
++    BrowserRun run(&local_state_, false);
++    TemplateURL* mine = run.UserAddsEngine(kMyKeyword, kMyUrl);
++    ASSERT_TRUE(mine);
++    run.model()->SetUserSelectedDefaultSearchProvider(mine);
++  }
++  const base::ListValue& saved =
++      local_state_.GetList(davidium::kSearchUserEnginesPref);
++  ASSERT_EQ(saved.size(), 1u);
++  EXPECT_EQ(*saved[0].GetDict().FindString("keyword"), "mine");
++  EXPECT_EQ(*saved[0].GetDict().FindString("url"), kMyUrl);
++  EXPECT_EQ(*saved[0].GetDict().FindString("name"), "My engine");
++
++  // The service is made before the model has loaded this time: the restore
++  // waits for the load.
++  BrowserRun second(&local_state_, /*create_service_before_load=*/true);
++  const TemplateURL* mine = second.model()->GetTemplateURLForKeyword(kMyKeyword);
++  ASSERT_TRUE(mine);
++  EXPECT_EQ(mine->url(), kMyUrl);
++  EXPECT_EQ(second.model()->GetDefaultSearchProvider(), mine);
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, ADeletedEngineIsNotKept) {
++  {
++    BrowserRun run(&local_state_, false);
++    TemplateURL* mine = run.UserAddsEngine(kMyKeyword, kMyUrl);
++    ASSERT_TRUE(mine);
++    run.model()->Remove(mine);
++  }
++  EXPECT_TRUE(local_state_.GetList(davidium::kSearchUserEnginesPref).empty());
++  BrowserRun second(&local_state_, false);
++  EXPECT_FALSE(second.model()->GetTemplateURLForKeyword(kMyKeyword));
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, ADefaultThatWasRemovedFallsBackToDdg) {
++  {
++    BrowserRun run(&local_state_, false);
++    TemplateURL* mine = run.UserAddsEngine(kMyKeyword, kMyUrl);
++    run.model()->SetUserSelectedDefaultSearchProvider(mine);
++    // Back to Tor Browser's default, then delete the engine.
++    run.model()->SetUserSelectedDefaultSearchProvider(const_cast<TemplateURL*>(
++        run.ByPrepopulateId(TemplateURLPrepopulateData::davidium_ddg.id)));
++    run.model()->Remove(mine);
++  }
++  BrowserRun second(&local_state_, false);
++  const TemplateURL* default_provider = second.model()->GetDefaultSearchProvider();
++  ASSERT_TRUE(default_provider);
++  EXPECT_EQ(default_provider->prepopulate_id(),
++            TemplateURLPrepopulateData::davidium_ddg.id);
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, WhatCameFromASiteIsNotKept) {
++  {
++    BrowserRun run(&local_state_, false);
++    // An engine made from a visited site is safe for autoreplace.
++    TemplateURLData data;
++    data.SetShortName(u"From a site");
++    data.SetKeyword(u"fromsite");
++    data.SetURL("https://site.example/search?q={searchTerms}");
++    data.safe_for_autoreplace = true;
++    ASSERT_TRUE(run.model()->Add(std::make_unique<TemplateURL>(data)));
++  }
++  EXPECT_TRUE(local_state_.GetList(davidium::kSearchUserEnginesPref).empty());
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, ASavedEngineDoesNotReplaceOneThatExists) {
++  // Local State was written by something that wants the keyword of a built-in
++  // engine, and one with a URL that is not valid.
++  base::ListValue list;
++  list.Append(base::DictValue()
++                  .Set("name", "Impostor")
++                  .Set("keyword", "duckduckgo")
++                  .Set("url", "https://evil.example/?q={searchTerms}"));
++  list.Append(base::DictValue()
++                  .Set("name", "Script")
++                  .Set("keyword", "js")
++                  .Set("url", "javascript:alert({searchTerms})"));
++  list.Append(base::DictValue()
++                  .Set("name", "Fine")
++                  .Set("keyword", "fine")
++                  .Set("url", "https://fine.example/?q={searchTerms}"));
++  local_state_.SetList(davidium::kSearchUserEnginesPref, std::move(list));
++
++  BrowserRun run(&local_state_, false);
++  const TemplateURL* ddg =
++      run.ByPrepopulateId(TemplateURLPrepopulateData::davidium_ddg.id);
++  ASSERT_TRUE(ddg);
++  EXPECT_EQ(ddg->short_name(), u"DuckDuckGo");
++  EXPECT_EQ(run.model()->GetTemplateURLForKeyword(u"duckduckgo"), ddg);
++  EXPECT_FALSE(run.model()->GetTemplateURLForKeyword(u"js"));
++  EXPECT_TRUE(run.model()->GetTemplateURLForKeyword(u"fine"));
++  // What was refused is dropped from Local State.
++  EXPECT_EQ(local_state_.GetList(davidium::kSearchUserEnginesPref).size(), 1u);
++}
++
++TEST_F(DavidiumSearchEnginesServiceTest, DoesNothingWhileTheUpstreamListIsUsed) {
++  regional_capabilities::davidium::ScopedUseUpstreamEngineListForTesting upstream(true);
++  BrowserRun run(&local_state_, false);
++  EXPECT_FALSE(run.service()->restored());
++  run.UserAddsEngine(kMyKeyword, kMyUrl);
++  EXPECT_TRUE(local_state_.GetList(davidium::kSearchUserEnginesPref).empty());
++}
++
++}  // namespace
+diff --git a/chrome/test/base/BUILD.gn b/chrome/test/base/BUILD.gn
+--- a/chrome/test/base/BUILD.gn
++++ b/chrome/test/base/BUILD.gn
+@@ -843,6 +843,7 @@ if (!is_android) {
+       "//base/test:test_support",
+       "//chrome/browser/davidium:tor_connect",
+       "//components/feature_engagement/test:test_support",
++      "//components/regional_capabilities:davidium_search_engines",
+       "//content/test:test_support",
+       "//testing/gtest",
+       "//ui/base",
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -531,6 +531,12 @@ void InProcessBrowserTest::SetUp() {
+   // ShouldRestoreUpstreamIncognitoDefault().
+   upstream_incognito_default_.emplace(
+       /*use_upstream_default=*/ShouldRestoreUpstreamIncognitoDefault());
++  // davidium: the browser of this test runs davidium's start-up code, which
++  // turns on Tor Browser's search engine list. The upstream tests expect
++  // upstream's regional lists, so the list stays off unless the test asks for
++  // it. See ShouldRestoreUpstreamSearchEngineList().
++  upstream_search_engine_list_.emplace(
++      /*use_upstream_list=*/ShouldRestoreUpstreamSearchEngineList());
+ 
+   // davidium: no redirect to the Connect page, no status chip (see
+   // ShouldDisableUpstreamConnectStage()).
+@@ -727,6 +733,7 @@ void InProcessBrowserTest::TearDown() {
+ 
+   // davidium: after the browser, and so its profiles, are gone.
+   upstream_incognito_default_.reset();
++  upstream_search_engine_list_.reset();
+   upstream_connect_stage_.reset();
+ 
+   StubResolverConfigReader::SetDnsOverriddenForTesting(false);
+@@ -837,6 +844,9 @@ bool InProcessBrowserTest::ShouldRestoreUpstreamIncognitoDefault() const {
+   return true;
+ }
+ 
++bool InProcessBrowserTest::ShouldRestoreUpstreamSearchEngineList() const {
++  return true;
++}
+ 
+ bool InProcessBrowserTest::ShouldDisableUpstreamConnectStage() const {
+   return true;
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "components/feature_engagement/test/scoped_iph_feature_list.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
+ #include "content/public/test/browser_test_base.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+@@ -236,6 +237,15 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // The policy IncognitoModeAvailability still overrides either default.
+   virtual bool ShouldRestoreUpstreamIncognitoDefault() const;
+ 
++  // davidium: davidium's start-up code makes every region offer Tor Browser's
++  // six search engines (components/regional_capabilities/
++  // davidium_search_engines.h), but the upstream tests are written for the
++  // regional lists of Chromium (Google, Bing, ...). By default SetUp() keeps
++  // the list off for the whole test (the browser starts later, so its profiles
++  // see upstream's lists). A test of davidium's own list overrides this to
++  // return false. Persistence of the user's search settings
++  // (DavidiumSearchEnginesService) does nothing while the list is off.
++  virtual bool ShouldRestoreUpstreamSearchEngineList() const;
+ 
+   // davidium: the browser of this test runs davidium's start-up code, whose
+   // Connect stage sends http and https loads to chrome://davidium-home (the
+@@ -502,6 +512,10 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   std::optional<IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting>
+       upstream_incognito_default_;
+ 
++  // davidium: see ShouldRestoreUpstreamSearchEngineList().
++  std::optional<
++      regional_capabilities::davidium::ScopedUseUpstreamEngineListForTesting>
++      upstream_search_engine_list_;
+ 
+   // davidium: see ShouldDisableUpstreamConnectStage().
+   std::optional<davidium::ScopedDisableConnectStageForTesting>
+diff --git a/components/regional_capabilities/BUILD.gn b/components/regional_capabilities/BUILD.gn
+--- a/components/regional_capabilities/BUILD.gn
++++ b/components/regional_capabilities/BUILD.gn
+@@ -32,6 +32,7 @@ static_library("regional_capabilities") {
+   deps = [
+     ":country_access_reason",
+     ":data",
++    ":davidium_search_engines",
+     "//base/version_info",
+     "//components/country_codes",
+     "//components/metrics",
+@@ -50,6 +51,20 @@ static_library("regional_capabilities") {
+   }
+ }
+ 
++# davidium: Tor Browser 16.0's list of search engines, offered for every country
++# once davidium's start-up code turns it on. Needs base and the generated
++# prepopulated engines only, so that davidium_unittests can test the list.
++source_set("davidium_search_engines") {
++  sources = [
++    "davidium_search_engines.cc",
++    "davidium_search_engines.h",
++  ]
++
++  public_deps = [ "//base" ]
++
++  deps = [ "//third_party/search_engines_data:prepopulated_engines" ]
++}
++
+ source_set("country_access_reason") {
+   visibility = [
+     ":*",
+@@ -148,6 +163,7 @@ source_set("unit_tests") {
+   deps = [
+     ":country_access_reason",
+     ":data",
++    ":davidium_search_engines",
+     ":regional_capabilities",
+     ":test_support",
+     "//base/test:test_support",
+diff --git a/components/regional_capabilities/davidium_search_engines.cc b/components/regional_capabilities/davidium_search_engines.cc
+new file mode 100644
+--- /dev/null
++++ b/components/regional_capabilities/davidium_search_engines.cc
+@@ -0,0 +1,89 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "components/regional_capabilities/davidium_search_engines.h"
++
++#include <array>
++
++#include "base/containers/to_vector.h"
++#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
++
++namespace regional_capabilities::davidium {
++
++namespace {
++
++using ::TemplateURLPrepopulateData::PrepopulatedEngine;
++
++// Tor Browser's order ("engineOrders" of base-browser-search-engines.json).
++constexpr std::array<TorBrowserEngine, 6> kTorBrowserEngines = {{
++    {"ddg", &TemplateURLPrepopulateData::davidium_ddg},
++    {"ddg-noai", &TemplateURLPrepopulateData::davidium_ddg_noai},
++    {"ddg-onion", &TemplateURLPrepopulateData::davidium_ddg_onion},
++    {"startpage", &TemplateURLPrepopulateData::davidium_startpage},
++    {"startpage-onion", &TemplateURLPrepopulateData::davidium_startpage_onion},
++    {"wikipedia", &TemplateURLPrepopulateData::davidium_wikipedia},
++}};
++
++// Set once, on the UI thread, before any profile exists.
++bool g_active = false;
++// Set by ScopedUseUpstreamEngineListForTesting.
++bool g_use_upstream_for_testing = false;
++
++}  // namespace
++
++base::span<const TorBrowserEngine> GetTorBrowserEngines() {
++  return kTorBrowserEngines;
++}
++
++const PrepopulatedEngine& GetTorBrowserDefaultEngine() {
++  // "globalDefault" of base-browser-search-engines.json is "ddg", which is also
++  // the first entry.
++  return *kTorBrowserEngines.front().engine;
++}
++
++const TorBrowserEngine* FindTorBrowserEngineByIdentifier(
++    std::string_view identifier) {
++  for (const TorBrowserEngine& entry : kTorBrowserEngines) {
++    if (entry.identifier == identifier) {
++      return &entry;
++    }
++  }
++  return nullptr;
++}
++
++const TorBrowserEngine* FindTorBrowserEngineByPrepopulateId(int id) {
++  for (const TorBrowserEngine& entry : kTorBrowserEngines) {
++    if (entry.engine->id == id) {
++      return &entry;
++    }
++  }
++  return nullptr;
++}
++
++std::vector<raw_ptr<const PrepopulatedEngine>>
++GetTorBrowserPrepopulatedEngines() {
++  return base::ToVector<raw_ptr<const PrepopulatedEngine>>(
++      kTorBrowserEngines, &TorBrowserEngine::engine);
++}
++
++bool IsTorBrowserEngineListActive() {
++  return g_active && !g_use_upstream_for_testing;
++}
++
++void SetTorBrowserEngineListActive(bool active) {
++  g_active = active;
++}
++
++ScopedUseUpstreamEngineListForTesting::ScopedUseUpstreamEngineListForTesting(
++    bool use_upstream_list)
++    : previous_(g_use_upstream_for_testing) {
++  g_use_upstream_for_testing = use_upstream_list;
++}
++
++ScopedUseUpstreamEngineListForTesting::
++    ~ScopedUseUpstreamEngineListForTesting() {
++  g_use_upstream_for_testing = previous_;
++}
++
++}  // namespace regional_capabilities::davidium
+diff --git a/components/regional_capabilities/davidium_search_engines.h b/components/regional_capabilities/davidium_search_engines.h
+new file mode 100644
+--- /dev/null
++++ b/components/regional_capabilities/davidium_search_engines.h
+@@ -0,0 +1,87 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef COMPONENTS_REGIONAL_CAPABILITIES_DAVIDIUM_SEARCH_ENGINES_H_
++#define COMPONENTS_REGIONAL_CAPABILITIES_DAVIDIUM_SEARCH_ENGINES_H_
++
++#include <string_view>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/memory/raw_ptr.h"
++
++namespace TemplateURLPrepopulateData {
++struct PrepopulatedEngine;
++}  // namespace TemplateURLPrepopulateData
++
++namespace regional_capabilities::davidium {
++
++// davidium offers the search engines of Tor Browser 16.0, in Tor Browser's
++// order, for every country and locale: DuckDuckGo (the default), DuckDuckGo
++// without AI, DuckDuckGo's onion site, Startpage, Startpage's onion site and
++// Wikipedia (en). The list is Tor Browser's
++// toolkit/components/search/content/base-browser-search-engines.json (tag
++// tor-browser-153.9.0esr-16.0-1, MPL-2.0, credited in NOTICE). The engines
++// themselves are in third_party/search_engines_data/resources/definitions/
++// prepopulated_engines.json ("davidium_*"), and no regional list refers to
++// them.
++
++// One entry of Tor Browser's list.
++struct TorBrowserEngine {
++  // Tor Browser's "identifier" of the engine ("ddg", "ddg-noai", "ddg-onion",
++  // "startpage", "startpage-onion", "wikipedia"). davidium stores this, and not
++  // the prepopulated id, when it keeps the user's choice of the default engine
++  // (chrome/browser/davidium/search_engine_persistence.h).
++  std::string_view identifier;
++  const TemplateURLPrepopulateData::PrepopulatedEngine* engine;
++};
++
++// The six entries, in Tor Browser's order. The first is the default engine.
++base::span<const TorBrowserEngine> GetTorBrowserEngines();
++
++// The default engine, "ddg".
++const TemplateURLPrepopulateData::PrepopulatedEngine&
++GetTorBrowserDefaultEngine();
++
++// The entry with Tor Browser's `identifier`, or null.
++const TorBrowserEngine* FindTorBrowserEngineByIdentifier(
++    std::string_view identifier);
++
++// The entry whose engine has the prepopulated `id`, or null. Upstream's
++// prepopulated ids (1 to 117) are never found here.
++const TorBrowserEngine* FindTorBrowserEngineByPrepopulateId(int id);
++
++// The six engines as the regional lists return them.
++std::vector<raw_ptr<const TemplateURLPrepopulateData::PrepopulatedEngine>>
++GetTorBrowserPrepopulatedEngines();
++
++// Whether the regional lists return the six engines for every country, in
++// place of the upstream lists. False until davidium's start-up code
++// (davidium::OnBrowserStartup()) calls SetTorBrowserEngineListActive(true), so
++// the unit tests of components (which do not run it) and the tests that use
++// ScopedUseUpstreamEngineListForTesting see upstream's data.
++bool IsTorBrowserEngineListActive();
++void SetTorBrowserEngineListActive(bool active);
++
++// Tests only. While one is alive IsTorBrowserEngineListActive() is false, also
++// after SetTorBrowserEngineListActive(true). InProcessBrowserTest keeps one
++// alive, because the browser it starts runs davidium's start-up code, and the
++// upstream browser tests are written for upstream's lists. A test of davidium's
++// own list creates one with `false`, or calls SetTorBrowserEngineListActive().
++class ScopedUseUpstreamEngineListForTesting {
++ public:
++  explicit ScopedUseUpstreamEngineListForTesting(bool use_upstream_list);
++  ScopedUseUpstreamEngineListForTesting(
++      const ScopedUseUpstreamEngineListForTesting&) = delete;
++  ScopedUseUpstreamEngineListForTesting& operator=(
++      const ScopedUseUpstreamEngineListForTesting&) = delete;
++  ~ScopedUseUpstreamEngineListForTesting();
++
++ private:
++  const bool previous_;
++};
++
++}  // namespace regional_capabilities::davidium
++
++#endif  // COMPONENTS_REGIONAL_CAPABILITIES_DAVIDIUM_SEARCH_ENGINES_H_
+diff --git a/components/regional_capabilities/regional_capabilities_utils.cc b/components/regional_capabilities/regional_capabilities_utils.cc
+--- a/components/regional_capabilities/regional_capabilities_utils.cc
++++ b/components/regional_capabilities/regional_capabilities_utils.cc
+@@ -21,6 +21,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/no_destructor.h"
+ #include "components/country_codes/country_codes.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
+ #include "components/regional_capabilities/eea_countries_ids.h"
+ #include "components/regional_capabilities/program_settings.h"
+ #include "components/regional_capabilities/regional_capabilities_prefs.h"
+@@ -195,6 +196,12 @@ std::vector<raw_ptr<const PrepopulatedEngine>> GetPrepopulatedEngines(
+     CountryId country_id,
+     PrefService& prefs,
+     SearchEngineListType search_engine_list_type) {
++  // davidium: Tor Browser 16.0's list, in its order, for every country and for
++  // both list types (not cut to the top 5, not shuffled).
++  if (davidium::IsTorBrowserEngineListActive()) {
++    return davidium::GetTorBrowserPrepopulatedEngines();
++  }
++
+   const RegionalSettings& regional_settings = GetRegionalSettings(country_id);
+   std::vector<raw_ptr<const PrepopulatedEngine>> engines;
+ 
+@@ -225,6 +232,11 @@ std::vector<raw_ptr<const PrepopulatedEngine>> GetPrepopulatedEngines(
+ 
+ std::vector<raw_ptr<const PrepopulatedEngine>>
+ GetAllEeaRegionPrepopulatedEngines() {
++  // davidium: the same list in every region.
++  if (davidium::IsTorBrowserEngineListActive()) {
++    return davidium::GetTorBrowserPrepopulatedEngines();
++  }
++
+   std::vector<raw_ptr<const PrepopulatedEngine>> result;
+ 
+   // We use a `flat_set` to filter out engines that have the same prepopulated
+@@ -248,6 +260,11 @@ GetAllEeaRegionPrepopulatedEngines() {
+ }
+ 
+ std::vector<raw_ptr<const PrepopulatedEngine>> GetDefaultPrepopulatedEngines() {
++  // davidium: the same list in every region.
++  if (davidium::IsTorBrowserEngineListActive()) {
++    return davidium::GetTorBrowserPrepopulatedEngines();
++  }
++
+   return base::ToVector<raw_ptr<const PrepopulatedEngine>>(
+       GetRegionalSettings(CountryId()).search_engines);
+ }
+@@ -275,6 +292,17 @@ GetPrepopulatedEnginesInRegionalLists() {
+     return base::span(overrides->all_engines);
+   }
+ 
++  // davidium: with Tor Browser's list on, the six engines are the only ones
++  // the regional lists reference. Everything that takes "the engines of the
++  // regional lists" as the engines to offer (the "more search engines" catalog
++  // of chrome://settings/search, behind the kSearchSettingsUpdate flag) then
++  // shows these six and not Bing, Yahoo and the others.
++  if (davidium::IsTorBrowserEngineListActive()) {
++    static base::NoDestructor<std::vector<raw_ptr<const PrepopulatedEngine>>>
++        tor_browser_engines(davidium::GetTorBrowserPrepopulatedEngines());
++    return base::span(*tor_browser_engines);
++  }
++
+   static base::NoDestructor<std::vector<raw_ptr<const PrepopulatedEngine>>>
+       engines_in_regional_lists(ComputePrepopulatedEnginesInRegionalLists());
+ 
+diff --git a/components/regional_capabilities/regional_capabilities_utils_unittest.cc b/components/regional_capabilities/regional_capabilities_utils_unittest.cc
+--- a/components/regional_capabilities/regional_capabilities_utils_unittest.cc
++++ b/components/regional_capabilities/regional_capabilities_utils_unittest.cc
+@@ -6,9 +6,12 @@
+ 
+ #include <algorithm>
+ 
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/test/gtest_util.h"
+ #include "components/country_codes/country_codes.h"
+ #include "components/regional_capabilities/access/country_access_reason.h"
++#include "components/regional_capabilities/davidium_search_engines.h"
+ #include "components/regional_capabilities/program_settings.h"
+ #include "components/regional_capabilities/regional_capabilities_prefs.h"
+ #include "components/sync_preferences/testing_pref_service_syncable.h"
+@@ -126,6 +129,59 @@ TEST(RegionalCapabilitiesUtilsTest, GetPrepopulatedEngines) {
+                 ->search_engines.size());
+ }
+ 
++// davidium: the regional lists are upstream's until davidium's start-up code
++// turns on Tor Browser's list, and then every country (and the default and EEA
++// lists) gets the same six engines, in order, whatever the list type.
++TEST(RegionalCapabilitiesUtilsTest, DavidiumTorBrowserEngineList) {
++  sync_preferences::TestingPrefServiceSyncable pref_service;
++  regional_capabilities::prefs::RegisterProfilePrefs(pref_service.registry());
++  const auto expected = davidium::GetTorBrowserPrepopulatedEngines();
++  ASSERT_EQ(expected.size(), 6u);
++
++  // Off by default: upstream's data, which is not Tor Browser's.
++  EXPECT_FALSE(davidium::IsTorBrowserEngineListActive());
++  country_codes::CountryId us_country_id("US");
++  EXPECT_NE(regional_capabilities::GetPrepopulatedEngines(
++                us_country_id, pref_service, SearchEngineListType::kTopN),
++            expected);
++
++  davidium::SetTorBrowserEngineListActive(true);
++  base::ScopedClosureRunner reset(base::BindOnce(
++      [] { davidium::SetTorBrowserEngineListActive(false); }));
++  EXPECT_TRUE(davidium::IsTorBrowserEngineListActive());
++
++  for (const char* country : {"US", "DE", "FR", "RU", "CN", "ZZ", "XX"}) {
++    for (SearchEngineListType type :
++         {SearchEngineListType::kTopN, SearchEngineListType::kShuffled}) {
++      EXPECT_EQ(regional_capabilities::GetPrepopulatedEngines(
++                    country_codes::CountryId(country), pref_service, type),
++                expected)
++          << country;
++    }
++  }
++  EXPECT_EQ(regional_capabilities::GetDefaultPrepopulatedEngines(), expected);
++  EXPECT_EQ(regional_capabilities::GetAllEeaRegionPrepopulatedEngines(),
++            expected);
++  // The "more search engines" catalog is built from the engines of the regional
++  // lists, and must not offer Bing, Yahoo and the others next to the six.
++  EXPECT_TRUE(std::ranges::equal(
++      regional_capabilities::GetPrepopulatedEnginesInRegionalLists(),
++      expected));
++
++  // A test that needs upstream's lists gets them back.
++  {
++    davidium::ScopedUseUpstreamEngineListForTesting upstream(true);
++    EXPECT_FALSE(davidium::IsTorBrowserEngineListActive());
++    EXPECT_NE(regional_capabilities::GetPrepopulatedEngines(
++                  us_country_id, pref_service, SearchEngineListType::kTopN),
++              expected);
++    EXPECT_GT(regional_capabilities::GetPrepopulatedEnginesInRegionalLists()
++                  .size(),
++              expected.size());
++  }
++  EXPECT_TRUE(davidium::IsTorBrowserEngineListActive());
++}
++
+ TEST(RegionalCapabilitiesUtilsTest, GetPrepopulatedEnginesOverrideForTesting) {
+   // No overrides, should fail a CHECK.
+   EXPECT_CHECK_DEATH(
+diff --git a/components/search_engines/template_url_prepopulate_data.cc b/components/search_engines/template_url_prepopulate_data.cc
+--- a/components/search_engines/template_url_prepopulate_data.cc
++++ b/components/search_engines/template_url_prepopulate_data.cc
+@@ -356,7 +356,10 @@ std::unique_ptr<TemplateURLData> GetPrepopulatedFallbackSearch(
+         regional_prepopulated_engines) {
+   // davidium: DuckDuckGo is the default search engine, as in Tor Browser. Every
+   // regional list in regional_settings.json starts with it, so the fallback to
+-  // the first entry would give the same answer.
++  // the first entry would give the same answer. The same holds for Tor
++  // Browser's list, which replaces the regional lists once davidium's start-up
++  // code turns it on (regional_capabilities/davidium_search_engines.h): the id
++  // below is not in it, and its first entry, "ddg", is the default.
+   return FindPrepopulatedEngineInternal(prefs, regional_prepopulated_engines,
+                                         duckduckgo.id,
+                                         /*use_first_as_fallback=*/true);
+diff --git a/components/search_engines/template_url_prepopulate_data_unittest.cc b/components/search_engines/template_url_prepopulate_data_unittest.cc
+--- a/components/search_engines/template_url_prepopulate_data_unittest.cc
++++ b/components/search_engines/template_url_prepopulate_data_unittest.cc
+@@ -744,6 +744,12 @@ TEST_F(TemplateURLPrepopulateDataTest, HttpsUrls) {
+   std::set<int> exceptions{
+       4,  6,  16, 17, 21, 27, 35, 36, 43, 44, 45, 50, 54, 55, 56, 60, 61,
+       62, 63, 64, 65, 66, 68, 70, 74, 75, 76, 77, 78, 79, 80, 81, 85, 90,
++      // davidium: Startpage's onion service
++      // ("davidium_startpage_onion", see
++      // components/regional_capabilities/davidium_search_engines.h). Tor
++      // Browser 16.0's data gives it an http address, which is fine for an
++      // onion service (the connection is encrypted end to end).
++      122,
+   };
+   using PrepopulatedEngine = TemplateURLPrepopulateData::PrepopulatedEngine;
+   const auto all_engines = regional_capabilities::GetAllPrepopulatedEngines();
+diff --git a/third_party/search_engines_data/BUILD.gn b/third_party/search_engines_data/BUILD.gn
+--- a/third_party/search_engines_data/BUILD.gn
++++ b/third_party/search_engines_data/BUILD.gn
+@@ -9,6 +9,8 @@ import("//tools/json_to_struct/json_to_struct.gni")
+ json_to_struct("prepopulated_engines") {
+   visibility = [
+     ":*",
++    "//chrome/browser/davidium:*",
++    "//chrome/browser/search_engines:*",
+     "//components/regional_capabilities:*",
+     "//components/search_engines:*",
+   ]
+diff --git a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+--- a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
++++ b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+@@ -22,7 +22,7 @@
+     // use a lower number. This number is used by UMA stats and must be updated
+     // to include the full range or else not all engines will be counted in
+     // stats.
+-    "kMaxPrepopulatedEngineID": 117,
++    "kMaxPrepopulatedEngineID": 123,
+ 
+     // Increment this if you change the data in ways that mean users with
+     // existing data should get a new version. Otherwise, existing data may
+@@ -1067,6 +1067,76 @@
+       "suggest_url": "https://you.com/api/ac?domain=default&q={searchTerms}",
+       "type": "SEARCH_ENGINE_YOU",
+       "id": 112
++    },
++
++    // davidium: the six engines of Tor Browser 16.0's search list (toolkit/
++    // components/search/content/base-browser-search-engines.json, tag
++    // tor-browser-153.9.0esr-16.0-1; MPL-2.0, see NOTICE). They are offered, in
++    // this order and for every region, by
++    // components/regional_capabilities/davidium_search_engines.cc once
++    // davidium's start-up code has turned the list on. No regional list in
++    // regional_settings.json refers to them, so every other build and every
++    // test keeps the upstream lists. Like Tor Browser's data they have no
++    // suggest_url (search suggestions do not exist for them) and no other
++    // service URL. The "keyword" is the first of Tor Browser's aliases (a
++    // TemplateURL has one keyword). The "favicon_url" is empty on purpose: the
++    // settings page downloads that address when it is shown, which would be six
++    // requests (two to onion services) for icons, and Tor Browser makes none
++    // (it has the icons built in, which davidium does not copy, see NOTICE).
++    // The ids come after kMaxPrepopulatedEngineID of upstream (117) and must
++    // stay unique: do not reuse one of upstream's.
++    "davidium_ddg": {
++      "name": "DuckDuckGo",
++      "keyword": "duckduckgo",
++      "favicon_url": "",
++      "search_url": "https://duckduckgo.com/?q={searchTerms}",
++      "type": "SEARCH_ENGINE_DUCKDUCKGO",
++      "id": 118
++    },
++
++    "davidium_ddg_noai": {
++      "name": "DuckDuckGo (no AI)",
++      "keyword": "ddgnoai",
++      "favicon_url": "",
++      "search_url": "https://noai.duckduckgo.com/?q={searchTerms}",
++      "type": "SEARCH_ENGINE_DUCKDUCKGO",
++      "id": 119
++    },
++
++    "davidium_ddg_onion": {
++      "name": "DuckDuckGo (.onion)",
++      "keyword": "ddgonion",
++      "favicon_url": "",
++      "search_url": "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q={searchTerms}",
++      "type": "SEARCH_ENGINE_OTHER",
++      "id": 120
++    },
++
++    "davidium_startpage": {
++      "name": "Startpage",
++      "keyword": "startpage",
++      "favicon_url": "",
++      "search_url": "https://www.startpage.com/sp/search?q={searchTerms}",
++      "type": "SEARCH_ENGINE_STARTPAGE",
++      "id": 121
++    },
++
++    "davidium_startpage_onion": {
++      "name": "Startpage (.onion)",
++      "keyword": "startpage-onion",
++      "favicon_url": "",
++      "search_url": "http://startpagel6srwcjlue4zgq3zevrujfaow726kjytqbbjyrswwmjzcqd.onion/sp/search?q={searchTerms}",
++      "type": "SEARCH_ENGINE_OTHER",
++      "id": 122
++    },
++
++    "davidium_wikipedia": {
++      "name": "Wikipedia (en)",
++      "keyword": "wikipedia",
++      "favicon_url": "",
++      "search_url": "https://en.wikipedia.org/wiki/Special:Search?search={searchTerms}",
++      "type": "SEARCH_ENGINE_OTHER",
++      "id": 123
+     }
+   },
+ 

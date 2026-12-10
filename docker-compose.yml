@@ -78,7 +78,8 @@ services:
     # The profile (History, Cookies, IndexedDB, Local Storage, caches, Sessions) is kept in
     # memory, like Tor Browser's permanent private browsing, and is gone when the container
     # stops. It uses RAM only for what it holds, up to this size. Only the Tor data directory,
-    # the security level, the MCP token and two small browser state files stay on the
+    # the security level, the MCP token, the bookmarks (davidium/bookmarks) and two small
+    # browser state files (Local State also holds a short list of the user's settings) stay on the
     # davidium-data volume (see docker/runtime/entrypoint.sh).
     tmpfs:
       - /ram:uid=1000,gid=1000,mode=0700,size=2g,nosuid,nodev
@@ -91,7 +92,8 @@ services:
       # The image connects to Tor by itself (--davidium-connect-automatically), because it is
       # driven remotely (noVNC, MCP) and could not be started by a click. Tor Browser waits for
       # a click on Connect; set DAVIDIUM_CONNECT_AUTOMATICALLY=0 to get that here. Only exactly
-      # 1 connects by itself. No effect in direct mode.
+      # 1 connects by itself, and Tor keeps trying by itself after a failed attempt (Tor Browser
+      # turns the network off again and waits for "Try Again"). No effect in direct mode.
       DAVIDIUM_CONNECT_AUTOMATICALLY: ${DAVIDIUM_CONNECT_AUTOMATICALLY:-1}
       DAVIDIUM_RESOLUTION: ${DAVIDIUM_RESOLUTION:-1920x1080}
       DAVIDIUM_VNC_PASSWORD: ${DAVIDIUM_VNC_PASSWORD:-}

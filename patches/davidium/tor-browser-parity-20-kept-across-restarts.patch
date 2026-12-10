@@ -1,0 +1,1835 @@
+# Keep what Tor Browser keeps across a restart and New Identity: the bookmarks (<user data dir>/davidium/bookmarks, plain, EncryptBookmarks off) and an allowlist of the user's chrome://settings choices that hold no record of visited sites (mirrored to Local State, restored when the profile is created). Upstream tests keep the upstream bookmark place.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1083,6 +1083,8 @@ source_set("core") {
+     "//chrome/browser/davidium:onion_alias_rules",
+     "//chrome/browser/davidium:onion_auth_temporary_keys",
+     "//chrome/browser/davidium:onion_location",
++    "//chrome/browser/davidium:persistent_data",
++    "//chrome/browser/davidium:persistent_settings",
+     "//chrome/browser/davidium:search_engine_persistence",
+     "//components/regional_capabilities:davidium_search_engines",
+     "//chrome/browser/davidium:security_level",
+diff --git a/chrome/browser/bookmarks/BUILD.gn b/chrome/browser/bookmarks/BUILD.gn
+--- a/chrome/browser/bookmarks/BUILD.gn
++++ b/chrome/browser/bookmarks/BUILD.gn
+@@ -64,6 +64,7 @@ source_set("impl") {
+     ":bookmarks",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/commerce",
++    "//chrome/browser/davidium:persistent_data",
+     "//chrome/browser/enterprise/browser_management:management_identity",
+     "//chrome/browser/favicon",
+     "//chrome/browser/history",
+diff --git a/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc b/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
+--- a/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
++++ b/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
+@@ -9,6 +9,7 @@
+ #include "chrome/browser/bookmarks/bookmark_merged_surface_service.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/bookmarks/managed_bookmark_service_factory.h"
++#include "chrome/browser/davidium/persistent_data.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_selections.h"
+ 
+@@ -20,7 +21,9 @@ std::unique_ptr<KeyedService> BuildBookmarkMergedSurfaceService(
+   auto service = std::make_unique<BookmarkMergedSurfaceService>(
+       BookmarkModelFactory::GetInstance()->GetForBrowserContext(context),
+       ManagedBookmarkServiceFactory::GetForProfile(profile));
+-  service->Load(profile->GetPath());
++  // davidium: next to the bookmark files, see bookmark_model_factory.cc.
++  service->Load(
++      davidium::GetBookmarkStorageDirectoryForProfile(profile->GetPath()));
+   return service;
+ }
+ 
+diff --git a/chrome/browser/bookmarks/bookmark_model_factory.cc b/chrome/browser/bookmarks/bookmark_model_factory.cc
+--- a/chrome/browser/bookmarks/bookmark_model_factory.cc
++++ b/chrome/browser/bookmarks/bookmark_model_factory.cc
+@@ -7,6 +7,7 @@
+ #include "base/no_destructor.h"
+ #include "chrome/browser/bookmarks/chrome_bookmark_client.h"
+ #include "chrome/browser/bookmarks/managed_bookmark_service_factory.h"
++#include "chrome/browser/davidium/persistent_data.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_selections.h"
+ #include "chrome/browser/sync/account_bookmark_sync_service_factory.h"
+@@ -30,7 +31,13 @@ std::unique_ptr<KeyedService> BuildBookmarkModel(
+           LocalOrSyncableBookmarkSyncServiceFactory::GetForProfile(profile),
+           AccountBookmarkSyncServiceFactory::GetForProfile(profile),
+           BookmarkUndoServiceFactory::GetForProfile(profile)));
+-  bookmark_model->Load(profile->GetPath());
++  // davidium: the bookmark files are kept outside the profile directory, which
++  // is deleted when the browser exits, as Tor Browser keeps its bookmarks (see
++  // chrome/browser/davidium/persistent_data.h). Only the one profile of the
++  // browser; any other profile and every test profile keeps them in its own
++  // directory, as upstream.
++  bookmark_model->Load(
++      davidium::GetBookmarkStorageDirectoryForProfile(profile->GetPath()));
+   BookmarkUndoServiceFactory::GetForProfile(profile)
+       ->StartObservingBookmarkModel(bookmark_model.get());
+   return bookmark_model;
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -219,6 +219,36 @@ source_set("security_level") {
+   sources = [ "security_level.h" ]
+ }
+ 
++# Where the bookmarks are kept (a directory under the user data directory that
++# the reset on exit does not delete) and the other path rules around it. Plain
++# C++ on base, so it can be tested without building the browser.
++source_set("persistent_data") {
++  sources = [
++    "persistent_data.cc",
++    "persistent_data.h",
++  ]
++  public_deps = [ "//base" ]
++}
++
++# The allowlist of the profile preferences that survive the reset on exit
++# (copied to Local State when they change, put back when the profile is
++# created), with the check of each value. Needs base, GURL, url_formatter and
++# components/prefs.
++source_set("persistent_settings") {
++  sources = [
++    "persistent_settings.cc",
++    "persistent_settings.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/prefs",
++  ]
++  deps = [
++    "//components/url_formatter",
++    "//url",
++  ]
++}
++
+ # Small, fast tests for davidium code that has no browser dependencies:
+ #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
+ test("davidium_unittests") {
+@@ -235,6 +265,8 @@ test("davidium_unittests") {
+     "onion_alias_unittest.cc",
+     "onion_auth_temporary_keys_unittest.cc",
+     "onion_location_unittest.cc",
++    "persistent_data_unittest.cc",
++    "persistent_settings_unittest.cc",
+     "search_engine_list_unittest.cc",
+     "search_engine_persistence_unittest.cc",
+     "security_level_unittest.cc",
+@@ -256,6 +288,8 @@ test("davidium_unittests") {
+     ":onion_alias_rules",
+     ":onion_auth_temporary_keys",
+     ":onion_location",
++    ":persistent_data",
++    ":persistent_settings",
+     ":search_engine_persistence",
+     ":security_level",
+     ":tor_circuit_table",
+diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
+--- a/chrome/browser/davidium/davidium.cc
++++ b/chrome/browser/davidium/davidium.cc
+@@ -35,6 +35,8 @@
+ #include "chrome/browser/davidium/new_identity_confirm.h"
+ #include "chrome/browser/davidium/onion_alias_store.h"
+ #include "chrome/browser/davidium/onion_location_tab_helper.h"
++#include "chrome/browser/davidium/persistent_data.h"
++#include "chrome/browser/davidium/persistent_settings.h"
+ #include "chrome/browser/davidium/search_engine_persistence.h"
+ #include "chrome/browser/davidium/tor_connect.h"
+ #include "chrome/browser/davidium/tor_connection_config.h"
+@@ -310,6 +312,9 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+   RegisterOnionAliasPrefs(registry);
+   RegisterNewIdentityConfirmPrefs(registry);
+   RegisterTorConnectPrefs(registry);
++  // The user's chrome://settings choices that stay across the reset on exit
++  // (persistent_settings.h).
++  RegisterPersistedSettingsPrefs(registry);
+   // The default search engine and the engines the user added (they stay across
+   // the reset on exit).
+   RegisterSearchEnginePersistencePrefs(registry);
+@@ -410,6 +415,14 @@ void ApplyEarlyStartupSwitches(base::CommandLine* command_line) {
+   // cache either.
+   command_line->AppendSwitch("disable-gpu-shader-disk-cache");
+ 
++  // The bookmark file is kept across restarts, so Chromium's encryption of it
++  // (EncryptBookmarks, on by default) is off: a start that cannot get the
++  // same key as the one that wrote the file (another keyring, none) would lose
++  // the bookmarks. Tor Browser keeps them in plain places.sqlite. See
++  // persistent_data.h. Tor mode and direct mode.
++  AppendToCommaSeparatedSwitch(command_line, "disable-features",
++                               kEncryptBookmarksFeature);
++
+   // The browser does not open a DevTools port on its own. Tools that drive it
+   // (see mcp/davidium_mcp.py) start it with --remote-debugging-pipe.
+ 
+@@ -426,6 +439,9 @@ void OnBrowserStartup(PrefService* local_state,
+   // Reports of an earlier crash. Direct mode too: they are about the browser,
+   // not about Tor.
+   PurgeCrashReports();
++  // The directory that the bookmarks are kept in (persistent_data.h), made
++  // before the first profile is loaded.
++  SetUpPersistentData(user_data_dir);
+   base::FilePath exe_dir;
+   GetBundledDir(&exe_dir);
+   const base::FilePath work_dir = user_data_dir.AppendASCII("davidium");
+diff --git a/chrome/browser/davidium/persistent_data.cc b/chrome/browser/davidium/persistent_data.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_data.cc
+@@ -0,0 +1,112 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/persistent_data.h"
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/logging.h"
++#include "base/no_destructor.h"
++#include "build/build_config.h"
++
++namespace davidium {
++
++namespace {
++
++// The user data directory that SetUpPersistentData() made ready, or empty
++// while the redirect is off.
++base::FilePath& ReadyUserDataDirectory() {
++  static base::NoDestructor<base::FilePath> directory;
++  return *directory;
++}
++
++// The user data directory that SetUpPersistentData() was given, even if the
++// bookmarks directory could not be made. The settings are kept in Local State
++// and need no directory of their own, so they do not depend on it.
++base::FilePath& KnownUserDataDirectory() {
++  static base::NoDestructor<base::FilePath> directory;
++  return *directory;
++}
++
++// True while a ScopedUseProfileDirectoryForTesting(true) is alive.
++bool g_use_profile_directory_for_testing = false;
++
++}  // namespace
++
++base::FilePath GetPersistentBookmarksDirectory(
++    const base::FilePath& user_data_dir) {
++  return user_data_dir.AppendASCII(kPersistentDirectoryName)
++      .AppendASCII(kBookmarksDirectoryName);
++}
++
++bool IsPersistentProfile(const base::FilePath& profile_path,
++                         const base::FilePath& user_data_dir) {
++  if (profile_path.empty() || user_data_dir.empty()) {
++    return false;
++  }
++  return profile_path.StripTrailingSeparators() ==
++         user_data_dir.StripTrailingSeparators().AppendASCII(
++             kInitialProfileDirectoryName);
++}
++
++base::FilePath GetBookmarkStorageDirectory(
++    const base::FilePath& profile_path,
++    const base::FilePath& user_data_dir) {
++  if (IsPersistentProfile(profile_path, user_data_dir)) {
++    return GetPersistentBookmarksDirectory(user_data_dir);
++  }
++  return profile_path;
++}
++
++void SetUpPersistentData(const base::FilePath& user_data_dir) {
++  ReadyUserDataDirectory() = base::FilePath();
++  KnownUserDataDirectory() = user_data_dir;
++  if (user_data_dir.empty()) {
++    return;
++  }
++  const base::FilePath directory =
++      GetPersistentBookmarksDirectory(user_data_dir);
++  if (!base::CreateDirectory(directory)) {
++    LOG(WARNING) << "davidium: cannot create the bookmarks directory "
++                 << directory
++                 << ": the bookmarks are kept in the profile and are lost when "
++                    "the browser exits";
++    return;
++  }
++#if BUILDFLAG(IS_POSIX)
++  // Like the rest of <user data dir>/davidium: only the user may read it.
++  base::SetPosixFilePermissions(directory, base::FILE_PERMISSION_USER_MASK);
++#endif
++  ReadyUserDataDirectory() = user_data_dir;
++}
++
++base::FilePath GetBookmarkStorageDirectoryForProfile(
++    const base::FilePath& profile_path) {
++  if (g_use_profile_directory_for_testing) {
++    return profile_path;
++  }
++  return GetBookmarkStorageDirectory(profile_path, ReadyUserDataDirectory());
++}
++
++bool ShouldKeepProfileData(const base::FilePath& profile_path) {
++  return !g_use_profile_directory_for_testing &&
++         IsPersistentProfile(profile_path, KnownUserDataDirectory());
++}
++
++ScopedUseProfileDirectoryForTesting::ScopedUseProfileDirectoryForTesting(
++    bool use_profile_directory)
++    : previous_(g_use_profile_directory_for_testing) {
++  g_use_profile_directory_for_testing = use_profile_directory;
++}
++
++ScopedUseProfileDirectoryForTesting::~ScopedUseProfileDirectoryForTesting() {
++  g_use_profile_directory_for_testing = previous_;
++}
++
++void ResetPersistentDataForTesting() {
++  ReadyUserDataDirectory() = base::FilePath();
++  KnownUserDataDirectory() = base::FilePath();
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/persistent_data.h b/chrome/browser/davidium/persistent_data.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_data.h
+@@ -0,0 +1,113 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_PERSISTENT_DATA_H_
++#define CHROME_BROWSER_DAVIDIUM_PERSISTENT_DATA_H_
++
++#include <string>
++
++#include "base/files/file_path.h"
++
++// Where the bookmarks live, and the few rules around it. Plain C++ on //base,
++// so it is tested without building the browser (davidium_unittests).
++//
++// davidium deletes the profile directory (<user data dir>/Default) when the
++// browser exits, and the launchers keep only <user data dir>/davidium, Local
++// State and First Run on the persistent volume (docker/runtime/ram-profile.sh,
++// flatpak/davidium-browser.sh: everything else in the persistent directory is
++// deleted at start). Tor Browser keeps its bookmarks (places.sqlite) in the
++// profile directory that survives, though it records no history in permanent
++// private browsing. So the bookmark files are not kept in the profile
++// directory here but in <user data dir>/davidium/bookmarks, which is on the
++// persistent volume in the Docker image and in the Flatpak (the launchers
++// link <user data dir>/davidium to it) and is not deleted by a plain run of
++// the build output. No launcher has to know about it.
++//
++// Only the one profile of the browser (<user data dir>/Default) uses it. Any
++// other profile (a policy can turn them on) keeps its bookmark files in its own
++// directory and loses them at exit, like the rest of that profile.
++namespace davidium {
++
++// The name of the profile directory that Chromium creates first
++// (chrome::kInitialProfile, which this library cannot include).
++inline constexpr char kInitialProfileDirectoryName[] = "Default";
++// <user data dir>/davidium, where Tor's data, the extension copies and the
++// MCP token also are (davidium.cc, OnBrowserStartup()).
++inline constexpr char kPersistentDirectoryName[] = "davidium";
++// <user data dir>/davidium/bookmarks: Bookmarks (and, if sync were ever used,
++// AccountBookmarks and the ordering file) are written here.
++inline constexpr char kBookmarksDirectoryName[] = "bookmarks";
++// Chromium encrypts the bookmark file by default (EncryptBookmarks,
++// components/bookmarks/common/bookmark_features.cc, on by default in 159). The
++// key comes from the keyring (libsecret, the Secret portal) or, without one,
++// from a fixed fallback, and the file records which provider wrote it. A
++// start that finds another provider (the keyring is locked or gone, the
++// session type changed) cannot read the file, and the bookmarks would be
++// lost. Tor Browser keeps bookmarks in plain places.sqlite, so davidium turns
++// the feature off for the browser it starts (ApplyEarlyStartupSwitches()).
++inline constexpr char kEncryptBookmarksFeature[] = "EncryptBookmarks";
++
++// <user data dir>/davidium/bookmarks.
++base::FilePath GetPersistentBookmarksDirectory(
++    const base::FilePath& user_data_dir);
++
++// True if `profile_path` is <user data dir>/Default, the one profile whose
++// bookmarks and settings are kept. Both paths are compared as given, without
++// following links: the profile manager builds the profile's path from the same
++// user data directory, so they agree.
++bool IsPersistentProfile(const base::FilePath& profile_path,
++                         const base::FilePath& user_data_dir);
++
++// The directory in which the bookmark model of the profile at `profile_path`
++// reads and writes its files: GetPersistentBookmarksDirectory() for the
++// profile that IsPersistentProfile() accepts, `profile_path` itself (the
++// upstream behaviour) for every other, and for an empty `user_data_dir`.
++base::FilePath GetBookmarkStorageDirectory(const base::FilePath& profile_path,
++                                           const base::FilePath& user_data_dir);
++
++// Browser process, start-up (OnBrowserStartup()). Creates
++// <user data dir>/davidium/bookmarks (mode 0700) and, if that worked, makes
++// GetBookmarkStorageDirectoryForProfile() answer with it. If it did not work
++// the bookmarks stay in the profile directory and are lost at exit, which is
++// the safe direction. Blocking: call before the UI is up.
++void SetUpPersistentData(const base::FilePath& user_data_dir);
++
++// The directory for the profile at `profile_path`, after SetUpPersistentData()
++// has run. Before that, in unit tests and while a
++// ScopedUseProfileDirectoryForTesting is alive, `profile_path` itself.
++base::FilePath GetBookmarkStorageDirectoryForProfile(
++    const base::FilePath& profile_path);
++
++// True if the profile at `profile_path` is the one whose settings are kept:
++// SetUpPersistentData() has run, the profile is <user data dir>/Default, and no
++// ScopedUseProfileDirectoryForTesting is alive. ProfileImpl asks this before it
++// restores and mirrors the user's settings. Unlike the bookmarks, the settings
++// live in Local State, so this does not depend on the bookmarks directory
++// having been made.
++bool ShouldKeepProfileData(const base::FilePath& profile_path);
++
++// Tests only. The upstream browser tests look for the bookmark files in the
++// profile directory (encrypted_bookmark_browsertest.cc and others), so
++// InProcessBrowserTest keeps one of these alive: the profile of such a test
++// keeps its bookmark files in its own directory, as upstream. A test of
++// davidium's own rule creates one with `false`.
++class ScopedUseProfileDirectoryForTesting {
++ public:
++  explicit ScopedUseProfileDirectoryForTesting(bool use_profile_directory);
++  ScopedUseProfileDirectoryForTesting(
++      const ScopedUseProfileDirectoryForTesting&) = delete;
++  ScopedUseProfileDirectoryForTesting& operator=(
++      const ScopedUseProfileDirectoryForTesting&) = delete;
++  ~ScopedUseProfileDirectoryForTesting();
++
++ private:
++  const bool previous_;
++};
++
++// Tests only: forgets SetUpPersistentData().
++void ResetPersistentDataForTesting();
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_PERSISTENT_DATA_H_
+diff --git a/chrome/browser/davidium/persistent_data_unittest.cc b/chrome/browser/davidium/persistent_data_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_data_unittest.cc
+@@ -0,0 +1,197 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/persistent_data.h"
++
++#include <string>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_temp_dir.h"
++#include "build/build_config.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// Resets the process-wide state around each test.
++class PersistentDataTest : public testing::Test {
++ protected:
++  void SetUp() override { ResetPersistentDataForTesting(); }
++  void TearDown() override { ResetPersistentDataForTesting(); }
++};
++
++base::FilePath P(const char* path) {
++  return base::FilePath::FromUTF8Unsafe(path);
++}
++
++TEST_F(PersistentDataTest, TheBookmarksDirectoryIsUnderTheDirectoryTheLaunchersKeep) {
++  // <user data dir>/davidium is what docker/runtime/ram-profile.sh and
++  // flatpak/davidium-browser.sh link into the persistent volume and keep when
++  // they clean it; everything else in it, Default/ included, is deleted.
++  EXPECT_EQ(P("/ram/profile/davidium/bookmarks"),
++            GetPersistentBookmarksDirectory(P("/ram/profile")));
++  EXPECT_STREQ("davidium", kPersistentDirectoryName);
++  EXPECT_STREQ("bookmarks", kBookmarksDirectoryName);
++}
++
++TEST_F(PersistentDataTest, TheBookmarksDirectoryIsNotInsideTheProfile) {
++  // The profile directory is deleted when the browser exits.
++  const base::FilePath user_data_dir = P("/home/u/.config/davidium");
++  const base::FilePath profile = user_data_dir.AppendASCII("Default");
++  const base::FilePath bookmarks = GetPersistentBookmarksDirectory(user_data_dir);
++  EXPECT_FALSE(profile.IsParent(bookmarks));
++  EXPECT_NE(profile, bookmarks);
++  EXPECT_TRUE(user_data_dir.IsParent(bookmarks));
++}
++
++TEST_F(PersistentDataTest, OnlyTheDefaultProfileIsPersistent) {
++  const base::FilePath udd = P("/ram/profile");
++  EXPECT_TRUE(IsPersistentProfile(P("/ram/profile/Default"), udd));
++  EXPECT_TRUE(IsPersistentProfile(P("/ram/profile/Default/"), udd));
++  EXPECT_TRUE(IsPersistentProfile(P("/ram/profile/Default"), P("/ram/profile/")));
++  // Other profiles of the same user data directory.
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/Profile 1"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/Guest Profile"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/Default2"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/default"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/Default/Default"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/davidium/Default"), udd));
++  // Another user data directory (a unit test's temporary directory, say).
++  EXPECT_FALSE(IsPersistentProfile(P("/tmp/x/Default"), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/Default"), udd));
++  // The user data directory itself is not a profile.
++  EXPECT_FALSE(IsPersistentProfile(udd, udd));
++  // Nothing known.
++  EXPECT_FALSE(IsPersistentProfile(base::FilePath(), udd));
++  EXPECT_FALSE(IsPersistentProfile(P("/ram/profile/Default"), base::FilePath()));
++  EXPECT_FALSE(IsPersistentProfile(base::FilePath(), base::FilePath()));
++}
++
++TEST_F(PersistentDataTest, TheStorageDirectoryOfTheDefaultProfileIsTheKeptOne) {
++  const base::FilePath udd = P("/ram/profile");
++  EXPECT_EQ(P("/ram/profile/davidium/bookmarks"),
++            GetBookmarkStorageDirectory(P("/ram/profile/Default"), udd));
++}
++
++TEST_F(PersistentDataTest, AnyOtherProfileKeepsUpstreamBehaviour) {
++  const base::FilePath udd = P("/ram/profile");
++  EXPECT_EQ(P("/ram/profile/Profile 1"),
++            GetBookmarkStorageDirectory(P("/ram/profile/Profile 1"), udd));
++  EXPECT_EQ(P("/tmp/test/Default"),
++            GetBookmarkStorageDirectory(P("/tmp/test/Default"), udd));
++  // No user data directory known: nothing is redirected.
++  EXPECT_EQ(P("/ram/profile/Default"),
++            GetBookmarkStorageDirectory(P("/ram/profile/Default"),
++                                        base::FilePath()));
++}
++
++TEST_F(PersistentDataTest, BookmarksAreKeptOnlyAfterTheDirectoryIsReady) {
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const base::FilePath udd = temp.GetPath();
++  const base::FilePath profile = udd.AppendASCII("Default");
++
++  // Before start-up (a unit test, a tool): the profile directory, as upstream.
++  EXPECT_EQ(profile, GetBookmarkStorageDirectoryForProfile(profile));
++
++  SetUpPersistentData(udd);
++  const base::FilePath kept = GetPersistentBookmarksDirectory(udd);
++  EXPECT_TRUE(base::DirectoryExists(kept));
++  EXPECT_EQ(kept, GetBookmarkStorageDirectoryForProfile(profile));
++  // The other profiles still use their own directory.
++  const base::FilePath other = udd.AppendASCII("Profile 1");
++  EXPECT_EQ(other, GetBookmarkStorageDirectoryForProfile(other));
++}
++
++TEST_F(PersistentDataTest, TheSettingsAreKeptOnlyForTheDefaultProfileOfARealRun) {
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const base::FilePath udd = temp.GetPath();
++  const base::FilePath profile = udd.AppendASCII("Default");
++  // Not before start-up (unit tests and tools never run it).
++  EXPECT_FALSE(ShouldKeepProfileData(profile));
++  SetUpPersistentData(udd);
++  EXPECT_TRUE(ShouldKeepProfileData(profile));
++  EXPECT_FALSE(ShouldKeepProfileData(udd.AppendASCII("Profile 1")));
++  EXPECT_FALSE(ShouldKeepProfileData(P("/elsewhere/Default")));
++  EXPECT_FALSE(ShouldKeepProfileData(base::FilePath()));
++  // Not in a browser test, which keeps upstream behaviour.
++  ScopedUseProfileDirectoryForTesting upstream(/*use_profile_directory=*/true);
++  EXPECT_FALSE(ShouldKeepProfileData(profile));
++}
++
++#if BUILDFLAG(IS_POSIX)
++TEST_F(PersistentDataTest, TheKeptDirectoryIsPrivate) {
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  SetUpPersistentData(temp.GetPath());
++  int mode = 0;
++  ASSERT_TRUE(base::GetPosixFilePermissions(
++      GetPersistentBookmarksDirectory(temp.GetPath()), &mode));
++  EXPECT_EQ(base::FILE_PERMISSION_USER_MASK, mode);
++}
++#endif
++
++TEST_F(PersistentDataTest, ItIsSafeToStartTwiceWithTheFilesStillThere) {
++  // A restart: the directory and what is in it are there already.
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const base::FilePath udd = temp.GetPath();
++  SetUpPersistentData(udd);
++  const base::FilePath file = GetPersistentBookmarksDirectory(udd).AppendASCII("Bookmarks");
++  ASSERT_TRUE(base::WriteFile(file, "{}"));
++  SetUpPersistentData(udd);
++  std::string contents;
++  ASSERT_TRUE(base::ReadFileToString(file, &contents));
++  EXPECT_EQ("{}", contents);
++  EXPECT_EQ(GetPersistentBookmarksDirectory(udd),
++            GetBookmarkStorageDirectoryForProfile(udd.AppendASCII("Default")));
++}
++
++TEST_F(PersistentDataTest, IfTheDirectoryCannotBeMadeTheBookmarksStayInTheProfile) {
++  // <user data dir>/davidium is a file, so nothing can be created in it. The
++  // safe direction: the bookmarks are lost at exit, not written somewhere
++  // unexpected.
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const base::FilePath udd = temp.GetPath();
++  ASSERT_TRUE(base::WriteFile(udd.AppendASCII(kPersistentDirectoryName), "x"));
++  SetUpPersistentData(udd);
++  const base::FilePath profile = udd.AppendASCII("Default");
++  EXPECT_EQ(profile, GetBookmarkStorageDirectoryForProfile(profile));
++  // The settings are kept in Local State, which needs no such directory.
++  EXPECT_TRUE(ShouldKeepProfileData(profile));
++}
++
++TEST_F(PersistentDataTest, AnEmptyUserDataDirectoryRedirectsNothing) {
++  SetUpPersistentData(base::FilePath());
++  EXPECT_EQ(P("/x/Default"), GetBookmarkStorageDirectoryForProfile(P("/x/Default")));
++}
++
++TEST_F(PersistentDataTest, TheTestHarnessRestoresTheUpstreamDirectory) {
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const base::FilePath udd = temp.GetPath();
++  const base::FilePath profile = udd.AppendASCII("Default");
++  SetUpPersistentData(udd);
++  const base::FilePath kept = GetPersistentBookmarksDirectory(udd);
++  ASSERT_EQ(kept, GetBookmarkStorageDirectoryForProfile(profile));
++  {
++    ScopedUseProfileDirectoryForTesting upstream(/*use_profile_directory=*/true);
++    EXPECT_EQ(profile, GetBookmarkStorageDirectoryForProfile(profile));
++    {
++      // A test of davidium's own rule opts out of the harness.
++      ScopedUseProfileDirectoryForTesting own(/*use_profile_directory=*/false);
++      EXPECT_EQ(kept, GetBookmarkStorageDirectoryForProfile(profile));
++    }
++    EXPECT_EQ(profile, GetBookmarkStorageDirectoryForProfile(profile));
++  }
++  EXPECT_EQ(kept, GetBookmarkStorageDirectoryForProfile(profile));
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/persistent_settings.cc b/chrome/browser/davidium/persistent_settings.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_settings.cc
+@@ -0,0 +1,311 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/persistent_settings.h"
++
++#include <cmath>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "components/url_formatter/url_fixer.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++// kDefaultZoom: the key of the default storage partition in
++// partition.default_zoom_level (ChromeZoomLevelPrefs, GetPartitionKey(): "x"
++// plus the hex of the partition's path relative to the profile, which is empty
++// for the default partition). Other keys are other partitions.
++constexpr char kDefaultPartitionKey[] = "x";
++// Blink's zoom limits are the factors 0.25 and 5.0, which are the levels
++// -7.6 and 8.8 (factor 1.2^level).
++constexpr double kMinZoomLevel = -8.0;
++constexpr double kMaxZoomLevel = 9.0;
++
++constexpr size_t kMaxFontFamilyBytes = 128;
++constexpr size_t kMaxPathBytes = 4096;
++constexpr size_t kMaxUrlBytes = 2048;
++constexpr size_t kMaxStartupUrls = 100;
++
++// The preferences behind chrome://settings that hold no record of a site and
++// that davidium does not set for privacy. Sorted by name (a test checks it).
++// Only preferences of the profile: the tab hover card and the overscroll
++// gesture are Local State preferences (browser_ui_prefs.cc,
++// RegisterBrowserPrefs()), which are kept anyway.
++// Why each is here is in docs/design.md, "Session reset". Names are those of
++// chrome/common/pref_names.h and the components that register them; one that
++// does not exist on a platform is skipped there (FindPreference()).
++constexpr PersistedSetting kSettings[] = {
++    // Appearance: the bookmarks bar.
++    {"bookmark_bar.show_on_all_tabs", SettingKind::kBool, 0, 0},
++    // bookmarks::BookmarkBarVisibilityState: kAlwaysShow, kOnlyShowOnNtp,
++    // kAlwaysHide.
++    {"bookmark_bar.visibility_state", SettingKind::kInt, 0, 2},
++    // Appearance: the toolbar, the tab strip, the side panel.
++    {"browser.ctrl_tab_mru", SettingKind::kBool, 0, 0},
++    {"browser.custom_chrome_frame", SettingKind::kBool, 0, 0},
++    // Languages: spell checking on or off (the dictionary is always en-US).
++    {"browser.enable_spellchecking", SettingKind::kBool, 0, 0},
++    {"browser.show_home_button", SettingKind::kBool, 0, 0},
++    // Downloads. davidium asks where to save by default
++    // (download.prompt_for_download is true); Tor Browser's
++    // browser.download.useDownloadDir is false and its folder choice stays.
++    {"download.default_directory", SettingKind::kDirectory, 0, 0},
++    {"download.prompt_for_download", SettingKind::kBool, 0, 0},
++    {"download_bubble.partial_view_enabled", SettingKind::kBool, 0, 0},
++    {"everything_menu.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
++    // On startup and the home page (Tor Browser: browser.startup.homepage and
++    // the "Home" settings). The home page is the address the user typed, not a
++    // visit.
++    {"homepage", SettingKind::kUrl, 0, 0},
++    {"homepage_is_newtabpage", SettingKind::kBool, 0, 0},
++    // Page zoom: the default for every site. Never the per-site levels.
++    {"partition.default_zoom_level", SettingKind::kDefaultZoom, 0, 0},
++    // SessionStartupPref: 5 opens the new tab page (davidium's home page), 4
++    // opens the pages of session.startup_urls. 1 ("continue where you left
++    // off") and 6 are not kept: the session is deleted with the profile, and
++    // Tor Browser cannot restore a session either (permanent private
++    // browsing).
++    {"session.restore_on_startup", SettingKind::kInt, 4, 5},
++    {"session.startup_urls", SettingKind::kUrlList, 0, 0},
++    // Accessibility. Not the options that send data to a service (image
++    // labels, live captions, page annotations) and not those that change what
++    // pages see (forced colors).
++    {"settings.a11y.caretbrowsing.enabled", SettingKind::kBool, 0, 0},
++    {"settings.a11y.focus_highlight", SettingKind::kBool, 0, 0},
++    {"side_panel.is_right_aligned", SettingKind::kBool, 0, 0},
++    {"tab_scroll_buttons.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
++    {"tab_search.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
++    {"vertical_tabs.enabled", SettingKind::kBool, 0, 0},
++    {"vertical_tabs.expand_on_hover", SettingKind::kBool, 0, 0},
++    // Appearance: fonts and sizes. Only the families and sizes that the Fonts
++    // page edits (the "Zyyy" entries are the common script).
++    {"webkit.webprefs.default_fixed_font_size", SettingKind::kInt, 1, 128},
++    {"webkit.webprefs.default_font_size", SettingKind::kInt, 1, 128},
++    {"webkit.webprefs.fonts.fixed.Zyyy", SettingKind::kFontFamily, 0, 0},
++    {"webkit.webprefs.fonts.math.Zyyy", SettingKind::kFontFamily, 0, 0},
++    {"webkit.webprefs.fonts.sansserif.Zyyy", SettingKind::kFontFamily, 0, 0},
++    {"webkit.webprefs.fonts.serif.Zyyy", SettingKind::kFontFamily, 0, 0},
++    {"webkit.webprefs.fonts.standard.Zyyy", SettingKind::kFontFamily, 0, 0},
++    {"webkit.webprefs.minimum_font_size", SettingKind::kInt, 0, 128},
++    // Appearance: "Tab to highlight links" (Firefox: accessibility.tabfocus).
++    {"webkit.webprefs.tabs_to_links", SettingKind::kBool, 0, 0},
++};
++
++bool HasControlCharacter(std::string_view text) {
++  for (char c : text) {
++    const unsigned char u = static_cast<unsigned char>(c);
++    if (u < 0x20 || u == 0x7f) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool IsAcceptableUrl(const std::string& text) {
++  if (text.empty()) {
++    return true;
++  }
++  if (text.size() > kMaxUrlBytes || HasControlCharacter(text) ||
++      !base::IsStringUTF8(text)) {
++    return false;
++  }
++  if (text == "about:blank") {
++    return true;
++  }
++  // The settings page stores the text as typed ("example.org") and checks it
++  // after the same fix-up (settings_utils::FixupAndValidateStartupPage(), and
++  // the browser when it opens the home page), so the scheme rule is applied to
++  // the fixed-up address: "example.org" is https/http, "javascript:1" is not.
++  const GURL url = url_formatter::FixupURL(text);
++  return url.is_valid() &&
++         (url.SchemeIs("http") || url.SchemeIs("https") ||
++          url.SchemeIs("chrome"));
++}
++
++std::optional<base::Value> SanitizeDefaultZoom(const base::Value& value) {
++  if (!value.is_dict()) {
++    return std::nullopt;
++  }
++  const std::optional<double> level =
++      value.GetDict().FindDouble(kDefaultPartitionKey);
++  if (!level || !std::isfinite(*level) || *level < kMinZoomLevel ||
++      *level > kMaxZoomLevel) {
++    return std::nullopt;
++  }
++  base::DictValue dict;
++  dict.Set(kDefaultPartitionKey, *level);
++  return base::Value(std::move(dict));
++}
++
++}  // namespace
++
++base::span<const PersistedSetting> GetPersistedSettings() {
++  return kSettings;
++}
++
++const PersistedSetting* FindPersistedSetting(std::string_view name) {
++  for (const PersistedSetting& setting : kSettings) {
++    if (name == setting.name) {
++      return &setting;
++    }
++  }
++  return nullptr;
++}
++
++std::optional<base::Value> SanitizeSettingValue(
++    const PersistedSetting& setting,
++    const base::Value& value) {
++  switch (setting.kind) {
++    case SettingKind::kBool:
++      if (value.is_bool()) {
++        return value.Clone();
++      }
++      return std::nullopt;
++    case SettingKind::kInt:
++      if (value.is_int() && value.GetInt() >= setting.min &&
++          value.GetInt() <= setting.max) {
++        return value.Clone();
++      }
++      return std::nullopt;
++    case SettingKind::kFontFamily:
++      if (value.is_string() && !value.GetString().empty() &&
++          value.GetString().size() <= kMaxFontFamilyBytes &&
++          !HasControlCharacter(value.GetString()) &&
++          base::IsStringUTF8(value.GetString())) {
++        return value.Clone();
++      }
++      return std::nullopt;
++    case SettingKind::kDirectory:
++      if (value.is_string() && !value.GetString().empty() &&
++          value.GetString().size() <= kMaxPathBytes &&
++          !HasControlCharacter(value.GetString()) &&
++          base::IsStringUTF8(value.GetString())) {
++        const base::FilePath path = base::FilePath::FromUTF8Unsafe(
++            value.GetString());
++        if (path.IsAbsolute() && !path.ReferencesParent()) {
++          return value.Clone();
++        }
++      }
++      return std::nullopt;
++    case SettingKind::kUrl:
++      if (value.is_string() && IsAcceptableUrl(value.GetString())) {
++        return value.Clone();
++      }
++      return std::nullopt;
++    case SettingKind::kUrlList: {
++      if (!value.is_list() || value.GetList().size() > kMaxStartupUrls) {
++        return std::nullopt;
++      }
++      for (const base::Value& entry : value.GetList()) {
++        if (!entry.is_string() || entry.GetString().empty() ||
++            !IsAcceptableUrl(entry.GetString())) {
++          return std::nullopt;
++        }
++      }
++      return value.Clone();
++    }
++    case SettingKind::kDefaultZoom:
++      return SanitizeDefaultZoom(value);
++  }
++  return std::nullopt;
++}
++
++bool IsAcceptableSettingValue(const PersistedSetting& setting,
++                              const base::Value& value) {
++  const std::optional<base::Value> sanitized =
++      SanitizeSettingValue(setting, value);
++  return sanitized && *sanitized == value;
++}
++
++void RegisterPersistedSettingsPrefs(PrefRegistrySimple* registry) {
++  registry->RegisterDictionaryPref(kPersistedSettingsPref);
++}
++
++int RestorePersistedSettings(const PrefService* local_state,
++                             PrefService* profile_prefs) {
++  if (!local_state || !profile_prefs ||
++      !local_state->FindPreference(kPersistedSettingsPref)) {
++    return 0;
++  }
++  const base::DictValue& stored = local_state->GetDict(kPersistedSettingsPref);
++  int restored = 0;
++  for (const PersistedSetting& setting : kSettings) {
++    const base::Value* value = stored.Find(setting.name);
++    if (!value) {
++      continue;
++    }
++    const std::optional<base::Value> sanitized =
++        SanitizeSettingValue(setting, *value);
++    if (!sanitized) {
++      continue;
++    }
++    const PrefService::Preference* pref =
++        profile_prefs->FindPreference(setting.name);
++    if (!pref || pref->GetType() != sanitized->type() ||
++        !pref->IsUserModifiable() ||
++        profile_prefs->GetUserPrefValue(setting.name)) {
++      continue;
++    }
++    profile_prefs->Set(setting.name, *sanitized);
++    ++restored;
++  }
++  return restored;
++}
++
++PersistedSettingsMirror::PersistedSettingsMirror(PrefService* local_state,
++                                                 PrefService* profile_prefs)
++    : local_state_(local_state), profile_prefs_(profile_prefs) {
++  registrar_.Init(profile_prefs);
++  for (const PersistedSetting& setting : kSettings) {
++    // A preference that this platform does not register cannot be observed.
++    if (!profile_prefs->FindPreference(setting.name)) {
++      continue;
++    }
++    registrar_.Add(setting.name,
++                   base::BindRepeating(&PersistedSettingsMirror::OnPrefChanged,
++                                       base::Unretained(this)));
++  }
++}
++
++PersistedSettingsMirror::~PersistedSettingsMirror() = default;
++
++void PersistedSettingsMirror::OnPrefChanged(const std::string& name) {
++  const PersistedSetting* setting = FindPersistedSetting(name);
++  if (!setting || !local_state_->FindPreference(kPersistedSettingsPref)) {
++    return;
++  }
++  // The user's own value: not the default, not a policy's value.
++  const base::Value* value = profile_prefs_->GetUserPrefValue(name);
++  std::optional<base::Value> sanitized;
++  if (value) {
++    sanitized = SanitizeSettingValue(*setting, *value);
++  }
++  {
++    ScopedDictPrefUpdate update(local_state_, kPersistedSettingsPref);
++    if (sanitized) {
++      update->Set(setting->name, std::move(*sanitized));
++    } else {
++      update->Remove(setting->name);
++    }
++  }
++  // Written now, so that a crash does not lose what the user just chose, and
++  // so that the launchers, which copy Local State every two seconds, see it
++  // soon. A change of one of these settings is a rare, deliberate act.
++  local_state_->CommitPendingWrite();
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/persistent_settings.h b/chrome/browser/davidium/persistent_settings.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_settings.h
+@@ -0,0 +1,135 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_PERSISTENT_SETTINGS_H_
++#define CHROME_BROWSER_DAVIDIUM_PERSISTENT_SETTINGS_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/containers/span.h"
++#include "base/memory/raw_ptr.h"
++#include "base/values.h"
++#include "components/prefs/pref_change_registrar.h"
++
++class PrefRegistrySimple;
++class PrefService;
++
++// The settings that the user chose on chrome://settings and that survive a
++// restart, although the profile is deleted at every exit.
++//
++// Tor Browser keeps its profile directory, so everything the user changes in
++// about:preferences stays (prefs.js), while history, cookies, site data, the
++// session, form data, the downloads list and the site permissions are not
++// recorded (permanent private browsing, permissions.memory_only; the evidence
++// is in docs/design.md, "Session reset"). davidium deletes the whole profile,
++// so it copies a short allowlist of profile preferences into Local State (which
++// the launchers keep) when they change, and puts them back when the profile is
++// created, before any service reads them.
++//
++// What is on the list is only what has no record of a visited site and is not
++// a davidium privacy default. Never kept, whatever the user did:
++//  * anything per site or per origin: the zoom of a host
++//    (partition.per_host_zoom_levels), content-setting exceptions and the
++//    default content settings (profile.*), site engagement, media engagement,
++//    permission choices, tab-discard exceptions;
++//  * history, the session, form data, passwords, autofill, payments;
++//  * every preference that davidium sets, forces, or ignores for privacy:
++//    cookies, Do Not Track, Safe Browsing, HTTPS-Only mode, search suggestions,
++//    the spelling service, translation, Privacy Sandbox, sign-in and sync,
++//    WebRTC, prefetch, Secure DNS, Incognito, the languages, the proxy, the
++//    ephemeral profile, background mode, and all davidium.* preferences (the
++//    Tor settings, the security level and the others are in Local State
++//    already);
++//  * the search engine (another list, in the search engine code).
++// A value is stored only if it is a value the user chose (the user store of
++// the preference, never a default and never a policy value), and is put back
++// only if the preference is still user-modifiable: a policy that manages it
++// wins. A stored value that does not pass the check of its entry is dropped.
++//
++// The rules are plain C++ on //base, //url and //components/prefs, and are
++// tested in davidium_unittests.
++namespace davidium {
++
++// Local State: a dictionary from preference name to the user's value. Keys are
++// the names of the allowlist, as plain keys (not paths).
++inline constexpr char kPersistedSettingsPref[] = "davidium.persisted_settings";
++
++enum class SettingKind {
++  kBool,
++  // An integer between `min` and `max`, both included.
++  kInt,
++  // A font family name: 1 to 128 bytes of UTF-8 without control characters.
++  kFontFamily,
++  // An absolute directory path without "..".
++  kDirectory,
++  // An http, https or chrome URL, or about:blank, or empty.
++  kUrl,
++  // A list of at most 100 non-empty kUrl values.
++  kUrlList,
++  // {"x": level}: the default zoom level of the default storage partition,
++  // nothing else (a host key would be per-site data).
++  kDefaultZoom,
++};
++
++struct PersistedSetting {
++  const char* name;
++  SettingKind kind;
++  int min;  // kInt only.
++  int max;  // kInt only.
++};
++
++// The allowlist, sorted by name.
++base::span<const PersistedSetting> GetPersistedSettings();
++
++// The entry for `name`, or null if it is not on the list.
++const PersistedSetting* FindPersistedSetting(std::string_view name);
++
++// The value that is kept for `value` under `setting`, or nothing if it is not
++// acceptable. Equal to `value`, except for kDefaultZoom, which keeps only the
++// entry of the default partition.
++std::optional<base::Value> SanitizeSettingValue(const PersistedSetting& setting,
++                                                const base::Value& value);
++
++// True if `value` is a value that the entry accepts as it is.
++bool IsAcceptableSettingValue(const PersistedSetting& setting,
++                              const base::Value& value);
++
++// Registers kPersistedSettingsPref in Local State.
++void RegisterPersistedSettingsPrefs(PrefRegistrySimple* registry);
++
++// Puts the stored values into `profile_prefs`, a profile that was just created
++// (its user store holds nothing yet), before any service reads it. Skips a
++// stored value that is not acceptable, a preference that does not exist on this
++// platform, one with another type, one the user cannot modify (policy,
++// extension) and one that already has a user value. Returns how many values
++// were restored. Does nothing if either service is null or has no
++// kPersistedSettingsPref.
++int RestorePersistedSettings(const PrefService* local_state,
++                             PrefService* profile_prefs);
++
++// Keeps Local State current: for each preference of the list, when the
++// profile's preference changes, the user's value is stored (or removed, when
++// the user reset it, or the value is not acceptable). Nothing is written at
++// construction. Create it after RestorePersistedSettings(). Both services must
++// outlive it.
++class PersistedSettingsMirror {
++ public:
++  PersistedSettingsMirror(PrefService* local_state, PrefService* profile_prefs);
++  PersistedSettingsMirror(const PersistedSettingsMirror&) = delete;
++  PersistedSettingsMirror& operator=(const PersistedSettingsMirror&) = delete;
++  ~PersistedSettingsMirror();
++
++ private:
++  void OnPrefChanged(const std::string& name);
++
++  raw_ptr<PrefService> local_state_;
++  raw_ptr<PrefService> profile_prefs_;
++  PrefChangeRegistrar registrar_;
++};
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_PERSISTENT_SETTINGS_H_
+diff --git a/chrome/browser/davidium/persistent_settings_unittest.cc b/chrome/browser/davidium/persistent_settings_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/persistent_settings_unittest.cc
+@@ -0,0 +1,586 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/persistent_settings.h"
++
++#include <algorithm>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/memory/scoped_refptr.h"
++#include "base/values.h"
++#include "components/prefs/in_memory_pref_store.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/pref_service_factory.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++// A PrefService on an in-memory store. Not TestingPrefServiceSimple:
++// components/prefs:test_support needs //base/test:test_support, which needs the
++// test fonts that the Chromium release tarball davidium builds from does not
++// contain.
++std::unique_ptr<PrefService> MakeService(
++    scoped_refptr<PrefRegistrySimple> registry,
++    scoped_refptr<PrefStore> managed = nullptr) {
++  PrefServiceFactory factory;
++  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
++  if (managed) {
++    factory.set_managed_prefs(std::move(managed));
++  }
++  return factory.Create(std::move(registry));
++}
++
++// A profile registry that has every preference of the list, with the type of
++// its kind, as Chromium registers them.
++scoped_refptr<PrefRegistrySimple> ProfileRegistry() {
++  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++  for (const PersistedSetting& setting : GetPersistedSettings()) {
++    switch (setting.kind) {
++      case SettingKind::kBool:
++        registry->RegisterBooleanPref(setting.name, false);
++        break;
++      case SettingKind::kInt:
++        registry->RegisterIntegerPref(setting.name, setting.min);
++        break;
++      case SettingKind::kFontFamily:
++      case SettingKind::kDirectory:
++      case SettingKind::kUrl:
++        registry->RegisterStringPref(setting.name, std::string());
++        break;
++      case SettingKind::kUrlList:
++        registry->RegisterListPref(setting.name);
++        break;
++      case SettingKind::kDefaultZoom:
++        registry->RegisterDictionaryPref(setting.name);
++        break;
++    }
++  }
++  // Some that must never be restored, registered as Chromium does.
++  registry->RegisterDictionaryPref("partition.per_host_zoom_levels");
++  registry->RegisterDictionaryPref("profile.content_settings.exceptions");
++  registry->RegisterBooleanPref("enable_do_not_track", false);
++  registry->RegisterBooleanPref("background_mode.enabled", false);
++  return registry;
++}
++
++scoped_refptr<PrefRegistrySimple> LocalStateRegistry() {
++  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++  RegisterPersistedSettingsPrefs(registry.get());
++  return registry;
++}
++
++base::ListValue UrlList(std::initializer_list<const char*> urls) {
++  base::ListValue list;
++  for (const char* url : urls) {
++    list.Append(url);
++  }
++  return list;
++}
++
++// ---------------------------------------------------------------- the list
++
++TEST(PersistedSettingsListTest, IsSortedAndHasNoDuplicates) {
++  std::vector<std::string_view> names;
++  for (const PersistedSetting& setting : GetPersistedSettings()) {
++    names.push_back(setting.name);
++  }
++  EXPECT_TRUE(std::is_sorted(names.begin(), names.end()));
++  EXPECT_EQ(names.end(), std::adjacent_find(names.begin(), names.end()));
++  EXPECT_FALSE(names.empty());
++}
++
++TEST(PersistedSettingsListTest, FindsEntriesByName) {
++  const PersistedSetting* setting = FindPersistedSetting("download.default_directory");
++  ASSERT_TRUE(setting);
++  EXPECT_EQ(SettingKind::kDirectory, setting->kind);
++  EXPECT_EQ(nullptr, FindPersistedSetting("download.default_director"));
++  EXPECT_EQ(nullptr, FindPersistedSetting(""));
++}
++
++// The things the list must never hold. Per-site data first: a host or an
++// origin in a key or in the name of the preference.
++TEST(PersistedSettingsListTest, HoldsNothingPerSite) {
++  const std::vector<std::string_view> forbidden_parts = {
++      "per_host",  "host",       "origin",      "site",   "exception",
++      "engagement", "permission", "content_setting", "history", "session.",
++      "form",      "password",   "credential",  "autofill", "payment",
++      "cookie",    "storage",    "cache",       "visited", "recent",
++      "tab_discard"};
++  for (const PersistedSetting& setting : GetPersistedSettings()) {
++    for (std::string_view part : forbidden_parts) {
++      // session.restore_on_startup and session.startup_urls are the start-up
++      // choice, not the session; they are checked on their own below.
++      if (part == "session." &&
++          (std::string_view(setting.name) == "session.restore_on_startup" ||
++           std::string_view(setting.name) == "session.startup_urls")) {
++        continue;
++      }
++      EXPECT_EQ(std::string_view::npos, std::string_view(setting.name).find(part))
++          << setting.name << " contains " << part;
++    }
++  }
++}
++
++TEST(PersistedSettingsListTest, HoldsNoPrivacyDefaultOfDavidiumOrOfTorBrowser) {
++  // Preferences that davidium sets, forces, ignores or replaces for privacy (or
++  // that are kept elsewhere), by name. A kept value must not be able to undo
++  // any of them.
++  const std::vector<std::string_view> never = {
++      "profile.ephemeral_mode",
++      "profile.add_person_enabled",
++      "profile.browser_guest_enabled",
++      "profile.picker_availability_on_startup",
++      "profile.default_content_setting_values",
++      "profile.content_settings",
++      "profile.cookie_controls_mode",
++      "incognito.mode_availability",
++      "intl.accept_languages",
++      "spellcheck.dictionaries",
++      "spellcheck.dictionary",
++      "spellcheck.use_spelling_service",
++      "background_mode.enabled",
++      "media_router.enable_media_router",
++      "webkit.webprefs.encrypted_media_enabled",
++      "enable_a_ping",
++      "enable_do_not_track",
++      "webrtc.ip_handling_policy",
++      "net.network_prediction_options",
++      "dns_over_https.mode",
++      "alternate_error_pages.enabled",
++      "search.suggest_enabled",
++      "safebrowsing.enabled",
++      "https_only_mode_enabled",
++      "web_package.signed_exchange.enabled",
++      "credentials_enable_service",
++      "translate.enabled",
++      "signin.allowed_on_next_startup",
++      "privacy_sandbox.apis_enabled_v2",
++      "default_search_provider_data.template_url_data",
++      "hardware_acceleration_mode.enabled",
++      "partition.per_host_zoom_levels",
++      "davidium.history_recording_disabled",
++      "download.directory_upgrade",
++      "profile.exit_type",
++  };
++  for (std::string_view name : never) {
++    EXPECT_EQ(nullptr, FindPersistedSetting(name)) << name;
++  }
++  for (const PersistedSetting& setting : GetPersistedSettings()) {
++    const std::string_view name = setting.name;
++    EXPECT_NE(0u, name.find("davidium.")) << name;
++    EXPECT_NE(0u, name.find("profile.")) << name;
++    EXPECT_NE(0u, name.find("net.")) << name;
++    EXPECT_NE(0u, name.find("safebrowsing.")) << name;
++    EXPECT_NE(0u, name.find("search.")) << name;
++    EXPECT_NE(0u, name.find("tor")) << name;
++  }
++}
++
++TEST(PersistedSettingsListTest, KeepsTheChoicesTorBrowserKeeps) {
++  for (const char* name :
++       {"homepage", "homepage_is_newtabpage", "download.default_directory",
++        "download.prompt_for_download", "partition.default_zoom_level",
++        "webkit.webprefs.default_font_size", "webkit.webprefs.fonts.standard.Zyyy",
++        "bookmark_bar.show_on_all_tabs", "browser.show_home_button",
++        "session.restore_on_startup", "session.startup_urls"}) {
++    EXPECT_TRUE(FindPersistedSetting(name)) << name;
++  }
++}
++
++// ----------------------------------------------------------------- values
++
++TEST(PersistedSettingsValueTest, Bool) {
++  const PersistedSetting& s = *FindPersistedSetting("browser.show_home_button");
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(true)));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(false)));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(1)));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("true")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value()));
++}
++
++TEST(PersistedSettingsValueTest, IntRanges) {
++  const PersistedSetting& startup = *FindPersistedSetting("session.restore_on_startup");
++  // 5: the new tab page (home page), 4: the listed pages.
++  EXPECT_TRUE(IsAcceptableSettingValue(startup, base::Value(5)));
++  EXPECT_TRUE(IsAcceptableSettingValue(startup, base::Value(4)));
++  // 1 continues the last session, 6 both: the session is deleted with the
++  // profile, and Tor Browser cannot restore one either.
++  EXPECT_FALSE(IsAcceptableSettingValue(startup, base::Value(1)));
++  EXPECT_FALSE(IsAcceptableSettingValue(startup, base::Value(6)));
++  EXPECT_FALSE(IsAcceptableSettingValue(startup, base::Value(0)));
++  EXPECT_FALSE(IsAcceptableSettingValue(startup, base::Value(5.0)));
++
++  const PersistedSetting& bar = *FindPersistedSetting("bookmark_bar.visibility_state");
++  EXPECT_TRUE(IsAcceptableSettingValue(bar, base::Value(0)));
++  EXPECT_TRUE(IsAcceptableSettingValue(bar, base::Value(2)));
++  EXPECT_FALSE(IsAcceptableSettingValue(bar, base::Value(3)));
++  EXPECT_FALSE(IsAcceptableSettingValue(bar, base::Value(-1)));
++
++  const PersistedSetting& size = *FindPersistedSetting("webkit.webprefs.default_font_size");
++  EXPECT_TRUE(IsAcceptableSettingValue(size, base::Value(16)));
++  EXPECT_FALSE(IsAcceptableSettingValue(size, base::Value(0)));
++  EXPECT_FALSE(IsAcceptableSettingValue(size, base::Value(129)));
++  const PersistedSetting& minimum = *FindPersistedSetting("webkit.webprefs.minimum_font_size");
++  EXPECT_TRUE(IsAcceptableSettingValue(minimum, base::Value(0)));
++}
++
++TEST(PersistedSettingsValueTest, FontFamily) {
++  const PersistedSetting& s = *FindPersistedSetting("webkit.webprefs.fonts.serif.Zyyy");
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("Noto Serif")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("Times New Roman")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::string(129, 'a'))));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(std::string(128, 'a'))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("a\nb")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::string("a\0b", 3))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(3)));
++}
++
++TEST(PersistedSettingsValueTest, Directory) {
++  const PersistedSetting& s = *FindPersistedSetting("download.default_directory");
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("/home/u/Downloads")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("Downloads")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("/home/u/../root")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("/home/u\n")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("/" + std::string(5000, 'a'))));
++}
++
++TEST(PersistedSettingsValueTest, Url) {
++  const PersistedSetting& s = *FindPersistedSetting("homepage");
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("about:blank")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("https://example.org/")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("http://abc.onion/")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("chrome://davidium-home/")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("javascript:alert(1)")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("data:text/html,x")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("file:///etc/passwd")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("view-source:https://a/")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("http://")));
++  // Like the settings page, a fixed-up "host:port" is an http address.
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("javascript:1")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("https://a/\nb")));
++  // Typed without a scheme: the settings page stores the text as typed and
++  // accepts it after the fix-up, so it must be kept as typed.
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("example.org")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("duckduckgo.com")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("localhost:8080")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("abc.onion")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("example.org/path?q=1")));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value("about:version")));
++  // A scheme that is not allowed stays refused after the fix-up.
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("javascript:alert(1)")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("JavaScript:alert(1)")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("data:,x")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("file:///etc/passwd")));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("ftp://example.org/")));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value("https://example.org/" + std::string(3000, 'a'))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(1)));
++}
++
++TEST(PersistedSettingsValueTest, UrlList) {
++  const PersistedSetting& s = *FindPersistedSetting("session.startup_urls");
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(base::ListValue())));
++  EXPECT_TRUE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({"https://a.example/", "chrome://davidium-home/"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({"https://a.example/", "javascript:alert(1)"}))));
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(UrlList({"example.org"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({"example.org", "javascript:alert(1)"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(UrlList({""}))));
++  base::ListValue many;
++  for (int i = 0; i < 101; ++i) {
++    many.Append("https://a.example/");
++  }
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::move(many))));
++  base::ListValue mixed;
++  mixed.Append(1);
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::move(mixed))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("https://a.example/")));
++}
++
++TEST(PersistedSettingsValueTest, DefaultZoomKeepsOnlyTheDefaultPartition) {
++  const PersistedSetting& s = *FindPersistedSetting("partition.default_zoom_level");
++  base::DictValue plain;
++  plain.Set("x", 1.5);
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(plain.Clone())));
++
++  // Another partition's key is dropped, the default one stays.
++  base::DictValue with_other = plain.Clone();
++  with_other.Set("x6162", 2.0);
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(with_other.Clone())));
++  const std::optional<base::Value> kept =
++      SanitizeSettingValue(s, base::Value(std::move(with_other)));
++  ASSERT_TRUE(kept);
++  EXPECT_EQ(base::Value(plain.Clone()), *kept);
++
++  // Without the default key there is nothing to keep, and a host is never one.
++  base::DictValue host_only;
++  host_only.Set("example.org", 3.0);
++  EXPECT_FALSE(SanitizeSettingValue(s, base::Value(std::move(host_only))));
++  // Out of range, not a number, not a dictionary.
++  base::DictValue too_big;
++  too_big.Set("x", 12.0);
++  EXPECT_FALSE(SanitizeSettingValue(s, base::Value(std::move(too_big))));
++  base::DictValue too_small;
++  too_small.Set("x", -9.0);
++  EXPECT_FALSE(SanitizeSettingValue(s, base::Value(std::move(too_small))));
++  base::DictValue text;
++  text.Set("x", "1.0");
++  EXPECT_FALSE(SanitizeSettingValue(s, base::Value(std::move(text))));
++  EXPECT_FALSE(SanitizeSettingValue(s, base::Value(1.0)));
++}
++
++// ---------------------------------------------------------------- restore
++
++class PersistedSettingsServiceTest : public testing::Test {
++ protected:
++  PersistedSettingsServiceTest()
++      : local_state_(MakeService(LocalStateRegistry())),
++        profile_(MakeService(ProfileRegistry())) {}
++
++  void Store(const char* name, base::Value value) {
++    ScopedDictPrefUpdate update(local_state_.get(), kPersistedSettingsPref);
++    update->Set(name, std::move(value));
++  }
++
++  const base::Value* Stored(const char* name) const {
++    return local_state_->GetDict(kPersistedSettingsPref).Find(name);
++  }
++
++  std::unique_ptr<PrefService> local_state_;
++  std::unique_ptr<PrefService> profile_;
++};
++
++TEST_F(PersistedSettingsServiceTest, NothingStoredRestoresNothing) {
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile_.get()));
++  EXPECT_FALSE(profile_->GetUserPrefValue("homepage"));
++}
++
++TEST_F(PersistedSettingsServiceTest, StoredValuesAreRestoredAsUserValues) {
++  Store("homepage", base::Value("https://example.org/"));
++  Store("download.prompt_for_download", base::Value(true));
++  Store("webkit.webprefs.default_font_size", base::Value(20));
++  Store("session.startup_urls", base::Value(UrlList({"https://a.example/"})));
++  base::DictValue zoom;
++  zoom.Set("x", 2.0);
++  Store("partition.default_zoom_level", base::Value(std::move(zoom)));
++  EXPECT_EQ(5, RestorePersistedSettings(local_state_.get(), profile_.get()));
++  EXPECT_EQ("https://example.org/", profile_->GetString("homepage"));
++  EXPECT_TRUE(profile_->GetBoolean("download.prompt_for_download"));
++  EXPECT_EQ(20, profile_->GetInteger("webkit.webprefs.default_font_size"));
++  EXPECT_EQ(1u, profile_->GetList("session.startup_urls").size());
++  EXPECT_EQ(2.0, *profile_->GetDict("partition.default_zoom_level").FindDouble("x"));
++  // They are the user's values, so a "reset" returns to the default.
++  EXPECT_TRUE(profile_->GetUserPrefValue("homepage"));
++  EXPECT_FALSE(profile_->FindPreference("homepage")->IsDefaultValue());
++}
++
++TEST_F(PersistedSettingsServiceTest, ValuesThatFailTheCheckAreDropped) {
++  Store("session.restore_on_startup", base::Value(1));
++  Store("homepage", base::Value("javascript:alert(1)"));
++  Store("webkit.webprefs.default_font_size", base::Value(100000));
++  Store("download.default_directory", base::Value("relative/dir"));
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile_.get()));
++  EXPECT_FALSE(profile_->GetUserPrefValue("session.restore_on_startup"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("homepage"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("webkit.webprefs.default_font_size"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("download.default_directory"));
++}
++
++TEST_F(PersistedSettingsServiceTest, OnlyTheListIsEverRestored) {
++  // Whatever a damaged or hand-edited Local State holds.
++  Store("partition.per_host_zoom_levels", base::Value(base::DictValue()));
++  Store("profile.content_settings.exceptions", base::Value(base::DictValue()));
++  Store("enable_do_not_track", base::Value(true));
++  Store("background_mode.enabled", base::Value(true));
++  Store("no.such.pref", base::Value(true));
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile_.get()));
++  EXPECT_FALSE(profile_->GetUserPrefValue("enable_do_not_track"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("background_mode.enabled"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("partition.per_host_zoom_levels"));
++  EXPECT_FALSE(profile_->GetUserPrefValue("profile.content_settings.exceptions"));
++}
++
++TEST_F(PersistedSettingsServiceTest, ADifferentTypeIsNotRestored) {
++  // A pref that this build registers with another type than the list expects.
++  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++  registry->RegisterStringPref("browser.show_home_button", std::string());
++  auto profile = MakeService(registry);
++  Store("browser.show_home_button", base::Value(true));
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile.get()));
++  EXPECT_FALSE(profile->GetUserPrefValue("browser.show_home_button"));
++}
++
++TEST_F(PersistedSettingsServiceTest, APreferenceThisPlatformLacksIsSkipped) {
++  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++  registry->RegisterBooleanPref("browser.show_home_button", true);
++  auto profile = MakeService(registry);
++  Store("browser.show_home_button", base::Value(false));
++  Store("vertical_tabs.enabled", base::Value(true));
++  EXPECT_EQ(1, RestorePersistedSettings(local_state_.get(), profile.get()));
++  EXPECT_FALSE(profile->GetBoolean("browser.show_home_button"));
++}
++
++TEST_F(PersistedSettingsServiceTest, APolicyThatManagesTheValueWins) {
++  auto managed = base::MakeRefCounted<InMemoryPrefStore>();
++  managed->SetValue("homepage", base::Value("https://managed.example/"),
++                    WriteablePrefStore::DEFAULT_PREF_WRITE_FLAGS);
++  auto profile = MakeService(ProfileRegistry(), managed);
++  Store("homepage", base::Value("https://mine.example/"));
++  Store("browser.show_home_button", base::Value(true));
++  EXPECT_EQ(1, RestorePersistedSettings(local_state_.get(), profile.get()));
++  EXPECT_EQ("https://managed.example/", profile->GetString("homepage"));
++  EXPECT_FALSE(profile->GetUserPrefValue("homepage"));
++  EXPECT_TRUE(profile->GetBoolean("browser.show_home_button"));
++}
++
++TEST_F(PersistedSettingsServiceTest, AValueTheUserAlreadySetIsKept) {
++  profile_->SetString("homepage", "https://now.example/");
++  Store("homepage", base::Value("https://before.example/"));
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile_.get()));
++  EXPECT_EQ("https://now.example/", profile_->GetString("homepage"));
++}
++
++TEST_F(PersistedSettingsServiceTest, MissingServicesAreIgnored) {
++  EXPECT_EQ(0, RestorePersistedSettings(nullptr, profile_.get()));
++  EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), nullptr));
++  // A Local State that has no such preference (an old or a test one).
++  auto bare = MakeService(base::MakeRefCounted<PrefRegistrySimple>());
++  EXPECT_EQ(0, RestorePersistedSettings(bare.get(), profile_.get()));
++}
++
++// ----------------------------------------------------------------- mirror
++
++TEST_F(PersistedSettingsServiceTest, ChangesAreCopiedToLocalState) {
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  EXPECT_TRUE(local_state_->GetDict(kPersistedSettingsPref).empty());
++
++  profile_->SetBoolean("browser.show_home_button", true);
++  profile_->SetInteger("webkit.webprefs.default_font_size", 18);
++  profile_->SetString("webkit.webprefs.fonts.standard.Zyyy", "Noto Sans");
++  ASSERT_TRUE(Stored("browser.show_home_button"));
++  EXPECT_TRUE(Stored("browser.show_home_button")->GetBool());
++  EXPECT_EQ(18, Stored("webkit.webprefs.default_font_size")->GetInt());
++  EXPECT_EQ("Noto Sans", Stored("webkit.webprefs.fonts.standard.Zyyy")->GetString());
++
++  // The value follows the preference, and a reset removes it.
++  profile_->SetInteger("webkit.webprefs.default_font_size", 22);
++  EXPECT_EQ(22, Stored("webkit.webprefs.default_font_size")->GetInt());
++  profile_->ClearPref("webkit.webprefs.default_font_size");
++  EXPECT_FALSE(Stored("webkit.webprefs.default_font_size"));
++}
++
++TEST_F(PersistedSettingsServiceTest, NothingOutsideTheListIsCopied) {
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  profile_->SetBoolean("enable_do_not_track", true);
++  profile_->SetBoolean("background_mode.enabled", true);
++  base::DictValue hosts;
++  hosts.Set("example.org", 2.0);
++  profile_->SetDict("partition.per_host_zoom_levels", std::move(hosts));
++  profile_->SetDict("profile.content_settings.exceptions", base::DictValue());
++  EXPECT_TRUE(local_state_->GetDict(kPersistedSettingsPref).empty());
++}
++
++TEST_F(PersistedSettingsServiceTest, ABadValueIsNotCopiedAndRemovesTheOldOne) {
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  profile_->SetString("homepage", "https://example.org/");
++  ASSERT_TRUE(Stored("homepage"));
++  profile_->SetString("homepage", "javascript:alert(1)");
++  EXPECT_FALSE(Stored("homepage"));
++  profile_->SetInteger("session.restore_on_startup", 1);
++  EXPECT_FALSE(Stored("session.restore_on_startup"));
++}
++
++TEST_F(PersistedSettingsServiceTest, TheDefaultZoomIsCopiedWithoutOtherPartitions) {
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  base::DictValue zoom;
++  zoom.Set("x", 1.0);
++  zoom.Set("x61", 3.0);
++  profile_->SetDict("partition.default_zoom_level", std::move(zoom));
++  ASSERT_TRUE(Stored("partition.default_zoom_level"));
++  const base::DictValue& stored = Stored("partition.default_zoom_level")->GetDict();
++  EXPECT_EQ(1u, stored.size());
++  EXPECT_EQ(1.0, *stored.FindDouble("x"));
++}
++
++TEST_F(PersistedSettingsServiceTest, APolicyValueIsNeverCopied) {
++  auto managed = base::MakeRefCounted<InMemoryPrefStore>();
++  managed->SetValue("homepage", base::Value("https://managed.example/"),
++                    WriteablePrefStore::DEFAULT_PREF_WRITE_FLAGS);
++  auto profile = MakeService(ProfileRegistry(), managed);
++  PersistedSettingsMirror mirror(local_state_.get(), profile.get());
++  // The effective value is the policy's, but only the user's value is copied,
++  // and the user has none.
++  profile->SetBoolean("browser.show_home_button", false);
++  EXPECT_FALSE(Stored("homepage"));
++  EXPECT_TRUE(Stored("browser.show_home_button"));
++}
++
++TEST_F(PersistedSettingsServiceTest, ADefaultIsNeverCopied) {
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  EXPECT_EQ(0, profile_->GetInteger("bookmark_bar.visibility_state"));
++  EXPECT_TRUE(local_state_->GetDict(kPersistedSettingsPref).empty());
++}
++
++TEST_F(PersistedSettingsServiceTest, ARestartKeepsWhatTheUserChose) {
++  // First run: restore (nothing yet), then the user changes some settings and
++  // something that must not be kept.
++  {
++    EXPECT_EQ(0, RestorePersistedSettings(local_state_.get(), profile_.get()));
++    PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++    profile_->SetString("download.default_directory", "/home/u/Saved");
++    profile_->SetBoolean("download.prompt_for_download", false);
++    profile_->SetString("homepage", "https://start.example/");
++    profile_->SetBoolean("homepage_is_newtabpage", false);
++    base::DictValue zoom;
++    zoom.Set("x", 1.5);
++    profile_->SetDict("partition.default_zoom_level", std::move(zoom));
++    base::DictValue per_host;
++    per_host.Set("visited.example", 4.0);
++    profile_->SetDict("partition.per_host_zoom_levels", std::move(per_host));
++    profile_->SetBoolean("enable_do_not_track", true);
++  }
++  // The profile is deleted; Local State stays. A new profile is created.
++  auto next = MakeService(ProfileRegistry());
++  EXPECT_EQ(5, RestorePersistedSettings(local_state_.get(), next.get()));
++  EXPECT_EQ("/home/u/Saved", next->GetString("download.default_directory"));
++  EXPECT_FALSE(next->GetBoolean("download.prompt_for_download"));
++  EXPECT_EQ("https://start.example/", next->GetString("homepage"));
++  EXPECT_FALSE(next->GetBoolean("homepage_is_newtabpage"));
++  EXPECT_EQ(1.5, *next->GetDict("partition.default_zoom_level").FindDouble("x"));
++  EXPECT_TRUE(next->GetDict("partition.per_host_zoom_levels").empty());
++  EXPECT_FALSE(next->GetBoolean("enable_do_not_track"));
++  // Nothing of the per-site data is anywhere in Local State.
++  const base::DictValue& stored = local_state_->GetDict(kPersistedSettingsPref);
++  EXPECT_EQ(nullptr, stored.Find("partition.per_host_zoom_levels"));
++  EXPECT_EQ(nullptr, stored.Find("enable_do_not_track"));
++  for (const auto [name, value] : stored) {
++    EXPECT_TRUE(FindPersistedSetting(name)) << name;
++  }
++}
++
++TEST_F(PersistedSettingsServiceTest, TheMirrorDoesNotWriteWhenItStarts) {
++  Store("browser.show_home_button", base::Value(true));
++  // A profile that has not been given the stored values yet: creating the
++  // mirror must not erase them.
++  PersistedSettingsMirror mirror(local_state_.get(), profile_.get());
++  ASSERT_TRUE(Stored("browser.show_home_button"));
++  EXPECT_TRUE(Stored("browser.show_home_button")->GetBool());
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
+--- a/chrome/browser/profiles/profile_impl.cc
++++ b/chrome/browser/profiles/profile_impl.cc
+@@ -55,6 +55,8 @@
+ #include "chrome/browser/content_settings/cookie_settings_factory.h"
+ #include "chrome/browser/davidium/davidium.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/davidium/persistent_data.h"
++#include "chrome/browser/davidium/persistent_settings.h"
+ #include "chrome/browser/download/chrome_download_manager_delegate.h"
+ #include "chrome/browser/download/download_core_service.h"
+ #include "chrome/browser/download/download_core_service_factory.h"
+@@ -1283,6 +1285,20 @@ void ProfileImpl::OnPrefsLoaded(CreateMode create_mode, bool success) {
+   prefs_->SetDefaultPrefValue(prefs::kDavidiumHistoryRecordingDisabled,
+                               base::Value(true));
+ 
++  // davidium: the profile is deleted at exit, but Tor Browser keeps what the
++  // user chose in about:preferences. Put the user's allowlisted settings back
++  // (from Local State) now, before any service reads a preference, and copy
++  // later changes to Local State. Only the browser's one profile, and not in a
++  // test (see davidium/persistent_settings.h and persistent_data.h).
++  if (davidium::ShouldKeepProfileData(GetPath()) &&
++      g_browser_process->local_state()) {
++    davidium::RestorePersistedSettings(g_browser_process->local_state(),
++                                       prefs_.get());
++    davidium_settings_mirror_ =
++        std::make_unique<davidium::PersistedSettingsMirror>(
++            g_browser_process->local_state(), prefs_.get());
++  }
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   switch (create_mode) {
+     case CreateMode::kSynchronous:
+diff --git a/chrome/browser/profiles/profile_impl.h b/chrome/browser/profiles/profile_impl.h
+--- a/chrome/browser/profiles/profile_impl.h
++++ b/chrome/browser/profiles/profile_impl.h
+@@ -36,6 +36,10 @@
+ 
+ class PrefService;
+ 
++namespace davidium {
++class PersistedSettingsMirror;
++}
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ namespace ash {
+ class LocaleChangeGuard;
+@@ -287,6 +291,11 @@ class ProfileImpl : public Profile {
+   std::unique_ptr<sync_preferences::PrefServiceSyncable> prefs_;
+   std::unique_ptr<sync_preferences::PrefServiceSyncable> dummy_otr_prefs_;
+   PrefChangeRegistrar pref_change_registrar_;
++  // davidium: copies the user's allowlisted settings to Local State, which the
++  // reset on exit does not delete (chrome/browser/davidium/
++  // persistent_settings.h). Only the browser's one profile has it. After
++  // `prefs_`, so it is destroyed before it.
++  std::unique_ptr<davidium::PersistedSettingsMirror> davidium_settings_mirror_;
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   scoped_refptr<ExtensionSpecialStoragePolicy>
+       extension_special_storage_policy_;
+diff --git a/chrome/test/base/BUILD.gn b/chrome/test/base/BUILD.gn
+--- a/chrome/test/base/BUILD.gn
++++ b/chrome/test/base/BUILD.gn
+@@ -841,6 +841,7 @@ if (!is_android) {
+     public_deps = [
+       "//base",
+       "//base/test:test_support",
++      "//chrome/browser/davidium:persistent_data",
+       "//chrome/browser/davidium:tor_connect",
+       "//components/feature_engagement/test:test_support",
+       "//components/regional_capabilities:davidium_search_engines",
+@@ -886,6 +887,7 @@ if (!is_android) {
+       "//chrome/browser/ui/webui/whats_new",
+       "//chrome/common",
+       "//chrome/renderer",
++      "//components/bookmarks/common",
+       "//components/captive_portal/content",
+       "//components/captive_portal/core:buildflags",
+       "//components/feature_engagement",
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -87,6 +87,7 @@
+ #include "chrome/test/base/test_launcher_utils.h"
+ #include "chrome/test/base/test_switches.h"
+ #include "chrome/test/base/ui_test_utils.h"
++#include "components/bookmarks/common/bookmark_features.h"
+ #include "components/captive_portal/core/buildflags.h"
+ #include "components/feature_engagement/public/feature_list.h"
+ #include "components/google/core/common/google_util.h"
+@@ -487,6 +488,14 @@ void InProcessBrowserTest::Initialize() {
+   enabled_features.push_back(
+       base::features::kPartitionAllocSchedulerLoopQuarantine);
+ #endif
++  // davidium: ApplyEarlyStartupSwitches() turns EncryptBookmarks off for the
++  // browser (the kept bookmark file must not depend on a keyring). Upstream
++  // tests expect upstream's default, so it is back on here, unless the test
++  // opts out like it does for the bookmark directory. Tests that set the
++  // feature themselves (ScopedFeatureList) still win.
++  if (ShouldRestoreUpstreamBookmarkDirectory()) {
++    enabled_features.push_back(bookmarks::kEncryptBookmarks);
++  }
+   // In-product help can conflict with tests' expected window activation and
+   // focus. Individual tests can re-enable IPH.
+   block_all_iph_feature_list_.InitWithNoFeaturesAllowed();
+@@ -538,6 +547,11 @@ void InProcessBrowserTest::SetUp() {
+   upstream_search_engine_list_.emplace(
+       /*use_upstream_list=*/ShouldRestoreUpstreamSearchEngineList());
+ 
++  // davidium: the bookmark files stay in the profile directory, as upstream
++  // (see ShouldRestoreUpstreamBookmarkDirectory()).
++  upstream_bookmark_directory_.emplace(
++      /*use_profile_directory=*/ShouldRestoreUpstreamBookmarkDirectory());
++
+   // davidium: no redirect to the Connect page, no status chip (see
+   // ShouldDisableUpstreamConnectStage()).
+   upstream_connect_stage_.emplace(
+@@ -734,6 +748,7 @@ void InProcessBrowserTest::TearDown() {
+   // davidium: after the browser, and so its profiles, are gone.
+   upstream_incognito_default_.reset();
+   upstream_search_engine_list_.reset();
++  upstream_bookmark_directory_.reset();
+   upstream_connect_stage_.reset();
+ 
+   StubResolverConfigReader::SetDnsOverriddenForTesting(false);
+@@ -848,6 +863,10 @@ bool InProcessBrowserTest::ShouldRestoreUpstreamSearchEngineList() const {
+   return true;
+ }
+ 
++bool InProcessBrowserTest::ShouldRestoreUpstreamBookmarkDirectory() const {
++  return true;
++}
++
+ bool InProcessBrowserTest::ShouldDisableUpstreamConnectStage() const {
+   return true;
+ }
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -18,6 +18,7 @@
+ #include "base/run_loop.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
++#include "chrome/browser/davidium/persistent_data.h"
+ #include "chrome/browser/davidium/tor_connect.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -247,6 +248,16 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // (DavidiumSearchEnginesService) does nothing while the list is off.
+   virtual bool ShouldRestoreUpstreamSearchEngineList() const;
+ 
++  // davidium: davidium keeps the bookmark files of the browser's one profile in
++  // <user data dir>/davidium/bookmarks, so that they outlive the profile
++  // directory that is deleted at exit (chrome/browser/davidium/
++  // persistent_data.h). The upstream tests look for them in the profile
++  // directory, so by default SetUp() makes the profiles of the test keep them
++  // there, as upstream does, and the EncryptBookmarks feature (which davidium
++  // turns off on the command line) is on again, as upstream. A test of
++  // davidium's own place overrides this to return false.
++  virtual bool ShouldRestoreUpstreamBookmarkDirectory() const;
++
+   // davidium: the browser of this test runs davidium's start-up code, whose
+   // Connect stage sends http and https loads to chrome://davidium-home (the
+   // Connect page) and shows a status chip in the location bar while Tor has not
+@@ -517,6 +528,10 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+       regional_capabilities::davidium::ScopedUseUpstreamEngineListForTesting>
+       upstream_search_engine_list_;
+ 
++  // davidium: see ShouldRestoreUpstreamBookmarkDirectory().
++  std::optional<davidium::ScopedUseProfileDirectoryForTesting>
++      upstream_bookmark_directory_;
++
+   // davidium: see ShouldDisableUpstreamConnectStage().
+   std::optional<davidium::ScopedDisableConnectStageForTesting>
+       upstream_connect_stage_;

@@ -683,11 +683,23 @@ bundled components is added by patches/davidium/credits.patch
        tor-circuit-urlbar-button of tor-browser.ftl) and
        IDS_DAVIDIUM_ONION_LOCATION_NOTIFICATION_TITLE, _BODY, _LOAD, _NOT_NOW
        and _LEARN_MORE (TorStrings.sys.mjs onionLocation.tryThis,
-       description, loadOnion, notNow and learnMore); the header of the
+       description, loadOnion, notNow and learnMore); for the
+       Tor connection status of the address bar,
+       IDS_DAVIDIUM_TOR_CONNECT_STATUS_NOT_CONNECTED, _CONNECTING,
+       _POTENTIALLY_BLOCKED and _TOOLTIP ("Not connected", "Connecting…",
+       "Potentially blocked" and "Tor connection": torConnect.titlebarStatus
+       NotConnected, titlebarStatusConnecting, titlebarStatusPotentiallyBlocked
+       and titlebarStatusName of TorStrings.sys.mjs and torConnect.properties,
+       at tag tor-browser-153.9.0esr-16.0-1); the header of the
        .grdp names these sources. The circuit button and the one-time
        notification are davidium's own code, written after
        torCircuitPanel.js, navigator-toolbox.inc.xhtml and
-       OnionLocationParent.sys.mjs; the button's icon was drawn for davidium. The address patterns of
+       OnionLocationParent.sys.mjs; the button's icon was drawn for davidium.
+       The Tor connection status of the address bar (davidium_tor_connect_view
+       and the rule in tor_connect.cc) is davidium's own code, written after
+       torConnectTitlebarStatus.js and torConnectUrlbarButton.js: no code,
+       icon or animation of them is copied, and the chip uses davidium's Tor
+       circuit icon. The address patterns of
        chrome/browser/davidium/crypto_address_matcher.cc and .h (Copyright
        (c) 2020, The Tor Project, Inc.) are taken from
        browser/components/cryptosafety/CryptoSafetyParent.sys.mjs,
@@ -944,6 +956,42 @@ bundled components is added by patches/davidium/credits.patch
           Connected). _QUICKSTART_DESC, _LOG_EMPTY and _LOG_NOTE are
           davidium's own. The desc attribute of each Tor Browser message names
           its source and the license, and a comment above the block says so.
+    t. Tor Browser's list of search engines (files
+       components/regional_capabilities/davidium_search_engines.{h,cc},
+       third_party/search_engines_data/resources/definitions/
+       prepopulated_engines.json, chrome/browser/davidium/
+       search_engine_persistence.{h,cc}). The six engines of
+       toolkit/components/search/content/base-browser-search-engines.json
+       at tag tor-browser-153.9.0esr-16.0-1 (MPL-2.0, Copyright Mozilla
+       Foundation and contributors, and the Tor Project) are written again
+       as entries of Chromium's prepopulated_engines.json (the entries
+       "davidium_ddg", "davidium_ddg_noai", "davidium_ddg_onion",
+       "davidium_startpage", "davidium_startpage_onion" and
+       "davidium_wikipedia", with a comment above them that names the
+       source): the name, the search address and its parameter, the order,
+       the default ("ddg") and the identifiers ("ddg", "ddg-noai",
+       "ddg-onion", "startpage", "startpage-onion", "wikipedia", used in the
+       header and in the Local State preference). The first alias of each
+       engine is its keyword. These names, addresses and onion addresses are
+       facts and values of that file, and stay under MPL-2.0
+       (LICENSES/MPL-2.0.txt) with their source at the branch above; the
+       rest of the files (the list code, the keyed service, the rules of
+       saving and restoring) is davidium's own code (BSD-3-Clause). The
+       settings that the code follows are browser.search.suggest.enabled
+       and .private (false), browser.search.region ("US") and
+       browser.search.update (false) of browser/app/profile/
+       001-base-profile.js, and the use of the base browser's own list
+       instead of Remote Settings in toolkit/components/search/
+       SearchEngineSelector.sys.mjs (names only, no code).
+       NOT copied: the icons of that directory (duckduckgo.ico,
+       startpage-16.png, startpage-32.png, wikipedia.ico) and
+       base-browser-search-engine-icons.json. They are the logos of
+       DuckDuckGo, Startpage and Wikipedia, and MPL-2.0, the license of the
+       repository, does not say that it covers those marks, so none is in
+       this repository and the engines have no icon address (see
+       docs/design.md, "Search engines"). Chromium's entries for these
+       engines in the same JSON file (BSD-3-Clause, The Chromium Authors)
+       are not changed.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote

@@ -1,4 +1,4 @@
-# Tor Browser's Connect stage and Tor log: Tor starts with DisableNetwork 1 and connects when Connect is clicked on the home page or in settings, or at once with "Always connect automatically" (davidium.tor.quickstart) or --davidium-connect-automatically. Top-level loads wait on the home page until Tor has connected. The Connection settings show the recent Tor log, kept in memory only.
+# Tor Browser's Connect stage and Tor log: Tor starts with DisableNetwork 1 and connects when Connect is clicked on the home page or in settings, or at once with "Always connect automatically" (davidium.tor.quickstart) or --davidium-connect-automatically. A failed attempt turns the network off again (stopBootstrap), and a location-bar chip says "Not connected" until Tor has connected. Top-level loads wait on the home page until then. The Connection settings show the recent Tor log, kept in memory only. The test harness keeps the Connect stage off for upstream browser tests.
 diff --git a/chrome/app/davidium_home_strings.grdp b/chrome/app/davidium_home_strings.grdp
 --- a/chrome/app/davidium_home_strings.grdp
 +++ b/chrome/app/davidium_home_strings.grdp
@@ -40,6 +40,40 @@ diff --git a/chrome/app/davidium_home_strings.grdp b/chrome/app/davidium_home_st
 +    Always connect automatically
 +  </message>
  </grit-part>
+diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
+--- a/chrome/app/davidium_ui_strings.grdp
++++ b/chrome/app/davidium_ui_strings.grdp
+@@ -5,6 +5,9 @@
+          toolkit/modules/TorStrings.sys.mjs, onionLocation;
+        - the Tor circuit button of the address bar: toolkit/locales/en-US/toolkit/global/
+          tor-browser.ftl, tor-circuit-urlbar-button;
++       - the Tor connection status of the address bar (Not connected, Connecting…, Potentially
++         blocked and its tooltip): toolkit/modules/TorStrings.sys.mjs, torConnect.titlebarStatus*
++         (torConnect.properties of the same names);
+        - the security level button and panel: toolkit/locales/en-US/toolkit/global/
+          base-browser.ftl, security-level-*;
+        - the crypto address warning: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
+@@ -43,6 +46,20 @@
+     Tor Circuit
+   </message>
+ 
++  <!-- Tor connection status of the address bar. -->
++  <message name="IDS_DAVIDIUM_TOR_CONNECT_STATUS_NOT_CONNECTED" desc="Text of the button in the address bar that shows while Tor, the network that carries all of the browser's traffic, has not connected, and Tor waits for the user. Clicking it opens the page where the user clicks Connect. The words are Tor Browser's titlebarStatusNotConnected (MPL-2.0).">
++    Not connected
++  </message>
++  <message name="IDS_DAVIDIUM_TOR_CONNECT_STATUS_CONNECTING" desc="Text of the button in the address bar while Tor is connecting. The words are Tor Browser's titlebarStatusConnecting (MPL-2.0).">
++    Connecting…
++  </message>
++  <message name="IDS_DAVIDIUM_TOR_CONNECT_STATUS_POTENTIALLY_BLOCKED" desc="Text of the button in the address bar when the last attempt to connect to Tor failed, which can mean that Tor is blocked or watched where the user is. The words are Tor Browser's titlebarStatusPotentiallyBlocked (MPL-2.0).">
++    Potentially blocked
++  </message>
++  <message name="IDS_DAVIDIUM_TOR_CONNECT_STATUS_TOOLTIP" desc="Tooltip of the button in the address bar that shows whether Tor has connected. The words are Tor Browser's titlebarStatusName (MPL-2.0).">
++    Tor connection
++  </message>
++
+   <!-- Security level button and panel. -->
+   <message name="IDS_DAVIDIUM_SECURITY_LEVEL_BUTTON_NAME" desc="Name of the toolbar button that shows the security level (Standard, Safer or Safest) and opens a panel about it.">
+     Security level
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
@@ -186,7 +220,7 @@ diff --git a/chrome/browser/davidium/connect_redirect_throttle.cc b/chrome/brows
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/connect_redirect_throttle.cc
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,94 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -271,7 +305,8 @@ new file mode 100644
 +void MaybeAddConnectRedirectThrottle(
 +    content::NavigationThrottleRegistry& registry) {
 +  content::NavigationHandle& handle = registry.GetNavigationHandle();
-+  if (!handle.IsInPrimaryMainFrame() ||
++  if (IsConnectStageDisabledForTesting() ||
++      !handle.IsInPrimaryMainFrame() ||
 +      !handle.GetURL().SchemeIsHTTPOrHTTPS() ||
 +      IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
 +    return;
@@ -322,21 +357,25 @@ new file mode 100644
 diff --git a/chrome/browser/davidium/connection_assist.h b/chrome/browser/davidium/connection_assist.h
 --- a/chrome/browser/davidium/connection_assist.h
 +++ b/chrome/browser/davidium/connection_assist.h
-@@ -30,8 +30,11 @@
+@@ -30,8 +30,15 @@
  //     begin; chooseRegion() (:1811-1820); the reset when the bridge settings
  //     change (:1103-1130);
  //     AutoBootstrapAttempt (:341-703), which walks the list.
 -// The differences that come from davidium's Tor starting to bootstrap at once
 -// (Tor Browser's waits for the user's click) are said where they matter.
 +// davidium's Tor waits for the user's click on Connect as Tor Browser's does
-+// (tor_service.h, "The Connect stage"; tor_connect.h), but it does not pause its
-+// network after a failed attempt: kStart covers both waiting for the click and
-+// the normal bootstrap, and the first failure of the process is the failure of
-+// the first attempt. The differences are said where they matter.
++// (tor_service.h, "The Connect stage"; tor_connect.h), and turns its network off
++// again after a failed attempt (TorBootstrapRequest.sys.mjs, stopBootstrap()),
++// except in the Docker image (--davidium-connect-automatically): kStart covers
++// both waiting for the click and the normal bootstrap, and the first failure of
++// the process after a click is the failure of that attempt. After "Try Again"
++// the stage stays an error stage while the new attempt runs (Tor Browser shows
++// its Bootstrapping stage then); the pages show the progress from Tor's state.
++// The differences are said where they matter.
  //
  // "Connection Assist" is the stages kChooseRegion, kRegionNotFound and
  // kConfirmRegion, and a kBootstrapping that was started with a region
-@@ -43,8 +46,10 @@ namespace davidium {
+@@ -43,8 +50,10 @@ namespace davidium {
  // davidium does not need: direct mode has no Tor to connect to, and the
  // browser has its own handling of a Tor that cannot be started.
  enum class AssistStage {
@@ -349,7 +388,7 @@ diff --git a/chrome/browser/davidium/connection_assist.h b/chrome/browser/davidi
    kStart,
    // An assist attempt is running: Moat is asked for bridges, or one of them is
    // being tried. (Tor Browser's Bootstrapping also covers a normal bootstrap;
-@@ -203,7 +208,8 @@ bool AssistStageOffersAutomatic(AssistStage stage);
+@@ -203,10 +212,12 @@ bool AssistStageOffersAutomatic(AssistStage stage);
  //       potentially_blocked unchanged) if `offline`, else kChooseRegion with
  //       kBootstrapError and potentially_blocked (:1533-1578). Tor Browser
  //       decides this when its first, normal attempt fails; davidium's Tor
@@ -357,8 +396,14 @@ diff --git a/chrome/browser/davidium/connection_assist.h b/chrome/browser/davidi
 +//       attempt starts at the click (or at once with the quickstart), so the
 +//       first failure of the process is that failure.
  //       A kOffline that finds the network back is read the same way: Tor
- //       Browser leaves kOffline on the user's "Try Again", which davidium has
- //       no equivalent of, as Tor keeps trying by itself.
+-//       Browser leaves kOffline on the user's "Try Again", which davidium has
+-//       no equivalent of, as Tor keeps trying by itself.
++//       Browser leaves kOffline on the user's "Try Again", and davidium's
++//       "Try Again" is a click on Connect, after which the next failure of Tor
++//       is read like the first (the stage is kept while the attempt runs).
+ //     Other stages keep their stage.
+ //   kBeginAssist: kBootstrapping, remembering the begin stage and region;
+ //     default_region becomes the region (:1454-1459). `error` is kept, so
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
@@ -424,7 +469,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
  }
  
  TorConnectionSettings ReadConnectionSettings(PrefService* local_state) {
-@@ -420,6 +447,11 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -420,6 +447,17 @@ void OnBrowserStartup(PrefService* local_state,
    config.socks_port = GetSocksPort(*command_line);
    config.exit_mode = local_state->GetString(kExitModePref);
    config.connection = ReadConnectionSettings(local_state);
@@ -433,10 +478,16 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
 +  // succeeded. The Docker image, which is driven remotely, passes the switch.
 +  config.connect_automatically = ShouldConnectAtStartup(
 +      command_line->HasSwitch(kConnectAutomaticallySwitch), local_state);
++  // After a failed attempt Tor Browser turns Tor's network off and waits for
++  // "Try Again". The switch is for a browser that is driven remotely, where
++  // nobody would click, so there Tor keeps trying by itself (the quickstart,
++  // which is the user's own choice, stops like Tor Browser's).
++  config.stop_network_on_failure =
++      !command_line->HasSwitch(kConnectAutomaticallySwitch);
    const bool direct = IsDirectMode(*command_line);
    if (direct) {
      // The one line that says so. Logged at WARNING so it is not filtered out.
-@@ -441,7 +473,15 @@ void OnBrowserStartup(PrefService* local_state,
+@@ -441,7 +479,15 @@ void OnBrowserStartup(PrefService* local_state,
        LOG(WARNING) << "davidium: " << kAllowHostsEnvVar
                     << " is ignored in Tor mode (it only limits direct mode)";
      }
@@ -452,7 +503,7 @@ diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/david
    }
    // Onion aliases (Tor Browser's OnionAliasStore): hands the stored aliases to
    // the network service and, once Tor has bootstrapped, looks for new ones
-@@ -454,6 +494,8 @@ void OnBrowserShutdown() {
+@@ -454,6 +500,8 @@ void OnBrowserShutdown() {
    // (a transport process and a network context) and answers to Tor.
    ConnectionAssistController::ShutdownIfCreated();
    ShutdownOnionAliasStore();
@@ -465,7 +516,7 @@ diff --git a/chrome/browser/davidium/tor_connect.cc b/chrome/browser/davidium/to
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_connect.cc
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,223 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -533,6 +584,14 @@ new file mode 100644
 +  return was_off;
 +}
 +
++bool TorNetworkGate::AttemptFailed() {
++  if (!stop_on_failure_ || connected_this_session_ || !enabled_) {
++    return false;
++  }
++  enabled_ = false;
++  return true;
++}
++
 +bool TorNetworkGate::Connected() {
 +  const bool changed = !enabled_ || !connected_this_session_;
 +  enabled_ = true;
@@ -567,6 +626,41 @@ new file mode 100644
 +  }
 +  return control_socket_usable ? EnableNetworkStep::kSend
 +                               : EnableNetworkStep::kRestart;
++}
++
++DisableNetworkStep NextDisableNetworkStep(bool gate_enabled,
++                                          bool process_network_disabled,
++                                          bool launching_or_restart_queued,
++                                          bool tor_running,
++                                          bool control_socket_usable) {
++  if (gate_enabled || process_network_disabled || launching_or_restart_queued ||
++      !tor_running) {
++    return DisableNetworkStep::kNothing;
++  }
++  return control_socket_usable ? DisableNetworkStep::kSend
++                               : DisableNetworkStep::kRestart;
++}
++
++ConnectStatus ComputeConnectStatus(const ConnectStatusInput& input) {
++  if (input.direct_mode || input.connected_this_session ||
++      input.on_connect_page) {
++    return ConnectStatus::kHidden;
++  }
++  // A Tor that could not be started has no network whatever the gate says.
++  if (input.network_enabled && !input.tor_failed) {
++    return ConnectStatus::kConnecting;
++  }
++  return input.potentially_blocked ? ConnectStatus::kPotentiallyBlocked
++                                   : ConnectStatus::kNotConnected;
++}
++
++bool IsConnectPageUrl(const GURL& url) {
++  // kConnectPageUrl is "chrome://davidium-home/".
++  // The path is "/" for a standard scheme, which chrome is in the browser (and
++  // empty where the scheme is not registered, as in the unit tests).
++  const std::string path = url.GetPath();
++  return url.is_valid() && url.SchemeIs("chrome") &&
++         url.GetHost() == "davidium-home" && (path.empty() || path == "/");
 +}
 +
 +EnableReplyStep NextEnableReplyStep(bool stale,
@@ -627,12 +721,30 @@ new file mode 100644
 +  return std::nullopt;
 +}
 +
++namespace {
++bool g_connect_stage_disabled_for_testing = false;
++}  // namespace
++
++ScopedDisableConnectStageForTesting::ScopedDisableConnectStageForTesting(
++    bool disable)
++    : previous_(g_connect_stage_disabled_for_testing) {
++  g_connect_stage_disabled_for_testing = disable;
++}
++
++ScopedDisableConnectStageForTesting::~ScopedDisableConnectStageForTesting() {
++  g_connect_stage_disabled_for_testing = previous_;
++}
++
++bool IsConnectStageDisabledForTesting() {
++  return g_connect_stage_disabled_for_testing;
++}
++
 +}  // namespace davidium
 diff --git a/chrome/browser/davidium/tor_connect.h b/chrome/browser/davidium/tor_connect.h
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_connect.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,308 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -696,6 +808,9 @@ new file mode 100644
 +// davidium's own, for the Docker image (docker/runtime/entrypoint.sh, whose
 +// DAVIDIUM_CONNECT_AUTOMATICALLY=1 is the default there), which is driven
 +// remotely and could not be started by a click. Tor Browser has no equivalent.
++// A failed attempt does not turn Tor's network off while it is set (nobody is
++// there to click "Try Again"; Config::stop_network_on_failure is false), unlike
++// the quickstart, which stops on failure like a click.
 +// Not a switch that ApplyEarlyStartupSwitches() adds, so the "unsupported
 +// command-line flag" prompt does not look at it (IsStartupSwitchSetByDavidium()
 +// only has to know the switches davidium adds itself).
@@ -743,6 +858,13 @@ new file mode 100644
 +  explicit TorNetworkGate(bool connect_at_startup = false)
 +      : enabled_(connect_at_startup) {}
 +
++  // `stop_on_failure` is whether a failed attempt turns the network off again
++  // (see AttemptFailed()). True for every Tor but the one of the Docker image,
++  // which connects by itself with --davidium-connect-automatically and has
++  // nobody to click "Try Again".
++  TorNetworkGate(bool connect_at_startup, bool stop_on_failure)
++      : enabled_(connect_at_startup), stop_on_failure_(stop_on_failure) {}
++
 +  bool enabled() const { return enabled_; }
 +  // True once Tor has reached 100% in this session, and for the rest of it.
 +  bool connected_this_session() const { return connected_this_session_; }
@@ -751,6 +873,20 @@ new file mode 100644
 +  // attempt, which only ever starts from a click ("Try a Bridge"). Returns true
 +  // if the network was off.
 +  bool Connect();
++  // Tor reported the failure of an attempt: the normal one, or one of
++  // Connection Assist's entries (TorProvider.sys.mjs #notifyBootstrapError, the
++  // first BOOTSTRAP warning that is not "ignore"). Tor Browser's
++  // TorBootstrapRequest answers it with stopBootstrap(), which sets
++  // DisableNetwork 1 (TorBootstrapRequest.sys.mjs, observe() BootstrapError and
++  // #stop()), and TorConnect then shows the error and waits: for "Try Again",
++  // or for the next entry of Connection Assist's list, whose
++  // applyTemporaryBridges() and connect() turn the network on again.
++  //
++  // Nothing after Tor has connected: the request exists only while an attempt
++  // runs, and the Bootstrapped stage is never left (TorConnect.sys.mjs). Nothing
++  // either for a gate made with `stop_on_failure` false. Returns true if the
++  // network was turned off, which the caller then does in Tor.
++  bool AttemptFailed();
 +  // Tor reached 100%. Returns true if that changed the state.
 +  bool Connected();
 +  // The connection settings changed, and Tor is started again with them
@@ -769,6 +905,7 @@ new file mode 100644
 +
 + private:
 +  bool enabled_;
++  bool stop_on_failure_ = true;
 +  bool connected_this_session_ = false;
 +};
 +
@@ -808,6 +945,67 @@ new file mode 100644
 +                                    int attempts_made,
 +                                    int max_attempts);
 +
++// What TorService does when the network should be off (a failed attempt, see
++// TorNetworkGate::AttemptFailed()). The same two ways as for turning it on.
++enum class DisableNetworkStep {
++  // Nothing to do: the network is wanted, Tor has it off already, Tor is not
++  // running, or it is being started (OnLaunched() asks again, and a restart
++  // that is queued starts with the network off anyway).
++  kNothing,
++  // Tor has its network enabled and no usable control socket: it is started
++  // again, with the network off.
++  kRestart,
++  // Send SETCONF DisableNetwork=1 on the control socket
++  // (TorProvider.sys.mjs stopBootstrap(), setNetworkEnabled(false)).
++  kSend,
++};
++DisableNetworkStep NextDisableNetworkStep(bool gate_enabled,
++                                          bool process_network_disabled,
++                                          bool launching_or_restart_queued,
++                                          bool tor_running,
++                                          bool control_socket_usable);
++
++// The "Not connected" status of the location bar: Tor Browser's titlebar status
++// (browser/components/torconnect/content/torConnectTitlebarStatus.js,
++// _torConnectStateChanged()) and its "Connect" button of the urlbar
++// (torConnectUrlbarButton.js, _updateButtonVisibility()). The words are
++// Tor Browser's: "Not connected", "Connecting…" and "Potentially blocked"
++// (TorStrings.sys.mjs, torConnect.titlebarStatus*).
++enum class ConnectStatus {
++  // Not shown: direct mode, Tor has connected in this session (Tor Browser:
++  // the Bootstrapped stage, never left), or the tab is the Connect page itself
++  // (Tor Browser hides the button on about:torconnect).
++  kHidden,
++  // Tor waits for the click on Connect. (Tor Browser: any stage but
++  // Bootstrapping and Bootstrapped, while it is not potentially blocked.)
++  kNotConnected,
++  // Tor's network is on and it has not connected yet (Tor Browser: the
++  // Bootstrapping stage).
++  kConnecting,
++  // A bootstrap has failed and none has succeeded since, and Tor waits again.
++  kPotentiallyBlocked,
++};
++
++struct ConnectStatusInput {
++  bool direct_mode = false;
++  // TorNetworkGate::connected_this_session().
++  bool connected_this_session = false;
++  // TorNetworkGate::enabled(): Tor's network is on.
++  bool network_enabled = false;
++  // TorService::BootstrapInfo::potentially_blocked.
++  bool potentially_blocked = false;
++  // TorService::BootstrapInfo::tor_failed: the Tor process could not be started
++  // or died, so its network is not on whatever the gate says.
++  bool tor_failed = false;
++  // The tab that the location bar shows is the Connect page (IsConnectPageUrl()).
++  bool on_connect_page = false;
++};
++ConnectStatus ComputeConnectStatus(const ConnectStatusInput& input);
++
++// Whether `url` is the Connect page, with or without its `redirect` parameter
++// (Tor Browser: about:torconnect, ignoring the query string).
++bool IsConnectPageUrl(const GURL& url);
++
 +// Whether a top-level navigation to `url` goes to the Connect page instead:
 +// an http or https address, in Tor mode, while Tor has not yet connected in
 +// this session. After that a restart of Tor does not send the user back
@@ -830,6 +1028,28 @@ new file mode 100644
 +// checked again here.
 +std::optional<GURL> ParseConnectRedirect(std::string_view query);
 +
++// Tests only. The browser of an upstream browser test runs davidium's start-up
++// code, so the redirect to the Connect page (connect_redirect_throttle.h) and
++// the status chip in the location bar (DavidiumTorConnectView) would act in
++// tests that expect upstream's pages and layout. InProcessBrowserTest keeps one
++// of these with `disable` true alive, so both stay off; a test of davidium's
++// own Connect stage creates one with `false`.
++class ScopedDisableConnectStageForTesting {
++ public:
++  explicit ScopedDisableConnectStageForTesting(bool disable);
++  ScopedDisableConnectStageForTesting(
++      const ScopedDisableConnectStageForTesting&) = delete;
++  ScopedDisableConnectStageForTesting& operator=(
++      const ScopedDisableConnectStageForTesting&) = delete;
++  ~ScopedDisableConnectStageForTesting();
++
++ private:
++  const bool previous_;
++};
++
++// True while a ScopedDisableConnectStageForTesting(true) is alive.
++bool IsConnectStageDisabledForTesting();
++
 +}  // namespace davidium
 +
 +#endif  // CHROME_BROWSER_DAVIDIUM_TOR_CONNECT_H_
@@ -837,7 +1057,7 @@ diff --git a/chrome/browser/davidium/tor_connect_unittest.cc b/chrome/browser/da
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/tor_connect_unittest.cc
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,569 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1010,6 +1230,91 @@ new file mode 100644
 +  EXPECT_TRUE(gate.enabled());
 +}
 +
++// A failed attempt turns the network off again (Tor Browser: stopBootstrap(),
++// called by TorBootstrapRequest on a BootstrapError).
++TEST(TorNetworkGateTest, AFailedAttemptTurnsTheNetworkOff) {
++  TorNetworkGate gate;
++  gate.Connect();
++  EXPECT_TRUE(gate.AttemptFailed());
++  EXPECT_FALSE(gate.enabled());
++  EXPECT_FALSE(gate.connected_this_session());
++  // Told again for the same attempt: nothing more to do.
++  EXPECT_FALSE(gate.AttemptFailed());
++  // "Try Again" is a click, and the next attempt can fail and stop in turn.
++  EXPECT_TRUE(gate.Connect());
++  EXPECT_TRUE(gate.enabled());
++  EXPECT_TRUE(gate.AttemptFailed());
++  EXPECT_FALSE(gate.enabled());
++}
++
++TEST(TorNetworkGateTest, AQuickstartThatFailedStopsLikeAClick) {
++  // Tor started with its network on (the quickstart): the same rule.
++  TorNetworkGate gate(/*connect_at_startup=*/true);
++  EXPECT_TRUE(gate.AttemptFailed());
++  EXPECT_FALSE(gate.enabled());
++}
++
++TEST(TorNetworkGateTest, ANetworkThatIsOffHasNothingToStop) {
++  TorNetworkGate gate;
++  EXPECT_FALSE(gate.AttemptFailed());
++  EXPECT_FALSE(gate.enabled());
++}
++
++TEST(TorNetworkGateTest, ALaterErrorAfterConnectingStopsNothing) {
++  // Tor Browser's Bootstrapped stage is never left: no request listens for
++  // errors any more.
++  TorNetworkGate gate;
++  gate.Connect();
++  gate.Connected();
++  EXPECT_FALSE(gate.AttemptFailed());
++  EXPECT_TRUE(gate.enabled());
++  EXPECT_TRUE(gate.connected_this_session());
++}
++
++TEST(TorNetworkGateTest, TheDockerImagesTorKeepsTryingAfterAFailure) {
++  // --davidium-connect-automatically: nobody is there to click "Try Again".
++  TorNetworkGate gate(/*connect_at_startup=*/true, /*stop_on_failure=*/false);
++  EXPECT_FALSE(gate.AttemptFailed());
++  EXPECT_TRUE(gate.enabled());
++  // The other rules are the same for it: a Cancel of Connection Assist, a
++  // change of the bridges.
++  EXPECT_TRUE(gate.AttemptEnded());
++  EXPECT_FALSE(gate.enabled());
++  EXPECT_TRUE(gate.Connect());
++  EXPECT_FALSE(gate.AttemptFailed());
++  EXPECT_TRUE(gate.enabled());
++}
++
++TEST(TorNetworkGateTest, TheStopSwitchOnlyChangesTheFailureRule) {
++  TorNetworkGate stopping(/*connect_at_startup=*/true,
++                          /*stop_on_failure=*/true);
++  EXPECT_TRUE(stopping.AttemptFailed());
++  EXPECT_TRUE(TorNetworkGate().Connect());
++}
++
++TEST(TorNetworkGateTest, ConnectionAssistEntriesStopAndStartAgain) {
++  // Tor Browser: each entry's TorBootstrapRequest stops the bootstrap on its
++  // failure, and the next entry's applyTemporaryBridges() and connect() turn
++  // the network on again. TorService::TryTemporaryBridges() connects.
++  TorNetworkGate gate;
++  gate.Connect();
++  ASSERT_TRUE(gate.AttemptFailed());  // The normal attempt.
++  for (int entry = 0; entry < 3; ++entry) {
++    EXPECT_TRUE(gate.Connect());  // "Try a Bridge" / the next entry.
++    EXPECT_TRUE(gate.enabled());
++    EXPECT_TRUE(gate.AttemptFailed());  // The entry failed.
++    EXPECT_FALSE(gate.enabled());
++  }
++  // The end of the list: the stored settings are put back, nothing to stop.
++  EXPECT_FALSE(gate.AttemptEnded());
++  EXPECT_FALSE(gate.enabled());
++  // An entry that works: Tor connected, and nothing stops it any more.
++  EXPECT_TRUE(gate.Connect());
++  gate.Connected();
++  EXPECT_FALSE(gate.AttemptFailed());
++  EXPECT_TRUE(gate.enabled());
++}
++
 +// ---- Redirect -------------------------------------------------------------
 +
 +TEST(ShouldRedirectToConnectPageTest, OnlyWebAddressesInTorModeBeforeConnecting) {
@@ -1137,6 +1442,57 @@ new file mode 100644
 +            NextEnableNetworkStep(true, true, false, false, false));
 +}
 +
++// The decisions of TorService::DisableNetworkIfNeeded(): a failed attempt turns
++// the network off again.
++TEST(DisableNetworkStepTest, OnlyARunningTorWithItsNetworkOnIsToldToStop) {
++  // gate, process network disabled, launching/queued/command, running, socket
++  EXPECT_EQ(DisableNetworkStep::kSend,
++            NextDisableNetworkStep(false, false, false, true, true));
++  // The click came first: the network is wanted.
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(true, false, false, true, true));
++  // Tor has it off already.
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(false, true, false, true, true));
++}
++
++TEST(DisableNetworkStepTest, ALaunchOrACommandOnItsWayIsWaitedFor) {
++  // The launch (a restart that is queued starts Tor with the network off, as
++  // the gate says) or the command that is on its way asks again when done.
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(false, false, true, true, true));
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(false, false, true, false, false));
++  // A Tor that is not running has nothing to stop.
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(false, false, false, false, true));
++}
++
++TEST(DisableNetworkStepTest, WithoutAControlSocketTorIsStartedAgainWithItOff) {
++  EXPECT_EQ(DisableNetworkStep::kRestart,
++            NextDisableNetworkStep(false, false, false, true, false));
++  EXPECT_EQ(DisableNetworkStep::kNothing,
++            NextDisableNetworkStep(false, false, true, true, false));
++}
++
++TEST(DisableNetworkStepTest, TheTwoStepsNeverBothApply) {
++  // For every state at most one of "turn on" and "turn off" has work, so a
++  // reconcile of both cannot send two commands.
++  for (int bits = 0; bits < 32; ++bits) {
++    const bool gate = bits & 1;
++    const bool disabled = bits & 2;
++    const bool launching = bits & 4;
++    const bool running = bits & 8;
++    const bool socket = bits & 16;
++    const bool on = NextEnableNetworkStep(gate, disabled, launching, running,
++                                          socket) != EnableNetworkStep::kNothing;
++    const bool off = NextDisableNetworkStep(gate, disabled, launching, running,
++                                            socket) !=
++                     DisableNetworkStep::kNothing;
++    EXPECT_FALSE(on && off) << bits;
++  }
++}
++
 +TEST(EnableReplyStepTest, RetriesThenRestartsWhenNothingGetsThrough) {
 +  constexpr int kMax = 10;
 +  EXPECT_EQ(EnableReplyStep::kDone, NextEnableReplyStep(false, true, 1, kMax));
@@ -1155,9 +1511,206 @@ new file mode 100644
 +  EXPECT_EQ(EnableReplyStep::kIgnore, NextEnableReplyStep(true, false, 10, 10));
 +}
 +
++// ---- The status of the location bar ----------------------------------------
++
++ConnectStatusInput WaitingInput() {
++  ConnectStatusInput input;  // Tor mode, not connected, the network off.
++  return input;
++}
++
++TEST(ComputeConnectStatusTest, WaitingForTheClickIsNotConnected) {
++  EXPECT_EQ(ConnectStatus::kNotConnected, ComputeConnectStatus(WaitingInput()));
++}
++
++TEST(ComputeConnectStatusTest, ABootstrapThatRunsIsConnecting) {
++  ConnectStatusInput input = WaitingInput();
++  input.network_enabled = true;
++  EXPECT_EQ(ConnectStatus::kConnecting, ComputeConnectStatus(input));
++  // Tor Browser's Bootstrapping stage says "Connecting…" also when it is
++  // potentially blocked (a second attempt after "Try Again").
++  input.potentially_blocked = true;
++  EXPECT_EQ(ConnectStatus::kConnecting, ComputeConnectStatus(input));
++}
++
++TEST(ComputeConnectStatusTest, AFailureThatWaitsAgainIsPotentiallyBlocked) {
++  ConnectStatusInput input = WaitingInput();
++  input.potentially_blocked = true;
++  EXPECT_EQ(ConnectStatus::kPotentiallyBlocked, ComputeConnectStatus(input));
++}
++
++TEST(ComputeConnectStatusTest, ATorThatCouldNotStartHasNoNetwork) {
++  ConnectStatusInput input = WaitingInput();
++  input.network_enabled = true;
++  input.tor_failed = true;
++  EXPECT_EQ(ConnectStatus::kNotConnected, ComputeConnectStatus(input));
++  input.potentially_blocked = true;
++  EXPECT_EQ(ConnectStatus::kPotentiallyBlocked, ComputeConnectStatus(input));
++}
++
++TEST(ComputeConnectStatusTest, HiddenOnceTorHasConnectedInTheSession) {
++  // Tor Browser: the Bootstrapped stage is never left, so a restart of Tor
++  // brings the status back in no state.
++  for (bool enabled : {false, true}) {
++    for (bool blocked : {false, true}) {
++      ConnectStatusInput input = WaitingInput();
++      input.connected_this_session = true;
++      input.network_enabled = enabled;
++      input.potentially_blocked = blocked;
++      EXPECT_EQ(ConnectStatus::kHidden, ComputeConnectStatus(input));
++    }
++  }
++}
++
++TEST(ComputeConnectStatusTest, NeverInDirectMode) {
++  for (bool enabled : {false, true}) {
++    for (bool blocked : {false, true}) {
++      for (bool connected : {false, true}) {
++        ConnectStatusInput input = WaitingInput();
++        input.direct_mode = true;
++        input.network_enabled = enabled;
++        input.potentially_blocked = blocked;
++        input.connected_this_session = connected;
++        EXPECT_EQ(ConnectStatus::kHidden, ComputeConnectStatus(input));
++      }
++    }
++  }
++}
++
++TEST(ComputeConnectStatusTest, HiddenOnTheConnectPageItself) {
++  // Tor Browser: no Connect button in the about:torconnect tab.
++  for (bool enabled : {false, true}) {
++    ConnectStatusInput input = WaitingInput();
++    input.on_connect_page = true;
++    input.network_enabled = enabled;
++    input.potentially_blocked = true;
++    EXPECT_EQ(ConnectStatus::kHidden, ComputeConnectStatus(input));
++  }
++}
++
++TEST(IsConnectPageUrlTest, TheHomePageWithOrWithoutItsParameters) {
++  EXPECT_TRUE(IsConnectPageUrl(GURL("chrome://davidium-home/")));
++  EXPECT_TRUE(IsConnectPageUrl(GURL("chrome://davidium-home")));
++  EXPECT_TRUE(IsConnectPageUrl(
++      GURL("chrome://davidium-home/?redirect=https%3A%2F%2Fexample.com%2F")));
++  EXPECT_TRUE(IsConnectPageUrl(GURL("chrome://davidium-home/#x")));
++  // Anything else, a look-alike included.
++  EXPECT_FALSE(IsConnectPageUrl(GURL()));
++  EXPECT_FALSE(IsConnectPageUrl(GURL("https://davidium-home/")));
++  EXPECT_FALSE(IsConnectPageUrl(GURL("chrome://settings/")));
++  EXPECT_FALSE(IsConnectPageUrl(GURL("chrome://davidium-home/other")));
++  EXPECT_FALSE(IsConnectPageUrl(GURL("chrome://davidium-home.example/")));
++  EXPECT_FALSE(IsConnectPageUrl(GURL("chrome-untrusted://davidium-home/")));
++}
++
++TEST(IsConnectPageUrlTest, MatchesTheUrlThatTheRedirectBuilds) {
++  const GURL redirect = MakeConnectRedirectUrl(GURL("https://example.com/a"));
++  ASSERT_TRUE(redirect.is_valid());
++  EXPECT_TRUE(IsConnectPageUrl(redirect));
++  EXPECT_TRUE(IsConnectPageUrl(GURL(kConnectPageUrl)));
++}
++
++TEST(ScopedDisableConnectStageForTestingTest, IsOffByDefaultAndNests) {
++  EXPECT_FALSE(IsConnectStageDisabledForTesting());
++  {
++    ScopedDisableConnectStageForTesting disabled(true);
++    EXPECT_TRUE(IsConnectStageDisabledForTesting());
++    {
++      // A test of davidium's own Connect stage turns it back on.
++      ScopedDisableConnectStageForTesting enabled(false);
++      EXPECT_FALSE(IsConnectStageDisabledForTesting());
++    }
++    EXPECT_TRUE(IsConnectStageDisabledForTesting());
++  }
++  EXPECT_FALSE(IsConnectStageDisabledForTesting());
++}
++
 +}  // namespace
 +
 +}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_control_parse.cc b/chrome/browser/davidium/tor_control_parse.cc
+--- a/chrome/browser/davidium/tor_control_parse.cc
++++ b/chrome/browser/davidium/tor_control_parse.cc
+@@ -1294,6 +1294,18 @@ bool BootstrapTracker::OnSnapshot(const BootstrapStatus& status) {
+   return !(snapshot_ == before);
+ }
+ 
++bool BootstrapTracker::ClearFailure() {
++  have_last_ = false;
++  last_tag_.clear();
++  last_reason_.clear();
++  if (!snapshot_.failed) {
++    return false;
++  }
++  snapshot_.failed = false;
++  snapshot_.failure = BootstrapFailure();
++  return true;
++}
++
+ bool BootstrapTracker::OnLogProgress(int percent) {
+   if (percent <= snapshot_.progress || percent > 100) {
+     return false;
+diff --git a/chrome/browser/davidium/tor_control_parse.h b/chrome/browser/davidium/tor_control_parse.h
+--- a/chrome/browser/davidium/tor_control_parse.h
++++ b/chrome/browser/davidium/tor_control_parse.h
+@@ -390,6 +390,13 @@ class BootstrapTracker {
+   // a failure (Tor Browser passes isNotification=false for it).
+   bool OnSnapshot(const BootstrapStatus& status);
+ 
++  // A new attempt starts in the same Tor process: forgets the failure that the
++  // last one ended with, so that the next one is told as a failure, and keeps the
++  // progress. Tor Browser's TorProvider.connect() does the same (`#lastWarning =
++  // {}`) when it turns the network on again after stopBootstrap(). Returns true
++  // if the snapshot changed.
++  bool ClearFailure();
++
+   // The progress from the log text ("Bootstrapped N%"), for when there is no
+   // control connection. Only moves forward. Returns true if it changed.
+   bool OnLogProgress(int percent);
+diff --git a/chrome/browser/davidium/tor_control_parse_unittest.cc b/chrome/browser/davidium/tor_control_parse_unittest.cc
+--- a/chrome/browser/davidium/tor_control_parse_unittest.cc
++++ b/chrome/browser/davidium/tor_control_parse_unittest.cc
+@@ -823,6 +823,41 @@ TEST(BootstrapTrackerTest, ResetForgetsEverything) {
+   EXPECT_TRUE(tracker.snapshot().failed);
+ }
+ 
++TEST(BootstrapTrackerTest, ANewAttemptForgetsTheFailureAndTellsTheNextOne) {
++  BootstrapTracker tracker;
++  tracker.OnEvent(MustParseBootstrap(kProgressEvent));
++  tracker.OnEvent(MustParseBootstrap(kProblemEvent));
++  ASSERT_TRUE(tracker.snapshot().failed);
++  const int progress = tracker.snapshot().progress;
++
++  // "Try Again" (TorProvider.connect(): #lastWarning = {}): the failure goes,
++  // the progress stays.
++  EXPECT_TRUE(tracker.ClearFailure());
++  EXPECT_FALSE(tracker.snapshot().failed);
++  EXPECT_EQ(BootstrapFailure(), tracker.snapshot().failure);
++  EXPECT_EQ(progress, tracker.snapshot().progress);
++  // Nothing more to clear.
++  EXPECT_FALSE(tracker.ClearFailure());
++
++  // The same failure again, in the new attempt, is a failure again.
++  EXPECT_TRUE(tracker.OnEvent(MustParseBootstrap(kProblemEvent)));
++  EXPECT_TRUE(tracker.snapshot().failed);
++  EXPECT_EQ("TIMEOUT", tracker.snapshot().failure.reason);
++}
++
++TEST(BootstrapTrackerTest, ClearingBeforeAnyFailureOnlyForgetsTheLastOne) {
++  BootstrapTracker tracker;
++  tracker.OnEvent(MustParseBootstrap(kProgressEvent));
++  const BootstrapTracker::Snapshot before = tracker.snapshot();
++  EXPECT_FALSE(tracker.ClearFailure());
++  EXPECT_EQ(before, tracker.snapshot());
++  // A tracker that reached 100% stays done.
++  tracker.OnEvent(MustParseBootstrap(
++      "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\""));
++  EXPECT_FALSE(tracker.ClearFailure());
++  EXPECT_TRUE(tracker.snapshot().done);
++}
++
+ TEST(BootstrapTrackerTest, FromTheLogWhenThereIsNoControlConnection) {
+   BootstrapTracker tracker;
+   EXPECT_TRUE(tracker.OnLogProgress(10));
 diff --git a/chrome/browser/davidium/tor_log.cc b/chrome/browser/davidium/tor_log.cc
 new file mode 100644
 --- /dev/null
@@ -1774,17 +2327,18 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
        .Run();
  }
  
-@@ -325,6 +350,9 @@ void TorService::Start(const Config& config) {
+@@ -325,6 +350,10 @@ void TorService::Start(const Config& config) {
    started_ = true;
    config_ = config;
    stored_connection_ = config.connection;
 +  // Tor Browser: TorConnect.init() stays in the Start stage unless the
 +  // quickstart applies.
-+  gate_ = TorNetworkGate(config.connect_automatically);
++  gate_ = TorNetworkGate(config.connect_automatically,
++                         config.stop_network_on_failure);
    Launch(base::Process());
  }
  
-@@ -339,6 +367,117 @@ void TorService::Restart() {
+@@ -339,6 +368,184 @@ void TorService::Restart() {
    Launch(std::move(process_));
  }
  
@@ -1799,15 +2353,31 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +    return;
 +  }
 +  AddLogInfo("Connect: Tor's network is enabled.");
++  StartNewBootstrapAttempt();
 +  ScheduleBootstrapNotification();
 +  EnableNetworkIfNeeded();
++}
++
++void TorService::StartNewBootstrapAttempt() {
++  // Tor Browser's TorProvider.connect() resets what it remembers of the last
++  // warning, so a failure of the same phase and reason is told again. The
++  // failure of the last attempt is not this one's: `potentially_blocked_` stays
++  // (TorConnect.sys.mjs), the tracker's failure goes. The log file still holds
++  // the problem of the last attempt, and must not make a failure of this one.
++  if (state_ == State::kRunning && !busy_) {
++    log_problem_seen_ = true;
++  }
++  if (tracker_.ClearFailure()) {
++    ScheduleBootstrapNotification();
++  }
 +}
 +
 +void TorService::EnableNetworkIfNeeded() {
 +  // A Tor that is being started is told when it has started (OnLaunched()),
 +  // and a restart that is queued starts it with its network on anyway.
 +  switch (NextEnableNetworkStep(gate_.enabled(), process_network_disabled_,
-+                                busy_ || restart_queued_,
++                                busy_ || restart_queued_ ||
++                                    network_command_pending_,
 +                                state_ == State::kRunning,
 +                                !control_endpoint_.empty())) {
 +    case EnableNetworkStep::kNothing:
@@ -1819,28 +2389,72 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +      return;
 +    case EnableNetworkStep::kSend:
 +      enable_attempts_ = 0;
-+      SendEnableNetwork();
++      SendNetworkSetting(/*disable=*/false);
 +      return;
 +  }
 +}
 +
-+void TorService::SendEnableNetwork() {
-+  ++enable_attempts_;
-+  // Tor Browser: TorProvider.connect() calls setNetworkEnabled(true), which is
-+  // "SETCONF DisableNetwork=0" (TorControlPort.sys.mjs, setConf()). The SOCKS
-+  // port keeps its number: davidium gives Tor a fixed one.
-+  RunControlCommands(
-+      control_endpoint_, {"SETCONF DisableNetwork=0"},
-+      base::BindOnce(&TorService::OnNetworkEnabled, weak_factory_.GetWeakPtr(),
-+                     launch_generation_));
++void TorService::DisableNetworkIfNeeded() {
++  switch (NextDisableNetworkStep(gate_.enabled(), process_network_disabled_,
++                                 busy_ || restart_queued_ ||
++                                     network_command_pending_,
++                                 state_ == State::kRunning,
++                                 !control_endpoint_.empty())) {
++    case DisableNetworkStep::kNothing:
++      return;
++    case DisableNetworkStep::kRestart:
++      // Tor has no control socket to be told on, so it is started again, with
++      // its network off (a fresh process also has a fresh log).
++      Restart();
++      return;
++    case DisableNetworkStep::kSend:
++      enable_attempts_ = 0;
++      SendNetworkSetting(/*disable=*/true);
++      return;
++  }
 +}
 +
-+void TorService::OnNetworkEnabled(
++void TorService::SendNetworkSetting(bool disable) {
++  ++enable_attempts_;
++  network_command_pending_ = true;
++  // Tor Browser: TorProvider.connect() calls setNetworkEnabled(true), which is
++  // "SETCONF DisableNetwork=0" (TorControlPort.sys.mjs, setConf()), and
++  // stopBootstrap() calls setNetworkEnabled(false), "DisableNetwork=1". The
++  // SOCKS port keeps its number: davidium gives Tor a fixed one.
++  RunControlCommands(
++      control_endpoint_,
++      {disable ? "SETCONF DisableNetwork=1" : "SETCONF DisableNetwork=0"},
++      base::BindOnce(&TorService::OnNetworkSet, weak_factory_.GetWeakPtr(),
++                     launch_generation_, disable));
++}
++
++void TorService::RetryNetworkSetting(bool disable) {
++  network_command_pending_ = false;
++  // The wish may have changed while the command was on its way (a click on
++  // Connect right after a failure, say): do what is wanted now.
++  if (disable == gate_.enabled()) {
++    enable_attempts_ = 0;
++    ReconcileNetwork();
++    return;
++  }
++  SendNetworkSetting(disable);
++}
++
++void TorService::ReconcileNetwork() {
++  EnableNetworkIfNeeded();
++  DisableNetworkIfNeeded();
++}
++
++void TorService::OnNetworkSet(
 +    int generation,
++    bool disable,
 +    std::optional<std::vector<ControlReply>> replies) {
 +  // Another Tor was started since: it was started knowing the answer.
 +  const bool stale = generation != launch_generation_ || busy_ ||
 +                     state_ != State::kRunning;
++  if (generation == launch_generation_) {
++    network_command_pending_ = false;
++  }
 +  const bool succeeded = replies && replies->size() == 1 &&
 +                         replies->front().status == 250;
 +  switch (NextEnableReplyStep(stale, succeeded, enable_attempts_,
@@ -1848,16 +2462,23 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +    case EnableReplyStep::kIgnore:
 +      return;
 +    case EnableReplyStep::kDone:
-+      process_network_disabled_ = false;
-+      AddLogInfo("Tor's network is on.");
++      process_network_disabled_ = disable;
++      AddLogInfo(disable ? "Tor's network is off: waiting for Connect."
++                         : "Tor's network is on.");
++      // What is wanted may have changed while the command was on its way.
++      ReconcileNetwork();
 +      return;
 +    case EnableReplyStep::kRetry:
 +      // The socket may not exist yet, or Tor is busy with its start.
-+      enable_retry_timer_.Start(FROM_HERE, kEnableNetworkRetryDelay, this,
-+                                &TorService::SendEnableNetwork);
++      network_command_pending_ = true;
++      enable_retry_timer_.Start(
++          FROM_HERE, kEnableNetworkRetryDelay,
++          base::BindOnce(&TorService::RetryNetworkSetting,
++                         base::Unretained(this), disable));
 +      return;
 +    case EnableReplyStep::kRestart:
-+      LOG(WARNING) << "davidium: could not tell Tor to enable its network, "
++      LOG(WARNING) << "davidium: could not tell Tor to "
++                   << (disable ? "disable" : "enable") << " its network, "
 +                   << "restarting it instead";
 +      Restart();
 +      return;
@@ -1902,7 +2523,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
  void TorService::SetExitMode(const std::string& mode) {
    config_.exit_mode = mode;
    Restart();
-@@ -346,6 +485,13 @@ void TorService::SetExitMode(const std::string& mode) {
+@@ -346,6 +553,13 @@ void TorService::SetExitMode(const std::string& mode) {
  
  void TorService::SetConnectionSettings(
      const TorConnectionSettings& settings) {
@@ -1916,13 +2537,15 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    stored_connection_ = settings;
    config_.connection = settings;
    // Temporary bridges (and an attempt with them) end here, and the one restart
-@@ -463,6 +609,13 @@ void TorService::Launch(base::Process previous) {
+@@ -463,6 +677,15 @@ void TorService::Launch(base::Process previous) {
    ++launch_generation_;
    StopBootstrapMonitor();
    tracker_.Reset();
 +  file_log_consumed_ = 0;
 +  enable_retry_timer_.Stop();
 +  enable_attempts_ = 0;
++  network_command_pending_ = false;
++  log_problem_seen_ = false;
 +  // Tor Browser starts tor with "DisableNetwork 1" and enables it from
 +  // TorProvider.connect() (TorProcess.sys.mjs, TorProvider.sys.mjs).
 +  config_.disable_network = !gate_.enabled();
@@ -1930,7 +2553,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    ScheduleBootstrapNotification();
    busy_ = true;
    state_ = State::kStarting;
-@@ -480,6 +633,7 @@ void TorService::Launch(base::Process previous) {
+@@ -480,6 +703,7 @@ void TorService::Launch(base::Process previous) {
  void TorService::OnLaunched(LaunchResult result) {
    busy_ = false;
    process_ = std::move(result.process);
@@ -1938,7 +2561,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    effective_exit_ = result.effective_exit;
    needs_consensus_ = result.needs_consensus;
    control_endpoint_ = std::move(result.control_endpoint);
-@@ -487,8 +641,13 @@ void TorService::OnLaunched(LaunchResult result) {
+@@ -487,8 +711,13 @@ void TorService::OnLaunched(LaunchResult result) {
      state_ = State::kFailed;
      error_ = result.error.empty() ? "Tor could not be started" : result.error;
      LOG(ERROR) << "davidium: " << error_;
@@ -1952,16 +2575,16 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    }
    // The circuit display follows the new process (and forgets the old one).
    if (state_ == State::kRunning) {
-@@ -508,6 +667,8 @@ void TorService::OnLaunched(LaunchResult result) {
+@@ -508,6 +737,8 @@ void TorService::OnLaunched(LaunchResult result) {
  
    if (state_ == State::kRunning) {
      StartBootstrapMonitor();
-+    // A click that came while Tor was starting.
-+    EnableNetworkIfNeeded();
++    // A click that came while Tor was starting, or a failure that did.
++    ReconcileNetwork();
    }
  
    // Tor has settled: everything that asked for new circuits while it was
-@@ -539,8 +700,10 @@ void TorService::OnLaunched(LaunchResult result) {
+@@ -539,8 +770,10 @@ void TorService::OnLaunched(LaunchResult result) {
  
  void TorService::PollForConsensus() {
    // Temporary bridges hold the restart back (see OnConsensusPoll); the polls
@@ -1974,7 +2597,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
      return;
    }
    if (++consensus_polls_ > kMaxConsensusPolls || !needs_consensus_) {
-@@ -554,7 +717,7 @@ void TorService::PollForConsensus() {
+@@ -554,7 +787,7 @@ void TorService::PollForConsensus() {
  void TorService::OnConsensusPoll(Status status) {
    // With temporary bridges applied the restart would drop them from under an
    // attempt, or from under the caller that has yet to commit them.
@@ -1983,7 +2606,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
      return;
    }
    if (status.state == State::kRunning && status.bootstrap_percent >= 100) {
-@@ -582,6 +745,8 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+@@ -582,6 +815,8 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
      error_ = "Tor stopped unexpectedly";
      // Nothing is left to listen to.
      StopBootstrapMonitor();
@@ -1992,7 +2615,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    }
  
    Status status;
-@@ -619,6 +784,7 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
+@@ -619,6 +854,7 @@ void TorService::QueryStatus(base::OnceCallback<void(Status)> callback) {
                probe.bootstrap_percent = ParseBootstrapPercent(log);
                probe.error = ParseLastError(log);
                probe.problem = FindBootstrapProblemInLog(log);
@@ -2000,7 +2623,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
              }
              const base::FilePath consensus_path =
                  config.work_dir.AppendASCII(kTorDataDirName).AppendASCII(
-@@ -677,6 +843,8 @@ TorService::BootstrapInfo TorService::bootstrap_info() const {
+@@ -677,6 +913,8 @@ TorService::BootstrapInfo TorService::bootstrap_info() const {
    info.failure = snapshot.failure;
    info.potentially_blocked = potentially_blocked_;
    info.from_control_socket = monitor_delivered_;
@@ -2009,7 +2632,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    return info;
  }
  
-@@ -704,11 +872,13 @@ void TorService::StartBootstrapMonitor() {
+@@ -704,11 +942,13 @@ void TorService::StartBootstrapMonitor() {
        base::SingleThreadTaskRunnerThreadMode::DEDICATED);
    BootstrapCallback callback = base::BindRepeating(
        &TorService::OnBootstrapStatus, weak_factory_.GetWeakPtr(), generation);
@@ -2024,27 +2647,50 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
  }
  
  void TorService::StopBootstrapMonitor() {
-@@ -751,10 +921,17 @@ void TorService::FeedFromLog(int launch_generation,
+@@ -751,16 +991,30 @@ void TorService::FeedFromLog(int launch_generation,
    bool changed = false;
    if (!monitor_delivered_) {
      changed = tracker_.OnLogProgress(probe.bootstrap_percent);
+-  }
+-  // The first problem is read from the log in every case that has none yet. A
+-  // Tor that starts bootstrapping at once (unlike Tor Browser's, which waits for
+-  // the click) can report it before the monitor has connected, and what the
 +    // The Tor log comes from the file too, then (see "The Tor log").
 +    for (size_t i = file_log_consumed_; i < probe.log_entries.size(); ++i) {
 +      AddLogEntry(probe.log_entries[i]);
 +    }
 +    file_log_consumed_ =
 +        std::max(file_log_consumed_, probe.log_entries.size());
-   }
-   // The first problem is read from the log in every case that has none yet. A
--  // Tor that starts bootstrapping at once (unlike Tor Browser's, which waits for
--  // the click) can report it before the monitor has connected, and what the
++  }
++  // The first problem is read from the log in every case that has none yet,
++  // once per process. A
 +  // Tor that starts bootstrapping at once (the quickstart or the switch of the
 +  // Docker image, or a click that came while it started) can report it before
 +  // the monitor has connected, and what the
    // monitor then reads with GETINFO is a snapshot, which is never a failure
    // (TorProvider.sys.mjs, #processBootstrapStatus). A problem the control
-   // socket reported as well is the same one: the tracker de-duplicates.
-@@ -773,6 +950,11 @@ void TorService::OnBootstrapChanged() {
+-  // socket reported as well is the same one: the tracker de-duplicates.
++  // socket reported as well is the same one: the tracker de-duplicates. The log
++  // holds the problem of an attempt that is over for as long as the process
++  // lives, which is why it is read once: the control socket tells the problems
++  // of the attempts that follow a click on Connect (StartNewBootstrapAttempt()).
+   const BootstrapTracker::Snapshot& snapshot = tracker_.snapshot();
+-  if (probe.problem && !snapshot.failed && !snapshot.done) {
+-    changed = tracker_.OnLogProblem(*probe.problem) || changed;
++  if (probe.problem && !log_problem_seen_) {
++    log_problem_seen_ = true;
++    if (!snapshot.failed && !snapshot.done) {
++      changed = tracker_.OnLogProblem(*probe.problem) || changed;
++    }
+   }
+   if (changed) {
+     OnBootstrapChanged();
+@@ -769,15 +1023,35 @@ void TorService::FeedFromLog(int launch_generation,
+ 
+ void TorService::OnBootstrapChanged() {
+   const BootstrapTracker::Snapshot& snapshot = tracker_.snapshot();
++  bool stop_network = false;
+   // Tor Browser: TorConnect.sys.mjs sets _potentiallyBlocked when a bootstrap
    // fails and clears it when one succeeds.
    if (snapshot.done) {
      potentially_blocked_ = false;
@@ -2055,8 +2701,27 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
 +    }
    } else if (snapshot.failed) {
      potentially_blocked_ = true;
++    // Tor Browser answers the failure of an attempt with stopBootstrap(): Tor's
++    // network goes off, and the error waits for the user ("Try Again"), or for
++    // Connection Assist's next entry (TorBootstrapRequest.sys.mjs). Not once Tor
++    // has connected, and not in the Docker image, which has nobody to click.
++    stop_network = gate_.AttemptFailed();
++    if (stop_network) {
++      AddLogInfo("The attempt failed: Tor's network is turned off.");
++    }
    }
-@@ -845,6 +1027,10 @@ void TorService::TryTemporaryBridges(
+   ScheduleBootstrapNotification();
++  // The attempt with temporary bridges ends first: its callback may try the
++  // next entry, which turns the network on again and restarts Tor, and Tor is
++  // not told to stop then.
+   EvaluateAttempt(/*timed_out=*/false);
++  if (stop_network) {
++    DisableNetworkIfNeeded();
++  }
+ }
+ 
+ void TorService::ScheduleBootstrapNotification() {
+@@ -845,6 +1119,10 @@ void TorService::TryTemporaryBridges(
      return;
    }
  
@@ -2067,7 +2732,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    temporary_active_ = true;
    temporary_committable_ = false;
    temporary_bridges_ = candidate.bridges;
-@@ -879,6 +1065,12 @@ void TorService::ClearTemporaryBridges() {
+@@ -879,6 +1157,12 @@ void TorService::ClearTemporaryBridges() {
    base::OnceCallback<void(TemporaryBridgesResult)> callback =
        EndTemporaryBridges();
    config_.connection = stored_connection_;
@@ -2080,7 +2745,7 @@ diff --git a/chrome/browser/davidium/tor_service.cc b/chrome/browser/davidium/to
    // Back to what the user has, by restart: the pluggable transport processes
    // that Tor started for the temporary bridges, and the circuits built through
    // them, go with the old process (a SETCONF would leave the transports to
-@@ -1198,6 +1390,21 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
+@@ -1198,6 +1482,21 @@ TorService::LaunchResult LaunchBlocking(const TorService::Config& config,
    // browser starts Tor because the user opened it.
    command_line.AppendArg("--DormantCanceledByStartup");
    command_line.AppendArg("1");
@@ -2117,7 +2782,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
  
  namespace davidium {
  
-@@ -64,14 +66,16 @@ inline constexpr char kTorPtStateDirName[] = "pt_state";
+@@ -64,14 +66,20 @@ inline constexpr char kTorPtStateDirName[] = "pt_state";
  //     (TorSettings.sys.mjs). Tor is restarted with the bridges, and nothing is
  //     written to Local State here: the caller stores what Commit returns.
  //
@@ -2134,15 +2799,19 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +// Connect stage" below. The first bootstrap is therefore an attempt of its own
 +// here too, started by Connect() (or at launch by the quickstart, or the
 +// Docker image's switch). Tor has no way to pause but that option, which Tor
-+// Browser also uses (TorProvider.sys.mjs, stopBootstrap()): davidium does not
-+// use it on a failure, so a Tor that has failed keeps trying until it is
-+// restarted. A restart of an attempt that had no click yet, or whose bridges
-+// the user changed before it connected, waits for the next click again
-+// (TorNetworkGate).
++// Browser uses when an attempt fails (TorProvider.sys.mjs, stopBootstrap(),
++// called by TorBootstrapRequest.sys.mjs): the first failure of an attempt turns
++// the network off again (SETCONF DisableNetwork=1), and Tor waits for the next
++// click, or for the next entry of Connection Assist, whose restart turns the
++// network on again. Not once Tor has connected in this session, and not for the
++// Docker image's switch, which has nobody to click: that Tor keeps trying
++// until it is restarted (Config::stop_network_on_failure). A restart of an
++// attempt that had no click yet, or whose bridges the user changed before it
++// connected, waits for the next click again (TorNetworkGate).
  //
  // Threading: every method is for the UI thread. Callbacks (the one of an
  // attempt, and those of AddBootstrapCallback()) run on the UI thread. The
-@@ -81,6 +85,54 @@ inline constexpr char kTorPtStateDirName[] = "pt_state";
+@@ -81,6 +89,60 @@ inline constexpr char kTorPtStateDirName[] = "pt_state";
  //
  // Nothing in this section runs in direct mode (--davidium-no-tor), where Tor is
  // never started: TryTemporaryBridges() then answers kUnavailable at once.
@@ -2163,7 +2832,13 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +//   * Connect(): SETCONF DisableNetwork=0 on the control socket (a restart
 +//     when that cannot be used), and Tor bootstraps. The user's click, from the
 +//     home page, or Connection Assist's "Try a Bridge" and "Try Again"
-+//     (TryTemporaryBridges() connects too).
++//     (TryTemporaryBridges() connects too). The failure that the last attempt
++//     ended with is forgotten, so the next one is told again.
++//   * The first failure of an attempt (BootstrapInfo::failed) turns the network
++//     off again with SETCONF DisableNetwork=1 (a restart, with the network off,
++//     when the control socket cannot be used): Tor Browser's stopBootstrap().
++//     The Connect view comes back with "Try Again", and the failure stays
++//     visible (BootstrapInfo::failed, potentially_blocked).
 +//   * Once Tor has reached 100% in this session every restart bootstraps
 +//     directly: a change of the exit country, the settings, or Connection
 +//     Assist's bridges. Before that, the restart of a change of the bridges
@@ -2197,7 +2872,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
  class TorService {
   public:
    enum class State {
-@@ -104,6 +156,13 @@ class TorService {
+@@ -104,6 +166,19 @@ class TorService {
      int socks_port = 0;
      // "random" or a two-letter country code. See exit_country.h.
      std::string exit_mode;
@@ -2208,10 +2883,31 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +    // Set by the service for each launch, not by the caller: Tor is started
 +    // with DisableNetwork 1.
 +    bool disable_network = false;
++    // A failed attempt turns Tor's network off again, as Tor Browser's
++    // stopBootstrap() does (tor_connect.h, TorNetworkGate::AttemptFailed()).
++    // False for the Docker image's --davidium-connect-automatically, which has
++    // nobody to click "Try Again": its Tor keeps trying by itself. Only read by
++    // Start().
++    bool stop_network_on_failure = true;
      // Bridges, upstream proxy and firewall ports. Must have passed
      // NormalizeConnectionSettings(). See tor_connection_config.h.
      TorConnectionSettings connection;
-@@ -147,6 +206,14 @@ class TorService {
+@@ -132,9 +207,11 @@ class TorService {
+     // BOOTSTRAP whose RECOMMENDATION is not "ignore". Tor sends it once it
+     // had ten problems in one phase, or at once when it could not connect to
+     // any bridge (control_bootstrap.c). It is a sign that Tor is blocked or
+-    // misconfigured, not that Tor gave up: Tor keeps trying. `failure` is only
+-    // meaningful when `failed` is true, and both are cleared if Tor reaches
+-    // 100% after all.
++    // misconfigured, not that Tor gave up. Tor's network is then turned off
++    // (see "The Connect stage"), except in the Docker image, where Tor keeps
++    // trying. `failure` is only meaningful when `failed` is true, and both are
++    // cleared if Tor reaches 100% after all, and when the user clicks Connect
++    // again.
+     bool failed = false;
+     BootstrapFailure failure;
+     // True from the first failure of any Tor process until a Tor reaches 100%.
+@@ -147,6 +224,14 @@ class TorService {
      // True when the numbers come from the control socket, false when they were
      // read from Tor's log.
      bool from_control_socket = false;
@@ -2226,7 +2922,23 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    };
  
    struct Status {
-@@ -243,6 +310,27 @@ class TorService {
+@@ -182,10 +267,11 @@ class TorService {
+       // Tor reached 100% with the bridges. They are applied, not saved: call
+       // CommitTemporaryBridges() to keep them or ClearTemporaryBridges().
+       kBootstrapped,
+-      // Tor reported its first failure (`bootstrap.failure`). Tor keeps
+-      // trying in the background with the temporary bridges until the caller
+-      // tries other ones or clears them. Tor Browser goes on with the next
+-      // entry of its list here, without restoring anything in between.
++      // Tor reported its first failure (`bootstrap.failure`). Tor's network is
++      // turned off (the Docker image's Tor keeps trying in the background with
++      // the temporary bridges) until the caller tries other ones or clears
++      // them. Tor Browser goes on with the next entry of its list here, without
++      // restoring anything in between.
+       kBootstrapFailed,
+       // Neither within kTemporaryBridgesTimeout. Treat as kBootstrapFailed.
+       kTimedOut,
+@@ -243,6 +329,30 @@ class TorService {
    // changes the relays and the exit node.
    void Restart();
  
@@ -2237,6 +2949,9 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +  // DisableNetwork=0.
 +  void Connect();
 +
++  // Whether Start() has run: the browser runs Tor (not in direct mode, and not
++  // in a test that does not run davidium's start-up).
++  bool started() const { return started_; }
 +  // Whether Tor's network is on (it has been started with the click, the
 +  // quickstart or the switch).
 +  bool network_enabled() const { return gate_.enabled(); }
@@ -2254,7 +2969,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    // Asks Tor for new circuits: every circuit that has carried traffic stops
    // taking new streams, and Tor forgets its DNS cache. This is the "new
    // identity" signal of Tor Browser (SIGNAL NEWNYM on the control port), and it
-@@ -404,6 +492,18 @@ class TorService {
+@@ -404,6 +514,29 @@ class TorService {
    void PollForConsensus();
    void OnConsensusPoll(Status status);
  
@@ -2262,9 +2977,20 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +  // enable it, once it can be told (a Tor that is being started is told when
 +  // it has started), and restarts Tor when it cannot be.
 +  void EnableNetworkIfNeeded();
-+  void SendEnableNetwork();
-+  void OnNetworkEnabled(int generation,
-+                        std::optional<std::vector<ControlReply>> replies);
++  // The same, for a network that should be off (a failed attempt).
++  void DisableNetworkIfNeeded();
++  // Both, whichever applies: the wish may have changed while a command was on
++  // its way, or while Tor was being started.
++  void ReconcileNetwork();
++  // SETCONF DisableNetwork=1 (`disable`) or =0, tried again for ten seconds.
++  void SendNetworkSetting(bool disable);
++  void RetryNetworkSetting(bool disable);
++  void OnNetworkSet(int generation,
++                    bool disable,
++                    std::optional<std::vector<ControlReply>> replies);
++  // A new attempt starts in the Tor that runs (after a click): what the last
++  // one ended with is forgotten.
++  void StartNewBootstrapAttempt();
 +  // Adds a line of the browser's own to the Tor log (type "INFO").
 +  void AddLogInfo(const std::string& message);
 +  void AddLogEntry(TorLogEntry entry);
@@ -2273,7 +2999,7 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
    bool IsProcessAlive();
  
    // Bootstrap monitor.
-@@ -479,6 +579,23 @@ class TorService {
+@@ -479,6 +612,29 @@ class TorService {
    BootstrapInfo last_notified_;
    base::RepeatingClosureList bootstrap_callbacks_;
  
@@ -2285,6 +3011,12 @@ diff --git a/chrome/browser/davidium/tor_service.h b/chrome/browser/davidium/tor
 +  bool process_network_disabled_ = false;
 +  bool launch_disables_network_ = false;
 +  int enable_attempts_ = 0;
++  // A SETCONF DisableNetwork is on its way (or waits to be sent again), so no
++  // other is sent: the answer asks again what is wanted.
++  bool network_command_pending_ = false;
++  // The problem in Tor's log file was read for this process (see
++  // FeedFromLog()).
++  bool log_problem_seen_ = false;
 +  base::OneShotTimer enable_retry_timer_;
 +
 +  // The Tor log: all Tor processes of the session, newest last. Messages from
@@ -2767,6 +3499,349 @@ diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_p
    static getInstance(): SystemPageBrowserProxy {
      return instance || (instance = new SystemPageBrowserProxyImpl());
    }
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -17,6 +17,7 @@ source_set("location_bar") {
+       "custom_tab_bar_view.h",
+       "davidium_onion_location_view.h",
+       "davidium_tor_circuit_view.h",
++      "davidium_tor_connect_view.h",
+       "lens_overlay_homework_page_action_controller.h",
+       "location_bar_bubble_delegate_view.h",
+       "location_bar_layout.h",
+@@ -79,6 +80,7 @@ source_set("impl") {
+     "//chrome/browser/ui:browser_command_controller",
+     "//chrome/browser/ui:browser_commands",
+     "//chrome/browser/ui:browser_window_header",
++    "//chrome/browser/ui:singleton_tabs",
+     "//chrome/browser/ui/dialogs",
+     "//chrome/browser/ui/select_file_policy",
+     "//chrome/browser/ui/views/frame:browser_view_header",
+@@ -91,6 +93,7 @@ source_set("impl") {
+       "custom_tab_bar_view.cc",
+       "davidium_onion_location_view.cc",
+       "davidium_tor_circuit_view.cc",
++      "davidium_tor_connect_view.cc",
+       "lens_overlay_homework_page_action_controller.cc",
+       "location_bar_bubble_delegate_view.cc",
+       "location_bar_layout.cc",
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.cc b/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.cc
+@@ -0,0 +1,156 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/location_bar/davidium_tor_connect_view.h"
++
++#include <string>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/davidium/davidium.h"  // nogncheck
++#include "chrome/browser/davidium/tor_connect.h"  // nogncheck
++#include "chrome/browser/davidium/tor_service.h"  // nogncheck
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/singleton_tabs.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/font_list.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "url/gurl.h"
++
++namespace {
++
++constexpr auto kForegroundColorId = kColorOmniboxIconForeground;
++
++// The words of Tor Browser's status (TorStrings.sys.mjs, titlebarStatus*).
++int StatusStringId(davidium::ConnectStatus status) {
++  switch (status) {
++    case davidium::ConnectStatus::kConnecting:
++      return IDS_DAVIDIUM_TOR_CONNECT_STATUS_CONNECTING;
++    case davidium::ConnectStatus::kPotentiallyBlocked:
++      return IDS_DAVIDIUM_TOR_CONNECT_STATUS_POTENTIALLY_BLOCKED;
++    case davidium::ConnectStatus::kNotConnected:
++    case davidium::ConnectStatus::kHidden:
++      break;
++  }
++  return IDS_DAVIDIUM_TOR_CONNECT_STATUS_NOT_CONNECTED;
++}
++
++}  // namespace
++
++DavidiumTorConnectView::DavidiumTorConnectView(
++    IconLabelBubbleView::Delegate* delegate,
++    const gfx::FontList& font_list,
++    BrowserWindowInterface* browser)
++    : IconLabelBubbleView(font_list, delegate), browser_(browser) {
++  // Tor Browser: torConnect.titlebarStatusName, "Tor connection", is the title
++  // of the status and its accessible name.
++  SetTooltipText(
++      l10n_util::GetStringUTF16(IDS_DAVIDIUM_TOR_CONNECT_STATUS_TOOLTIP));
++  image_container_view()->SetFlipCanvasOnPaintForRTLUI(false);
++  GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++  SetVisible(false);
++  GetViewAccessibility().SetIsIgnored(true);
++
++  // Direct mode has no Tor to follow, and the view stays hidden.
++  if (!davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    bootstrap_subscription_ = davidium::TorService::Get().AddBootstrapCallback(
++        base::BindRepeating(&DavidiumTorConnectView::Refresh,
++                            base::Unretained(this)));
++  }
++}
++
++DavidiumTorConnectView::~DavidiumTorConnectView() = default;
++
++void DavidiumTorConnectView::Update(content::WebContents* web_contents,
++                                    bool force_hide) {
++  force_hide_ = force_hide;
++  web_contents_ = web_contents ? web_contents->GetWeakPtr()
++                               : base::WeakPtr<content::WebContents>();
++  Refresh();
++}
++
++void DavidiumTorConnectView::Refresh() {
++  davidium::ConnectStatusInput input;
++  input.direct_mode =
++      davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess());
++  davidium::ConnectStatus status = davidium::ConnectStatus::kHidden;
++  // Not before the browser has started Tor: a location bar of a test that does
++  // not run davidium's start-up has no Tor to report on.
++  // Nor in an upstream browser test (ScopedDisableConnectStageForTesting).
++  if (!input.direct_mode && !davidium::IsConnectStageDisabledForTesting() &&
++      davidium::TorService::Get().started()) {
++    const davidium::TorService& tor = davidium::TorService::Get();
++    const davidium::TorService::BootstrapInfo info = tor.bootstrap_info();
++    input.connected_this_session = tor.connected_this_session();
++    input.network_enabled = tor.network_enabled();
++    input.potentially_blocked = info.potentially_blocked;
++    input.tor_failed = info.tor_failed;
++    input.on_connect_page =
++        web_contents_ &&
++        davidium::IsConnectPageUrl(web_contents_->GetLastCommittedURL());
++    status = davidium::ComputeConnectStatus(input);
++  }
++  const bool visible =
++      !force_hide_ && status != davidium::ConnectStatus::kHidden;
++  if (visible) {
++    const std::u16string text =
++        l10n_util::GetStringUTF16(StatusStringId(status));
++    SetLabel(text, text);
++  }
++  if (visible == GetVisible()) {
++    return;
++  }
++  if (visible) {
++    UpdateIcon();
++  }
++  SetVisible(visible);
++  GetViewAccessibility().SetIsIgnored(!visible);
++  PreferredSizeChanged();
++}
++
++void DavidiumTorConnectView::OnThemeChanged() {
++  IconLabelBubbleView::OnThemeChanged();
++  UpdateIcon();
++}
++
++bool DavidiumTorConnectView::ShouldShowSeparator() const {
++  return false;
++}
++
++bool DavidiumTorConnectView::ShowBubble(const ui::Event& event) {
++  // Tor Browser: TorConnectParent.open() switches to the tab that has
++  // about:torconnect (ignoring the query string) or opens it in a new one.
++  if (!browser_) {
++    return false;
++  }
++  TabStripModel* tab_strip = browser_->GetTabStripModel();
++  for (int i = 0; i < tab_strip->count(); ++i) {
++    content::WebContents* contents = tab_strip->GetWebContentsAt(i);
++    if (contents &&
++        davidium::IsConnectPageUrl(contents->GetLastCommittedURL())) {
++      tab_strip->ActivateTabAt(i);
++      return false;
++    }
++  }
++  ShowSingletonTab(browser_, GURL(davidium::kConnectPageUrl));
++  // No bubble is shown.
++  return false;
++}
++
++void DavidiumTorConnectView::UpdateIcon() {
++  SetImageModel(ui::ImageModel::FromVectorIcon(
++      kDavidiumTorCircuitIcon, kForegroundColorId,
++      GetLayoutConstant(LayoutConstant::kLocationBarTrailingIconSize)));
++}
++
++BEGIN_METADATA(DavidiumTorConnectView)
++END_METADATA
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.h b/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_connect_view.h
+@@ -0,0 +1,70 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CONNECT_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CONNECT_VIEW_H_
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++class BrowserWindowInterface;
++
++namespace content {
++class WebContents;
++}
++
++namespace gfx {
++class FontList;
++}
++
++// The Tor connection status of the location bar: "Not connected", "Connecting…"
++// or "Potentially blocked", shown while Tor has not connected in this session
++// and the tab is not the Connect page (the home page). A click opens the
++// Connect page (the tab that shows it, or a new one), where the user clicks
++// Connect. This is Tor Browser 16.0's titlebar status and its "Connect" button
++// of the urlbar (browser/components/torconnect/content/
++// torConnectTitlebarStatus.js and torConnectUrlbarButton.js) in one: its words
++// are the status, and it is hidden where Tor Browser hides the button (on
++// about:torconnect, and once Tor has connected). One difference: a click only
++// opens the page. Tor Browser's button also starts the bootstrap
++// (TorConnectParent.open({beginBootstrapping: "soft"})); here nothing reaches
++// the network before the click on the Connect page's own button.
++//
++// Never in direct (no-Tor) mode, where the view does not even follow Tor. The
++// rule is davidium::ComputeConnectStatus() (tor_connect.h).
++class DavidiumTorConnectView : public IconLabelBubbleView {
++  METADATA_HEADER(DavidiumTorConnectView, IconLabelBubbleView)
++
++ public:
++  DavidiumTorConnectView(IconLabelBubbleView::Delegate* delegate,
++                         const gfx::FontList& font_list,
++                         BrowserWindowInterface* browser);
++  DavidiumTorConnectView(const DavidiumTorConnectView&) = delete;
++  DavidiumTorConnectView& operator=(const DavidiumTorConnectView&) = delete;
++  ~DavidiumTorConnectView() override;
++
++  // The tab that is shown changed, or it navigated. `web_contents` may be null.
++  // `force_hide` is true while the user types in the address bar.
++  void Update(content::WebContents* web_contents, bool force_hide);
++
++  // IconLabelBubbleView:
++  void OnThemeChanged() override;
++  bool ShouldShowSeparator() const override;
++  bool ShowBubble(const ui::Event& event) override;
++
++ private:
++  // Looks at Tor and the tab again and shows, changes or hides the view.
++  void Refresh();
++  void UpdateIcon();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  base::WeakPtr<content::WebContents> web_contents_;
++  bool force_hide_ = false;
++  base::CallbackListSubscription bootstrap_subscription_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CONNECT_VIEW_H_
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -64,6 +64,7 @@
+ #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
+ #include "chrome/browser/ui/views/location_bar/davidium_onion_location_view.h"
+ #include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h"
++#include "chrome/browser/ui/views/location_bar/davidium_tor_connect_view.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
+ #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
+ #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+@@ -523,6 +524,10 @@ void LocationBarView::Init() {
+   // identity box in front of the site information icon).
+   tor_circuit_view_ = AddChildView(
+       std::make_unique<DavidiumTorCircuitView>(this, page_action_font_list));
++  // davidium: the Tor connection status (Tor Browser's titlebar status and
++  // "Connect" button of the urlbar), until Tor has connected.
++  tor_connect_view_ = AddChildView(std::make_unique<DavidiumTorConnectView>(
++      this, page_action_font_list, browser_));
+ 
+   std::vector<actions::ActionItem*> page_action_items = {};
+   if (browser_) {
+@@ -986,6 +991,8 @@ void LocationBarView::Layout(PassKey) {
+   }
+   add_trailing_decoration(onion_location_view_, kContentSettingIntraItemPadding,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
++  add_trailing_decoration(tor_connect_view_, kContentSettingIntraItemPadding,
++                          /*edge_padding=*/trailing_decorations_edge_padding);
+ 
+   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
+@@ -1525,6 +1532,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+     trailing_width += IncrementalMinimumWidth(content_setting_view);
+   }
+   trailing_width += IncrementalMinimumWidth(onion_location_view_);
++  trailing_width += IncrementalMinimumWidth(tor_connect_view_);
+ 
+   return trailing_width;
+ }
+@@ -1699,6 +1707,10 @@ void LocationBarView::RefreshPageActionContainerViewAndIconsVisibility(
+   if (tor_circuit_view_) {
+     tor_circuit_view_->Update(browser_ ? GetWebContents() : nullptr);
+   }
++  if (tor_connect_view_) {
++    tor_connect_view_->Update(browser_ ? GetWebContents() : nullptr,
++                              should_hide_page_actions);
++  }
+ }
+ 
+ void LocationBarView::RefreshClearAllButtonIcon() {
+@@ -2409,6 +2421,7 @@ void LocationBarView::OnTouchUiChanged() {
+   }
+   onion_location_view_->SetFontList(font_list);
+   tor_circuit_view_->SetFontList(font_list);
++  tor_connect_view_->SetFontList(font_list);
+   location_icon_view_->Update(/*suppress_animations=*/false,
+                               ShouldUsePopupOpenAppearance());
+   PreferredSizeChanged();
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -57,6 +57,7 @@ class CommandUpdater;
+ class ContentSettingBubbleModelDelegate;
+ class DavidiumOnionLocationView;
+ class DavidiumTorCircuitView;
++class DavidiumTorConnectView;
+ class OmniboxController;
+ class OmniboxContextMenu;
+ enum class OmniboxPart;
+@@ -636,6 +637,10 @@ class LocationBarView
+   // davidium: the Tor circuit button, at the start of the location bar.
+   raw_ptr<DavidiumTorCircuitView> tor_circuit_view_ = nullptr;
+ 
++  // davidium: the Tor connection status ("Not connected"), at the end of the
++  // location bar, while Tor has not connected.
++  raw_ptr<DavidiumTorConnectView> tor_connect_view_ = nullptr;
++
+   // The container for page action icons.
+   raw_ptr<page_actions::PageActionContainerView> page_action_container_ =
+       nullptr;
 diff --git a/chrome/browser/ui/webui/davidium_home/BUILD.gn b/chrome/browser/ui/webui/davidium_home/BUILD.gn
 --- a/chrome/browser/ui/webui/davidium_home/BUILD.gn
 +++ b/chrome/browser/ui/webui/davidium_home/BUILD.gn
@@ -3168,16 +4243,22 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc b/ch
    if (!input.direct_mode) {
      // Nothing of Connection Assist exists in direct mode: it is not even made.
      // Asking for it here also makes it follow Tor from the first page on.
-@@ -142,6 +166,8 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
+@@ -142,6 +166,14 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
          ConnectionAssistController::Get().GetStatus();
      input.assist = ToHomeAssistStage(assist.stage);
      input.phase = ParseBootstrapPhase(assist.bootstrap.tag);
 +    input.waiting_for_connect = assist.bootstrap.waiting_for_connect;
 +    input.potentially_blocked = assist.bootstrap.potentially_blocked;
++    // Tor's network is on again after a failure, and the new attempt has not
++    // failed (yet): "Try Again" was clicked. Not the Docker image, whose Tor
++    // keeps trying after a failure (the failure is still there).
++    input.retrying = !assist.bootstrap.waiting_for_connect &&
++                     !assist.bootstrap.failed &&
++                     assist.bootstrap.potentially_blocked;
    }
    const HomeStatus home = ComputeHomeStatus(input);
    base::DictValue result;
-@@ -150,7 +176,52 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
+@@ -150,7 +182,52 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
    // The link to Connection Assist in the settings. It only opens the settings,
    // where the notice and the click that start an assist are.
    result.Set("assist", home.show_assist_link);
@@ -3275,7 +4356,20 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chr
  HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
    HomeStatus status;
    if (input.direct_mode) {
-@@ -32,10 +36,14 @@ HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
+@@ -28,14 +32,27 @@ HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
+     status.kind = HomeStatusKind::kConnected;
+     return status;
+   }
++  if (input.retrying && !input.waiting_for_connect &&
++      (input.assist == HomeAssistStage::kOffline ||
++       input.assist == HomeAssistStage::kCouldNotConnect)) {
++    status.kind = HomeStatusKind::kConnecting;
++    status.percent = ClampPercent(input.bootstrap_percent);
++    status.phase = input.phase;
++    status.show_assist_link = true;
++    return status;
++  }
+   switch (input.assist) {
      case HomeAssistStage::kOffline:
        status.kind = HomeStatusKind::kOffline;
        status.show_assist_link = true;
@@ -3290,7 +4384,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chr
        return status;
      case HomeAssistStage::kAttempt:
        status.kind = HomeStatusKind::kTryingBridge;
-@@ -50,6 +58,12 @@ HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
+@@ -50,6 +67,12 @@ HomeStatus ComputeHomeStatus(const HomeStatusInput& input) {
      status.kind = HomeStatusKind::kFailed;
      return status;
    }
@@ -3303,7 +4397,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chr
    status.kind = HomeStatusKind::kConnecting;
    status.percent = ClampPercent(input.bootstrap_percent);
    status.phase = input.phase;
-@@ -72,6 +86,8 @@ const char* HomeStatusKindName(HomeStatusKind kind) {
+@@ -72,6 +95,8 @@ const char* HomeStatusKindName(HomeStatusKind kind) {
        return "offline";
      case HomeStatusKind::kTryingBridge:
        return "assist";
@@ -3331,7 +4425,13 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chro
  // Tor Browser's about:tor shows no connection state of its own (it shows a
  // "your connection to Tor is not managed by Tor Browser" box only when Tor was
  // not started by the browser; browser/components/abouttor/content/aboutTor.js,
-@@ -63,6 +72,9 @@ enum class HomeStatusKind {
+@@ -59,10 +68,14 @@ enum class HomeStatusKind {
+   kFailed,
+   // Tor could not connect to the Tor network, and Connection Assist can help.
+   kCouldNotConnect,
+-  // There is no network. Tor keeps trying by itself.
++  // There is no network. Tor waits for the click on "Try Again" (the Connect
++  // view), except in the Docker image, where it keeps trying by itself.
    kOffline,
    // Connection Assist is trying bridges. See `HomeStatus::percent`.
    kTryingBridge,
@@ -3341,7 +4441,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chro
  };
  
  struct HomeStatusInput {
-@@ -73,6 +85,11 @@ struct HomeStatusInput {
+@@ -73,6 +86,18 @@ struct HomeStatusInput {
    // The phase Tor is in; kUnknown if it has not said, or is not known.
    BootstrapPhase phase = BootstrapPhase::kUnknown;
    HomeAssistStage assist = HomeAssistStage::kNone;
@@ -3350,10 +4450,17 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chro
 +  // TorService::BootstrapInfo::potentially_blocked: a bootstrap has failed and
 +  // none has succeeded since. The Connect button then says "Try Again".
 +  bool potentially_blocked = false;
++  // The user clicked Connect ("Try Again") after a failure, and the new attempt
++  // has not failed yet: `!waiting_for_connect` and no failure in
++  // TorService::BootstrapInfo, while a stage of Connection Assist still says
++  // "could not connect". Tor Browser shows its Bootstrapping stage then, with
++  // the progress. The page shows the progress too, with the link to Connection
++  // Assist.
++  bool retrying = false;
  };
  
  struct HomeStatus {
-@@ -84,16 +101,36 @@ struct HomeStatus {
+@@ -84,16 +109,38 @@ struct HomeStatus {
    // Whether the page shows the link to Connection Assist: kCouldNotConnect,
    // kOffline and kTryingBridge.
    bool show_assist_link = false;
@@ -3371,7 +4478,9 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chro
 -// that failed to start, then plain connecting.
 +// that failed to start, then a Tor that waits for the click, then plain
 +// connecting. The Connect view can come with "could not connect" and "offline"
-+// (Tor has failed and waits for the click again).
++// (Tor has failed, its network is off again, and it waits for the click: "Try
++// Again"). After that click the progress is shown (`retrying`) until the next
++// failure.
  HomeStatus ComputeHomeStatus(const HomeStatusInput& input);
  
  // The name the page's script uses for `kind`.
@@ -3394,7 +4503,7 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chro
 diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
 --- a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
 +++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
-@@ -142,7 +142,110 @@ TEST(DavidiumHomeStatusTest, ConnectedWinsOverAStaleAssistStage) {
+@@ -142,7 +142,157 @@ TEST(DavidiumHomeStatusTest, ConnectedWinsOverAStaleAssistStage) {
    }
  }
  
@@ -3455,6 +4564,53 @@ diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest
 +      Input(false, HomeTorRunState::kRunning, 30,
 +            HomeAssistStage::kCouldNotConnect));
 +  EXPECT_FALSE(trying.show_connect);
++}
++
++// After a failed attempt Tor's network is off again and the page shows "could
++// not connect" with the Connect view ("Try Again"). The click turns the network
++// on, and until the next failure the page shows the progress, not the old
++// failure.
++TEST(DavidiumHomeStatusTest, AfterTryAgainTheProgressShowsUntilTheNextFailure) {
++  for (HomeAssistStage assist :
++       {HomeAssistStage::kCouldNotConnect, HomeAssistStage::kOffline}) {
++    HomeStatusInput input = Input(false, HomeTorRunState::kRunning, 37, assist,
++                                  BootstrapPhase::kUnknown);
++    input.potentially_blocked = true;
++    input.retrying = true;
++    const HomeStatus status = ComputeHomeStatus(input);
++    EXPECT_EQ(HomeStatusKind::kConnecting, status.kind);
++    EXPECT_EQ(37, status.percent);
++    EXPECT_TRUE(status.show_assist_link);
++    EXPECT_FALSE(status.show_connect);
++  }
++}
++
++TEST(DavidiumHomeStatusTest, RetryingNeverHidesTheWaitingConnectView) {
++  // The network went off again (the new attempt failed): back to "could not
++  // connect" with "Try Again", whatever `retrying` said a moment ago.
++  HomeStatusInput input =
++      Waiting(HomeTorRunState::kRunning, HomeAssistStage::kCouldNotConnect, true);
++  input.retrying = true;
++  const HomeStatus status = ComputeHomeStatus(input);
++  EXPECT_EQ(HomeStatusKind::kCouldNotConnect, status.kind);
++  EXPECT_TRUE(status.show_connect);
++  EXPECT_TRUE(status.try_again);
++}
++
++TEST(DavidiumHomeStatusTest, RetryingDoesNotTouchOtherStagesOrConnected) {
++  HomeStatusInput attempt = Input(false, HomeTorRunState::kRunning, 20,
++                                  HomeAssistStage::kAttempt);
++  attempt.retrying = true;
++  EXPECT_EQ(HomeStatusKind::kTryingBridge, ComputeHomeStatus(attempt).kind);
++  HomeStatusInput connected = Input(false, HomeTorRunState::kRunning, 100,
++                                    HomeAssistStage::kCouldNotConnect);
++  connected.retrying = true;
++  EXPECT_EQ(HomeStatusKind::kConnected, ComputeHomeStatus(connected).kind);
++  // Direct mode wins over everything.
++  HomeStatusInput direct = Input(true, HomeTorRunState::kStopped, 0,
++                                 HomeAssistStage::kCouldNotConnect);
++  direct.retrying = true;
++  EXPECT_EQ(HomeStatusKind::kDirect, ComputeHomeStatus(direct).kind);
 +}
 +
 +TEST(DavidiumHomeStatusTest, AnAttemptNeverShowsTheConnectView) {
@@ -3760,3 +4916,88 @@ diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/
    std::unique_ptr<davidium::MoatClient> moat_client_;
    // The challenge that came with the captcha on show. The check always names
    // obfs4 (BridgeDB.sys.mjs), not what the server sent.
+diff --git a/chrome/test/base/BUILD.gn b/chrome/test/base/BUILD.gn
+--- a/chrome/test/base/BUILD.gn
++++ b/chrome/test/base/BUILD.gn
+@@ -841,6 +841,7 @@ if (!is_android) {
+     public_deps = [
+       "//base",
+       "//base/test:test_support",
++      "//chrome/browser/davidium:tor_connect",
+       "//components/feature_engagement/test:test_support",
+       "//content/test:test_support",
+       "//testing/gtest",
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -532,6 +532,11 @@ void InProcessBrowserTest::SetUp() {
+   upstream_incognito_default_.emplace(
+       /*use_upstream_default=*/ShouldRestoreUpstreamIncognitoDefault());
+ 
++  // davidium: no redirect to the Connect page, no status chip (see
++  // ShouldDisableUpstreamConnectStage()).
++  upstream_connect_stage_.emplace(
++      /*disable=*/ShouldDisableUpstreamConnectStage());
++
+   ui_controls::ResetUIControlsIfEnabled();
+ 
+   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+@@ -722,6 +727,7 @@ void InProcessBrowserTest::TearDown() {
+ 
+   // davidium: after the browser, and so its profiles, are gone.
+   upstream_incognito_default_.reset();
++  upstream_connect_stage_.reset();
+ 
+   StubResolverConfigReader::SetDnsOverriddenForTesting(false);
+ 
+@@ -831,6 +837,11 @@ bool InProcessBrowserTest::ShouldRestoreUpstreamIncognitoDefault() const {
+   return true;
+ }
+ 
++
++bool InProcessBrowserTest::ShouldDisableUpstreamConnectStage() const {
++  return true;
++}
++
+ Profile* InProcessBrowserTest::GetProfile() const {
+   return browser() ? browser()->GetProfile() : nullptr;
+ }
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -18,6 +18,7 @@
+ #include "base/run_loop.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
++#include "chrome/browser/davidium/tor_connect.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "components/feature_engagement/test/scoped_iph_feature_list.h"
+@@ -235,6 +236,15 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // The policy IncognitoModeAvailability still overrides either default.
+   virtual bool ShouldRestoreUpstreamIncognitoDefault() const;
+ 
++
++  // davidium: the browser of this test runs davidium's start-up code, whose
++  // Connect stage sends http and https loads to chrome://davidium-home (the
++  // Connect page) and shows a status chip in the location bar while Tor has not
++  // connected. The upstream tests expect their own pages and layout, so by
++  // default SetUp() keeps both off for the whole test. A test of davidium's own
++  // Connect stage overrides this to return false.
++  virtual bool ShouldDisableUpstreamConnectStage() const;
++
+   // Returns the profile. Prefer this method to browser()->GetProfile() for
+   // cross-platform compatibility.
+   Profile* GetProfile() const;
+@@ -492,6 +502,11 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   std::optional<IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting>
+       upstream_incognito_default_;
+ 
++
++  // davidium: see ShouldDisableUpstreamConnectStage().
++  std::optional<davidium::ScopedDisableConnectStageForTesting>
++      upstream_connect_stage_;
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS does not create a browser by default when the full restore feature
+   // is enabled. However almost all existing browser tests assume a browser is

@@ -149,8 +149,11 @@ Permissions (finish-args in the manifest), and why each one is there
                             off too.
   --socket=cups             No physical printing; "Save as PDF" works. To allow it:
                             flatpak override --user --socket=cups io.github.tuxpepe1893.Davidium
-  --persist                 None: the profile is in the app's own data directory, which
-                            Flatpak keeps anyway.
+  --persist                 None: what is kept (Tor's data, the bookmarks in
+                            profile/davidium/bookmarks, Local State with your settings)
+                            is in the app's own data directory, which Flatpak keeps
+                            anyway; the rest of the profile is in memory and is deleted
+                            at exit.
   Compared with Flathub's org.chromium.Chromium and
   io.github.ungoogled_software.ungoogled_chromium (finish-args as of 2026-12-09):
   they grant --device=all, --share=ipc, --socket=cups, pcsc, bluetooth, system-talk to

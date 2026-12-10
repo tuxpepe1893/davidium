@@ -27,6 +27,11 @@
 #                           say) restores Tor Browser's behaviour: Tor waits, nothing
 #                           reaches the network, and page loads go to the home page until
 #                           Connect is clicked (or the MCP tool davidium_connect is called).
+#                           With 1, Tor also keeps trying by itself after a failed attempt:
+#                           Tor Browser turns Tor's network off again then and waits for
+#                           "Try Again", and nobody would click here. With any other value
+#                           Tor stops after a failure like Tor Browser's, and the MCP tool
+#                           davidium_connect is the "Try Again".
 #                           It has no effect in direct mode (DAVIDIUM_TOR=0).
 #   DAVIDIUM_RESOLUTION     Display size, default 1920x1080. The first window is not
 #                           maximized: it gets Tor Browser's new-window size (content
@@ -47,8 +52,12 @@
 # browser's user data directory is /ram/profile on it: History, Cookies, IndexedDB,
 # Local Storage, the caches and the rest of the profile never touch a disk, like Tor
 # Browser's permanent private browsing. Only the Tor data directory, the copied
-# extensions, the security level and the MCP token (/data/profile/davidium), and the two
-# files Local State and First Run, are kept on the /data volume (see ram-profile.sh).
+# extensions, the security level, the MCP token and the bookmarks
+# (/data/profile/davidium, the bookmarks in davidium/bookmarks), and the two files
+# Local State and First Run, are kept on the /data volume (see ram-profile.sh). Local
+# State also holds the settings you chose in chrome://settings that Tor Browser keeps
+# (fonts, download folder, home page and so on, see docs/design.md, "Kept across
+# restarts"). New Identity keeps bookmarks and settings.
 # HOME is on the tmpfs as well. Without a tmpfs at /ram (plain `docker run`), a /dev/shm
 # of at least 1 GiB is used, and without that the profile stays on the volume as it was
 # before, with a warning. The tmpfs uses RAM only for what is stored in it.

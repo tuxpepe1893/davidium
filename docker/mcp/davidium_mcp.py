@@ -852,6 +852,8 @@ class Tools:
         # starts Tor with its network disabled and waits for this click, unless it was told
         # to connect by itself (--davidium-connect-automatically, which the Docker image
         # passes unless DAVIDIUM_CONNECT_AUTOMATICALLY=0, or "Always connect automatically").
+        # It is also "Try Again": after a failed attempt Tor's network is off again (Tor Browser's
+        # stopBootstrap()), except with the switch, where Tor keeps trying by itself.
         self._require_tor()
         self._settings_call("chrome.send('davidiumConnect'); true")
         return _text('Tor was told to connect; its network is enabled and it is bootstrapping '
@@ -999,7 +1001,9 @@ TOOL_DEFS = {
     'davidium_connect': (
         'Click Connect: enable Tor\'s network so that it bootstraps. Only needed when the browser '
         'waits for it (the Docker image connects by itself unless '
-        'DAVIDIUM_CONNECT_AUTOMATICALLY=0; Tor Browser waits for the click). Until Tor has '
+        'DAVIDIUM_CONNECT_AUTOMATICALLY=0; Tor Browser waits for the click), and as "Try Again" '
+        'after a failed attempt, which turns Tor\'s network off again (the Docker image\'s '
+        'default keeps Tor trying by itself). Until Tor has '
         'connected, page loads are sent to the home page. Returns an error in direct (no-Tor) '
         'mode.', _schema(), False),
     'davidium_set_exit_country': (

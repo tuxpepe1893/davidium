@@ -102,6 +102,12 @@ fi
 docker exec "$C" sh -c 'tr "\0" "\n" < /proc/$(pgrep -xo chrome)/environ' | grep -qx 'FONTCONFIG_FILE=/etc/davidium/fonts.conf' \
   && ok "the browser uses the Tor Browser font set only (FONTCONFIG_FILE)" || bad "the browser has no FONTCONFIG_FILE for the font set"
 
+# 1g. The bookmark files are kept on the volume, not in the profile that is deleted at exit
+# (the browser makes davidium/bookmarks at start; <user data dir>/davidium is a link to /data/profile/davidium).
+docker exec "$C" test -d /data/profile/davidium/bookmarks \
+  && ok "the bookmarks directory is on the volume (/data/profile/davidium/bookmarks)" \
+  || bad "no /data/profile/davidium/bookmarks: the bookmarks would be lost at exit"
+
 # 2. A page loaded through the browser comes out of Tor (or, in direct mode, does
 # not). A fresh Tor container needs a couple of minutes to download Tor's first
 # consensus.

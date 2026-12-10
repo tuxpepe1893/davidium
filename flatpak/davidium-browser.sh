@@ -22,10 +22,13 @@
 # the caches and Sessions are never written to a disk, also after a crash or a hard stop.
 # Only what must survive a restart is kept in the persistent directory,
 # $XDG_DATA_HOME/profile (~/.var/app/<app id>/data/profile on the host):
-#   davidium/     Tor's data directory (the consensus cache), the copied extensions
-#                 and the security level. The user data directory has a symbolic link
-#                 to it, so the browser finds it at <user data dir>/davidium as always.
-#   Local State   Chromium's browser-wide settings (security level, Tor exit setting).
+#   davidium/     Tor's data directory (the consensus cache), the copied extensions,
+#                 the security level and the bookmarks (davidium/bookmarks, which the
+#                 browser writes there directly). The user data directory has a
+#                 symbolic link to it, so the browser finds it at
+#                 <user data dir>/davidium as always.
+#   Local State   Chromium's browser-wide settings (security level, Tor exit setting,
+#                 the copy of the user's allowlisted chrome://settings choices).
 #   First Run     Copied to the tmpfs at start, copied back every 2 seconds when they
 #                 changed, and when the browser has exited.
 # The profile itself is never copied back: the browser deletes it when it exits
