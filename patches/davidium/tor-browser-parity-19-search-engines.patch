@@ -180,7 +180,7 @@ new file mode 100644
 +};
 +
 +TEST(DavidiumSearchEngineList, IsTorBrowsersListInItsOrder) {
-+  const auto engines = GetTorBrowserEngines();
++  const auto engines = GetTorBrowserEnginesForTesting();
 +  ASSERT_EQ(engines.size(), std::size(kExpected));
 +  for (size_t i = 0; i < engines.size(); ++i) {
 +    SCOPED_TRACE(kExpected[i].identifier);
@@ -196,18 +196,18 @@ new file mode 100644
 +
 +TEST(DavidiumSearchEngineList, DefaultIsDuckDuckGo) {
 +  // "globalDefault" and "globalDefaultPrivate" of Tor Browser are "ddg".
-+  EXPECT_EQ(&GetTorBrowserDefaultEngine(), GetTorBrowserEngines()[0].engine);
-+  EXPECT_EQ(&GetTorBrowserDefaultEngine(),
-+            &TemplateURLPrepopulateData::davidium_ddg);
-+  EXPECT_EQ(std::u16string_view(GetTorBrowserDefaultEngine().name),
-+            u"DuckDuckGo");
++  const TorBrowserEngine* ddg = FindTorBrowserEngineByIdentifier("ddg");
++  ASSERT_TRUE(ddg);
++  EXPECT_EQ(ddg, &GetTorBrowserEnginesForTesting()[0]);
++  EXPECT_EQ(ddg->engine, &TemplateURLPrepopulateData::davidium_ddg);
++  EXPECT_EQ(std::u16string_view(ddg->engine->name), u"DuckDuckGo");
 +}
 +
 +TEST(DavidiumSearchEngineList, PrepopulatedEnginesFollowTheOrder) {
 +  const auto engines = GetTorBrowserPrepopulatedEngines();
-+  ASSERT_EQ(engines.size(), GetTorBrowserEngines().size());
++  ASSERT_EQ(engines.size(), GetTorBrowserEnginesForTesting().size());
 +  for (size_t i = 0; i < engines.size(); ++i) {
-+    EXPECT_EQ(engines[i].get(), GetTorBrowserEngines()[i].engine);
++    EXPECT_EQ(engines[i].get(), GetTorBrowserEnginesForTesting()[i].engine);
 +  }
 +}
 +
@@ -215,7 +215,7 @@ new file mode 100644
 +  // Tor Browser's entries have a search URL and nothing else: no suggestions
 +  // (browser.search.suggest.enabled is false there), no image or translate
 +  // search, no new tab page, no logo.
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    SCOPED_TRACE(entry.identifier);
 +    const PrepopulatedEngine& engine = *entry.engine;
 +    EXPECT_EQ(engine.suggest_url, nullptr);
@@ -237,7 +237,7 @@ new file mode 100644
 +}
 +
 +TEST(DavidiumSearchEngineList, SearchUrlsAreValidAndTakeTheTerms) {
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    SCOPED_TRACE(entry.identifier);
 +    std::string url = entry.engine->search_url;
 +    const size_t at = url.find("{searchTerms}");
@@ -253,7 +253,7 @@ new file mode 100644
 +  // The settings page downloads the favicon_url of an engine when it is shown,
 +  // and Tor Browser, which has its icons built in, makes no such request: six
 +  // requests (two to onion services) for icons would be new traffic.
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    SCOPED_TRACE(entry.identifier);
 +    EXPECT_EQ(std::string_view(entry.engine->favicon_url), "");
 +    EXPECT_EQ(entry.engine->base_builtin_resource_id, nullptr);
@@ -282,7 +282,7 @@ new file mode 100644
 +TEST(DavidiumSearchEngineList, IdsAndKeywordsAreUnique) {
 +  std::set<int> ids;
 +  std::set<std::u16string> keywords;
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    EXPECT_TRUE(ids.insert(entry.engine->id).second) << entry.identifier;
 +    EXPECT_TRUE(keywords.insert(entry.engine->keyword).second)
 +        << entry.identifier;
@@ -292,7 +292,7 @@ new file mode 100644
 +
 +TEST(DavidiumSearchEngineList, IdsDoNotCollideWithUpstreamEngines) {
 +  const int kUpstreamMax = 117;
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    SCOPED_TRACE(entry.identifier);
 +    EXPECT_GT(entry.engine->id, kUpstreamMax);
 +    EXPECT_LE(entry.engine->id, TemplateURLPrepopulateData::kMaxPrepopulatedEngineID);
@@ -309,7 +309,7 @@ new file mode 100644
 +}
 +
 +TEST(DavidiumSearchEngineList, FindByIdentifierAndId) {
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    EXPECT_EQ(FindTorBrowserEngineByIdentifier(entry.identifier), &entry);
 +    EXPECT_EQ(FindTorBrowserEngineByPrepopulateId(entry.engine->id), &entry);
 +  }
@@ -330,7 +330,7 @@ new file mode 100644
 +  // ConfigSearchEngine.sys.mjs makes every alias "@" + alias, and the address
 +  // bar shows the first. A TemplateURL has one keyword, so the second aliases
 +  // ("@ddg", "@sp") are not offered.
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    SCOPED_TRACE(entry.identifier);
 +    const std::u16string_view keyword(entry.engine->keyword);
 +    ASSERT_GT(keyword.size(), 1u);
@@ -343,7 +343,7 @@ new file mode 100644
 +    }
 +  }
 +  std::set<std::u16string_view> keywords;
-+  for (const TorBrowserEngine& entry : GetTorBrowserEngines()) {
++  for (const TorBrowserEngine& entry : GetTorBrowserEnginesForTesting()) {
 +    keywords.insert(entry.engine->keyword);
 +  }
 +  EXPECT_FALSE(keywords.count(u"@ddg"));
@@ -798,7 +798,7 @@ diff --git a/chrome/browser/davidium/search_engine_persistence_unittest.cc b/chr
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/search_engine_persistence_unittest.cc
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,326 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1023,7 +1023,8 @@ new file mode 100644
 +}
 +
 +TEST(SearchEnginePersistenceTest, EveryBuiltInIdentifierIsAcceptedAndMapsToItsId) {
-+  for (const auto& entry : regional_capabilities::davidium::GetTorBrowserEngines()) {
++  for (const auto& entry :
++       regional_capabilities::davidium::GetTorBrowserEnginesForTesting()) {
 +    const SavedDefaultEngine saved{SavedDefaultEngine::Kind::kBuiltIn,
 +                                   std::string(entry.identifier)};
 +    EXPECT_EQ(ParseSavedDefaultEngine(SerializeSavedDefaultEngine(saved)), saved);
@@ -1644,7 +1645,7 @@ new file mode 100644
 +
 +namespace {
 +
-+using regional_capabilities::davidium::GetTorBrowserEngines;
++using regional_capabilities::davidium::GetTorBrowserEnginesForTesting;
 +
 +constexpr char16_t kMyKeyword[] = u"mine";
 +constexpr char kMyUrl[] = "https://search.example.com/find?q={searchTerms}";
@@ -1721,7 +1722,7 @@ new file mode 100644
 +    }
 +  }
 +  std::set<int> expected;
-+  for (const auto& entry : GetTorBrowserEngines()) {
++  for (const auto& entry : GetTorBrowserEnginesForTesting()) {
 +    expected.insert(entry.engine->id);
 +  }
 +  EXPECT_EQ(prepopulated_ids, expected);
@@ -1991,7 +1992,7 @@ diff --git a/components/regional_capabilities/davidium_search_engines.cc b/compo
 new file mode 100644
 --- /dev/null
 +++ b/components/regional_capabilities/davidium_search_engines.cc
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2026,14 +2027,8 @@ new file mode 100644
 +
 +}  // namespace
 +
-+base::span<const TorBrowserEngine> GetTorBrowserEngines() {
++base::span<const TorBrowserEngine> GetTorBrowserEnginesForTesting() {
 +  return kTorBrowserEngines;
-+}
-+
-+const PrepopulatedEngine& GetTorBrowserDefaultEngine() {
-+  // "globalDefault" of base-browser-search-engines.json is "ddg", which is also
-+  // the first entry.
-+  return *kTorBrowserEngines.front().engine;
 +}
 +
 +const TorBrowserEngine* FindTorBrowserEngineByIdentifier(
@@ -2085,7 +2080,7 @@ diff --git a/components/regional_capabilities/davidium_search_engines.h b/compon
 new file mode 100644
 --- /dev/null
 +++ b/components/regional_capabilities/davidium_search_engines.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2125,12 +2120,10 @@ new file mode 100644
 +  const TemplateURLPrepopulateData::PrepopulatedEngine* engine;
 +};
 +
-+// The six entries, in Tor Browser's order. The first is the default engine.
-+base::span<const TorBrowserEngine> GetTorBrowserEngines();
-+
-+// The default engine, "ddg".
-+const TemplateURLPrepopulateData::PrepopulatedEngine&
-+GetTorBrowserDefaultEngine();
++// The six entries, in Tor Browser's order. The first, "ddg", is the default
++// engine. Tests only: production code uses FindTorBrowserEngineByIdentifier(),
++// FindTorBrowserEngineByPrepopulateId() or GetTorBrowserPrepopulatedEngines().
++base::span<const TorBrowserEngine> GetTorBrowserEnginesForTesting();
 +
 +// The entry with Tor Browser's `identifier`, or null.
 +const TorBrowserEngine* FindTorBrowserEngineByIdentifier(

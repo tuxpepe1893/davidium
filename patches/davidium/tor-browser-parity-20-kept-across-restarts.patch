@@ -2902,7 +2902,7 @@ diff --git a/chrome/browser/davidium/persistent_settings.cc b/chrome/browser/dav
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings.cc
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,403 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3147,7 +3147,7 @@ new file mode 100644
 +
 +}  // namespace
 +
-+base::span<const PersistedSetting> GetPersistedSettings() {
++base::span<const PersistedSetting> GetPersistedSettingsForTesting() {
 +  return kSettings;
 +}
 +
@@ -3226,13 +3226,6 @@ new file mode 100644
 +      return std::nullopt;
 +  }
 +  return std::nullopt;
-+}
-+
-+bool IsAcceptableSettingValue(const PersistedSetting& setting,
-+                              const base::Value& value) {
-+  const std::optional<base::Value> sanitized =
-+      SanitizeSettingValue(setting, value);
-+  return sanitized && *sanitized == value;
 +}
 +
 +void RegisterPersistedSettingsPrefs(PrefRegistrySimple* registry) {
@@ -3317,7 +3310,7 @@ diff --git a/chrome/browser/davidium/persistent_settings.h b/chrome/browser/davi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,139 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3408,8 +3401,9 @@ new file mode 100644
 +  int max;  // kInt only.
 +};
 +
-+// The allowlist, sorted by name.
-+base::span<const PersistedSetting> GetPersistedSettings();
++// The allowlist, sorted by name. Tests only: production code looks an entry up
++// with FindPersistedSetting().
++base::span<const PersistedSetting> GetPersistedSettingsForTesting();
 +
 +// The entry for `name`, or null if it is not on the list.
 +const PersistedSetting* FindPersistedSetting(std::string_view name);
@@ -3419,10 +3413,6 @@ new file mode 100644
 +// entry of the default partition.
 +std::optional<base::Value> SanitizeSettingValue(const PersistedSetting& setting,
 +                                                const base::Value& value);
-+
-+// True if `value` is a value that the entry accepts as it is.
-+bool IsAcceptableSettingValue(const PersistedSetting& setting,
-+                              const base::Value& value);
 +
 +// Registers kPersistedSettingsPref in Local State.
 +void RegisterPersistedSettingsPrefs(PrefRegistrySimple* registry);
@@ -3464,7 +3454,7 @@ diff --git a/chrome/browser/davidium/persistent_settings_unittest.cc b/chrome/br
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings_unittest.cc
-@@ -0,0 +1,700 @@
+@@ -0,0 +1,709 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3492,6 +3482,15 @@ new file mode 100644
 +
 +namespace {
 +
++// True if `value` is a value that the entry accepts as it is, that is, what
++// SanitizeSettingValue() keeps is equal to it.
++bool IsAcceptableSettingValue(const PersistedSetting& setting,
++                              const base::Value& value) {
++  const std::optional<base::Value> sanitized =
++      SanitizeSettingValue(setting, value);
++  return sanitized && *sanitized == value;
++}
++
 +// A PrefService on an in-memory store. Not TestingPrefServiceSimple:
 +// components/prefs:test_support needs //base/test:test_support, which needs the
 +// test fonts that the Chromium release tarball davidium builds from does not
@@ -3511,7 +3510,7 @@ new file mode 100644
 +// its kind, as Chromium registers them.
 +scoped_refptr<PrefRegistrySimple> ProfileRegistry() {
 +  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
-+  for (const PersistedSetting& setting : GetPersistedSettings()) {
++  for (const PersistedSetting& setting : GetPersistedSettingsForTesting()) {
 +    switch (setting.kind) {
 +      case SettingKind::kBool:
 +        registry->RegisterBooleanPref(setting.name, false);
@@ -3560,7 +3559,7 @@ new file mode 100644
 +
 +TEST(PersistedSettingsListTest, IsSortedAndHasNoDuplicates) {
 +  std::vector<std::string_view> names;
-+  for (const PersistedSetting& setting : GetPersistedSettings()) {
++  for (const PersistedSetting& setting : GetPersistedSettingsForTesting()) {
 +    names.push_back(setting.name);
 +  }
 +  EXPECT_TRUE(std::is_sorted(names.begin(), names.end()));
@@ -3585,7 +3584,7 @@ new file mode 100644
 +      "form",      "password",   "credential",  "autofill", "payment",
 +      "cookie",    "storage",    "cache",       "visited", "recent",
 +      "tab_discard"};
-+  for (const PersistedSetting& setting : GetPersistedSettings()) {
++  for (const PersistedSetting& setting : GetPersistedSettingsForTesting()) {
 +    for (std::string_view part : forbidden_parts) {
 +      // session.restore_on_startup and session.startup_urls are the start-up
 +      // choice, not the session; they are checked on their own below.
@@ -3667,7 +3666,7 @@ new file mode 100644
 +  for (std::string_view name : never) {
 +    EXPECT_EQ(nullptr, FindPersistedSetting(name)) << name;
 +  }
-+  for (const PersistedSetting& setting : GetPersistedSettings()) {
++  for (const PersistedSetting& setting : GetPersistedSettingsForTesting()) {
 +    const std::string_view name = setting.name;
 +    EXPECT_NE(0u, name.find("davidium.")) << name;
 +    EXPECT_NE(0u, name.find("profile.")) << name;

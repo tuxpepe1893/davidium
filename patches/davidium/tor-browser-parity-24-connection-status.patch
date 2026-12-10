@@ -1,0 +1,2600 @@
+# Connection settings as in Tor Browser 16.0: an "Internet" row (from the local network state only, no request) and a "Tor network" row next to it, and "Your current bridges", one row per bridge with a "Connected" marker on the bridge Tor uses (the first hop of the last built circuit, from the existing control connection), copy and remove, and "Remove all". The home page and the settings page share one status mapping.
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -4266,6 +4266,129 @@
+       <message name="IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ERROR" desc="Error shown when the saved keys of onion sites cannot be listed or removed, because Tor did not answer.">
+         Tor did not answer. Try again once Tor is running.
+       </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_STATUS_HEADING" desc="Heading of the rows that say whether the computer has a network connection and whether the browser is connected to the Tor network. Wording from Tor Browser's tor-connection-internet-status-group of tor-browser.ftl (MPL-2.0).">
++        Connection status
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_STATUS_DESC" desc="Text under the heading of the connection status rows. The placeholder is the name of the browser. The Tor network is run by volunteers. Wording from Tor Browser's tor-connection-internet-status-group of tor-browser.ftl (MPL-2.0).">
++        <ph name="PRODUCT_NAME">$1<ex>davidium</ex></ph> routes your traffic over the Tor network, run by thousands of volunteers around the world.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_INTERNET_LABEL" desc="Name of the row that says whether the computer has a network connection, followed by its value (Online, Offline or Unknown status). The browser asks the operating system, and sends no request to find out. Wording from Tor Browser's tor-connection-internet-status-label of tor-browser.ftl (MPL-2.0).">
++        Internet:
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_INTERNET_ONLINE" desc="Value of the Internet row when the operating system says there is a network connection. Wording from Tor Browser's tor-connection-internet-status-online of tor-browser.ftl (MPL-2.0).">
++        Online
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_INTERNET_OFFLINE" desc="Value of the Internet row when the operating system says there is no network connection. Wording from Tor Browser's tor-connection-internet-status-offline of tor-browser.ftl (MPL-2.0).">
++        Offline
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_INTERNET_UNKNOWN" desc="Value of the Internet row when the operating system has not said whether there is a network connection. Wording from Tor Browser's tor-connection-internet-status-unknown of tor-browser.ftl (MPL-2.0).">
++        Unknown status
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_LABEL" desc="Name of the row that says whether the browser is connected to the Tor network, followed by its value. Wording from Tor Browser's tor-connection-network-status-label of tor-browser.ftl (MPL-2.0).">
++        Tor network:
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_CONNECTED" desc="Value of the Tor network row when the browser is connected to the Tor network. Wording from Tor Browser's tor-connection-network-status-connected of tor-browser.ftl (MPL-2.0).">
++        Connected
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_CONNECTING" desc="Value of the Tor network row while the browser is connecting to the Tor network.">
++        Connecting…
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_NOT_CONNECTED" desc="Value of the Tor network row when the browser is not connected to the Tor network. Wording from Tor Browser's tor-connection-network-status-not-connected of tor-browser.ftl (MPL-2.0).">
++        Not connected
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_BLOCKED" desc="Value of the Tor network row when the last attempt to connect to the Tor network failed, which can mean that Tor is blocked or watched where the user is. Wording from Tor Browser's tor-connection-network-status-blocked of tor-browser.ftl (MPL-2.0).">
++        Potentially blocked
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_FAILED" desc="Value of the Tor network row when Tor, the program that connects to the Tor network, could not be started or has stopped.">
++        Tor could not start
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_NETWORK_DIRECT" desc="Value of the Tor network row when the browser was started in direct mode, which does not use Tor at all.">
++        Not used: direct mode
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_YOUR_BRIDGES" desc="Heading of the list of the bridges that the browser uses. A bridge is a Tor relay that is not listed publicly. Wording from Tor Browser's tor-bridges-your-bridges of tor-browser.ftl (MPL-2.0).">
++        Your bridges
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_USER" desc="Says that the bridges in the list were added by the user. Wording from Tor Browser's tor-bridges-source-user of tor-browser.ftl (MPL-2.0).">
++        Added by you
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_BUILTIN" desc="Says that the bridge in the list is one of the bridges that come with the browser. Wording from Tor Browser's tor-bridges-source-built-in of tor-browser.ftl (MPL-2.0).">
++        Built-in
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_REQUESTED" desc="Says that the bridges in the list were requested from the Tor Project. Wording from Tor Browser's tor-bridges-source-requested of tor-browser.ftl (MPL-2.0).">
++        Requested from Tor
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_CONNECTED" desc="Marker on the bridge that the browser used for its most recent Tor circuit, which is the bridge it is connected through. Wording from Tor Browser's tor-bridges-status-connected of tor-browser.ftl (MPL-2.0).">
++        Connected
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_OPTIONS_ALL" desc="Tooltip and accessible name of the button that opens the menu for all the bridges. Wording from Tor Browser's tor-bridges-options-button of tor-browser.ftl (MPL-2.0).">
++        All bridges
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_OPTIONS_ONE" desc="Tooltip and accessible name of the button that opens the menu of one bridge. Wording from Tor Browser's tor-bridges-individual-bridge-options-button of tor-browser.ftl (MPL-2.0).">
++        Bridge options
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_TYPE_PREFIX" desc="Shown at the start of a bridge line. The placeholder is the type of the bridge, such as obfs4 or snowflake. Wording from Tor Browser's tor-bridges-type-prefix of tor-browser.ftl (MPL-2.0).">
++        <ph name="TYPE">$1<ex>obfs4</ex></ph> bridge:
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_TYPE_PREFIX_GENERIC" desc="Shown at the start of a bridge line when the bridge has no transport type. Wording from Tor Browser's tor-bridges-type-prefix-generic of tor-browser.ftl (MPL-2.0).">
++        Tor bridge:
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_OBFS4" desc="Description of the built-in bridge type obfs4. Wording from Tor Browser's tor-bridges-built-in-obfs4-description of tor-browser.ftl (MPL-2.0).">
++        Makes your Tor traffic look like random data. May not work in heavily censored regions.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_SNOWFLAKE" desc="Description of the built-in bridge type Snowflake. Wording from Tor Browser's tor-bridges-built-in-snowflake-description of tor-browser.ftl (MPL-2.0).">
++        Routes your connection through Snowflake proxies to make it look like you’re placing a video call, for example.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_MEEK" desc="Description of the built-in bridge type meek. Wording from Tor Browser's tor-bridges-built-in-meek-description of tor-browser.ftl (MPL-2.0).">
++        Connects you to the Tor network through a big cloud provider. May work in heavily censored regions, but is usually very slow.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_QR" desc="Menu item that shows the QR code of one bridge or of all bridges. Wording from Tor Browser's tor-bridges-menu-item-qr-address of tor-browser.ftl (MPL-2.0).">
++        Show QR code
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_COPY" desc="Menu item that copies the address of one bridge to the clipboard. Wording from Tor Browser's tor-bridges-menu-item-copy-address of tor-browser.ftl (MPL-2.0).">
++        Copy bridge address
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_COPY_ALL" desc="Menu item that copies the addresses of all bridges to the clipboard. Wording from Tor Browser's tor-bridges-menu-item-copy-all-bridge-addresses of tor-browser.ftl (MPL-2.0).">
++        Copy bridge addresses
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_REMOVE" desc="Menu item that removes one bridge. Wording from Tor Browser's tor-bridges-menu-item-remove-bridge of tor-browser.ftl (MPL-2.0).">
++        Remove bridge
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_REMOVE_ALL" desc="Menu item that removes all bridges and turns bridges off. Wording from Tor Browser's tor-bridges-menu-item-remove-all-bridges of tor-browser.ftl (MPL-2.0).">
++        Remove all bridges
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVED_ONE" desc="Announced to screen reader users when one of the bridges was removed. Wording from Tor Browser's tor-bridges-update-removed-one-bridge of tor-browser.ftl (MPL-2.0).">
++        One of your Tor bridges has been removed.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVED_ALL" desc="Announced to screen reader users when all bridges were removed. Wording from Tor Browser's tor-bridges-update-removed-all-bridges of tor-browser.ftl (MPL-2.0).">
++        All of your Tor bridges have been removed.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_FAILED" desc="Shown when a bridge could not be removed because the stored settings are not valid. The settings below say what is wrong.">
++        The bridge could not be removed. Fix the settings below first.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_TITLE" desc="Title of the question that asks whether to remove all bridges. Wording from Tor Browser's remove-all-bridges-warning-title of tor-browser.ftl (MPL-2.0).">
++        Remove all bridges?
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_DESC" desc="Text of the question that asks whether to remove all bridges. Wording from Tor Browser's remove-all-bridges-warning-description of tor-browser.ftl (MPL-2.0).">
++        If these bridges were received from torproject.org or added manually, this action cannot be undone
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_BUTTON" desc="Button of the question that asks whether to remove all bridges. It removes them. Wording from Tor Browser's remove-all-bridges-warning-remove-button of tor-browser.ftl (MPL-2.0).">
++        Remove
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_SHARE_HEADING" desc="Heading of the part that lets the user share their bridges. Shown for bridges that the user added or requested. Wording from Tor Browser's tor-bridges-share-heading of tor-browser.ftl (MPL-2.0).">
++        Help others connect
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_SHARE_DESC" desc="Text under the heading about sharing bridges. Wording from Tor Browser's tor-bridges-share-description of tor-browser.ftl (MPL-2.0).">
++        Share your bridges with trusted contacts.
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_COPY_ADDRESSES" desc="Button that copies the addresses of all bridges to the clipboard. Wording from Tor Browser's tor-bridges-copy-addresses-button of tor-browser.ftl (MPL-2.0).">
++        Copy addresses
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_QR_TITLE" desc="Title of the dialog that shows the QR code of a bridge address. Wording from Tor Browser's bridge-qr-dialog-title of tor-browser.ftl (MPL-2.0).">
++        Scan the QR code
++      </message>
++      <message name="IDS_SETTINGS_DAVIDIUM_BRIDGES_QR_FAILED" desc="Shown in the dialog of the QR code when the bridge address cannot be put into one.">
++        This bridge address cannot be shown as a QR code.
++      </message>
+     </if>
+ 
+     <!-- On-device AI Settings Page -->
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1073,6 +1073,7 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//chrome/browser/davidium:bridge_list",
+     "//chrome/browser/davidium:connection_assist",
+     "//chrome/browser/davidium:connection_assist_regions",
+     "//chrome/browser/davidium:crypto_address_matcher",
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -104,6 +104,21 @@ source_set("tor_circuit_table") {
+   public_deps = [ ":tor_control_parse" ]
+ }
+ 
++# The rules of "Your current bridges" in the Connection section of
++# chrome://settings/system: the bridge that Tor uses (the first hop of a built
++# circuit), the rows of the list, what removing a bridge stores, and the
++# Internet row. Plain C++ too.
++source_set("bridge_list") {
++  sources = [
++    "bridge_list.cc",
++    "bridge_list.h",
++  ]
++  public_deps = [
++    ":tor_connection_config",
++    ":tor_control_parse",
++  ]
++}
++
+ # The onion service client authorization keys that were not saved, kept in
+ # memory so that a new Tor process gets them again. Plain C++ too.
+ source_set("onion_auth_temporary_keys") {
+@@ -285,6 +300,7 @@ source_set("bookmark_favicon_store") {
+ test("davidium_unittests") {
+   sources = [
+     "bookmark_favicon_store_unittest.cc",
++    "bridge_list_unittest.cc",
+     "clipboard_exit_policy_unittest.cc",
+     "connection_assist_regions_unittest.cc",
+     "connection_assist_unittest.cc",
+@@ -313,6 +329,7 @@ test("davidium_unittests") {
+   ]
+   deps = [
+     ":bookmark_favicon_store",
++    ":bridge_list",
+     ":connection_assist",
+     ":connection_assist_regions",
+     ":crypto_address_matcher",
+diff --git a/chrome/browser/davidium/bridge_list.cc b/chrome/browser/davidium/bridge_list.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bridge_list.cc
+@@ -0,0 +1,212 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/bridge_list.h"
++
++#include <utility>
++
++namespace davidium {
++
++namespace {
++
++bool IsBlank(char c) {
++  return c == ' ' || c == '\t' || c == '\r';
++}
++
++std::string_view Trim(std::string_view text) {
++  while (!text.empty() && IsBlank(text.front())) {
++    text.remove_prefix(1);
++  }
++  while (!text.empty() && IsBlank(text.back())) {
++    text.remove_suffix(1);
++  }
++  return text;
++}
++
++// The lines of the stored bridge text, trimmed, without the empty ones. The
++// stored text is what ValidateBridgeLines() returns joined with "\n".
++std::vector<std::string> StoredLines(const BridgeSettings& stored) {
++  std::vector<std::string> lines;
++  std::string_view text = stored.custom_lines;
++  while (true) {
++    const size_t end = text.find('\n');
++    const std::string_view line =
++        Trim(end == std::string_view::npos ? text : text.substr(0, end));
++    if (!line.empty()) {
++      lines.emplace_back(line);
++    }
++    if (end == std::string_view::npos) {
++      break;
++    }
++    text.remove_prefix(end + 1);
++  }
++  return lines;
++}
++
++bool HasLines(const BridgeSettings& stored) {
++  return stored.enabled && (stored.source == kBridgeSourceCustom ||
++                            stored.source == kBridgeSourceRequested);
++}
++
++std::string JoinLines(const std::vector<std::string>& lines) {
++  std::string text;
++  for (const std::string& line : lines) {
++    if (!text.empty()) {
++      text += '\n';
++    }
++    text += line;
++  }
++  return text;
++}
++
++}  // namespace
++
++InternetStatus ComputeInternetStatus(bool link_known, bool link_up) {
++  if (!link_known) {
++    return InternetStatus::kUnknown;
++  }
++  return link_up ? InternetStatus::kOnline : InternetStatus::kOffline;
++}
++
++const char* InternetStatusName(InternetStatus status) {
++  switch (status) {
++    case InternetStatus::kUnknown:
++      return "unknown";
++    case InternetStatus::kOffline:
++      return "offline";
++    case InternetStatus::kOnline:
++      return "online";
++  }
++  return "unknown";
++}
++
++std::optional<BridgeLine> ConnectedBridgeForCircuit(
++    const std::vector<std::string>& nodes,
++    const std::vector<BridgeLine>& bridges) {
++  if (nodes.empty() || nodes[0].empty()) {
++    return std::nullopt;
++  }
++  for (const BridgeLine& bridge : bridges) {
++    if (!bridge.fingerprint.empty() && bridge.fingerprint == nodes[0]) {
++      return bridge;
++    }
++  }
++  return std::nullopt;
++}
++
++bool BridgeLineIsConnected(std::string_view line, const BridgeLine& connected) {
++  const std::optional<BridgeLine> parsed = ParseBridgeLine(line);
++  if (!parsed) {
++    return false;
++  }
++  if (!parsed->fingerprint.empty()) {
++    return parsed->fingerprint == connected.fingerprint;
++  }
++  return !parsed->address.empty() && parsed->address == connected.address;
++}
++
++std::vector<BridgeRow> BuildBridgeRows(
++    const BridgeSettings& stored,
++    const std::optional<BridgeLine>& connected) {
++  std::vector<BridgeRow> rows;
++  if (!stored.enabled) {
++    return rows;
++  }
++  if (stored.source == kBridgeSourceBuiltin) {
++    BridgeRow row;
++    row.kind = BridgeRowKind::kBuiltin;
++    row.value = stored.builtin_type;
++    row.transport = stored.builtin_type;
++    row.connected =
++        connected && DisplayBridgeType(connected->transport) ==
++                         stored.builtin_type;
++    rows.push_back(std::move(row));
++    return rows;
++  }
++  for (std::string& line : StoredLines(stored)) {
++    BridgeRow row;
++    row.kind = BridgeRowKind::kLine;
++    if (const std::optional<BridgeLine> parsed = ParseBridgeLine(line)) {
++      row.transport = DisplayBridgeType(parsed->transport);
++    }
++    row.connected = connected && BridgeLineIsConnected(line, *connected);
++    row.value = std::move(line);
++    rows.push_back(std::move(row));
++  }
++  return rows;
++}
++
++bool CanRemoveSingleBridge(const BridgeSettings& stored) {
++  return HasLines(stored);
++}
++
++BridgeSettings RemoveAllBridges() {
++  // A group that is not enabled is stored with its defaults.
++  BridgeSettings off;
++  off.enabled = false;
++  return off;
++}
++
++std::optional<BridgeSettings> RemoveBridgeLine(const BridgeSettings& stored,
++                                               std::string_view line) {
++  if (!HasLines(stored)) {
++    return std::nullopt;
++  }
++  const std::string_view wanted = Trim(line);
++  if (wanted.empty()) {
++    return std::nullopt;
++  }
++  std::vector<std::string> lines = StoredLines(stored);
++  size_t index = 0;
++  while (index < lines.size() && lines[index] != wanted) {
++    ++index;
++  }
++  if (index == lines.size()) {
++    return std::nullopt;
++  }
++  lines.erase(lines.begin() + index);
++  if (lines.empty()) {
++    return RemoveAllBridges();
++  }
++  BridgeSettings result = stored;
++  result.custom_lines = JoinLines(lines);
++  return result;
++}
++
++bool IsStoredBridgeLine(const BridgeSettings& stored, std::string_view line) {
++  if (!HasLines(stored)) {
++    return false;
++  }
++  const std::string_view wanted = Trim(line);
++  if (wanted.empty()) {
++    return false;
++  }
++  for (const std::string& candidate : StoredLines(stored)) {
++    if (candidate == wanted) {
++      return true;
++    }
++  }
++  return false;
++}
++
++std::optional<std::string> BridgeShareText(const BridgeSettings& stored,
++                                           std::string_view line,
++                                           bool for_qr) {
++  if (!HasLines(stored)) {
++    return std::nullopt;
++  }
++  if (!Trim(line).empty()) {
++    if (!IsStoredBridgeLine(stored, line)) {
++      return std::nullopt;
++    }
++    return std::string(Trim(line));
++  }
++  const std::vector<std::string> lines = StoredLines(stored);
++  if (lines.empty() || (for_qr && lines.size() > kMaxBridgesInQrCode)) {
++    return std::nullopt;
++  }
++  return JoinLines(lines);
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/bridge_list.h b/chrome/browser/davidium/bridge_list.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bridge_list.h
+@@ -0,0 +1,149 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_BRIDGE_LIST_H_
++#define CHROME_BROWSER_DAVIDIUM_BRIDGE_LIST_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "chrome/browser/davidium/tor_connection_config.h"
++#include "chrome/browser/davidium/tor_control_parse.h"
++
++// The rules behind "Your current bridges" and the "Internet" row of the
++// Connection section of chrome://settings/system: which bridge Tor uses now,
++// which rows the list has, what removing a bridge stores, and whether the
++// operating system says there is a network. Plain C++ (it uses the parsers of
++// tor_control_parse.h and the settings of tor_connection_config.h), so it can be
++// tested without building the browser.
++//
++// Tor Browser 16.0: browser/components/torpreferences/config/connection.mjs
++// (the settings `internetStatus`, `connectedBridgeId`, `torBridgesDisplay`) and
++// browser/components/torpreferences/widgets/tor-bridges-display.mjs (the rows,
++// the "Connected" marker, "Remove bridge", "Remove all bridges"), with
++// toolkit/components/tor-launcher/TorProvider.sys.mjs (currentBridge).
++
++namespace davidium {
++
++// ---- The Internet row --------------------------------------------------------
++
++// What the operating system says about the network link. Tor Browser
++// (TorConnect.sys.mjs, _updateInternetStatus()) reads nsINetworkLinkService:
++// `linkStatusKnown` and `isLinkUp`. It sends no request to find out, and
++// neither does davidium: the input is net::NetworkChangeNotifier, which is what
++// Connection Assist's offline stage reads too.
++enum class InternetStatus {
++  kUnknown,
++  kOffline,
++  kOnline,
++};
++
++// `link_known` is false while the operating system has not said (the connection
++// type is unknown); `link_up` is false when it says there is no connection.
++InternetStatus ComputeInternetStatus(bool link_known, bool link_up);
++
++// "unknown", "offline" or "online": what the page gets.
++const char* InternetStatusName(InternetStatus status);
++
++// ---- The bridge Tor uses ---------------------------------------------------------
++
++// The bridge that starts the circuit that was built last, if it is one of the
++// configured `bridges` (nodes[0] is its fingerprint, 40 upper-case hex digits).
++// This is TorProvider.sys.mjs, #maybeBridgeChanged(): it looks at the first hop
++// of a built circuit (circuits with one relay are skipped by the caller) and
++// takes the bridge with that fingerprint from `GETCONF Bridge`. nullopt when
++// the first relay is not a bridge: bridges are not used (any more).
++std::optional<BridgeLine> ConnectedBridgeForCircuit(
++    const std::vector<std::string>& nodes,
++    const std::vector<BridgeLine>& bridges);
++
++// True if `connected`, the bridge that Tor uses, is the bridge of `line`, a
++// bridge line of the settings. By fingerprint, as Tor Browser does (a row has
++// an ID only if its line has a fingerprint). davidium also matches a line that
++// has no fingerprint by its address: the control connection that found
++// `connected` already learned the fingerprint of such a bridge from Tor, by
++// address (TorControlPort.sys.mjs, getBridges(), tor-browser#42541), so the
++// address is what the two have in common.
++bool BridgeLineIsConnected(std::string_view line, const BridgeLine& connected);
++
++// ---- The rows ---------------------------------------------------------------
++
++enum class BridgeRowKind {
++  // A built-in type (obfs4, meek or snowflake): one row for the type, as Tor
++  // Browser's "built-in" card. `value` is the type.
++  kBuiltin,
++  // A bridge line, added by the user or requested from Tor: one row per line.
++  // `value` is the line.
++  kLine,
++};
++
++struct BridgeRow {
++  BridgeRowKind kind = BridgeRowKind::kLine;
++  std::string value;
++  // The transport that the row shows ("obfs4", "snowflake", "meek", another
++  // one as the line names it, or empty for a bridge without a transport, which
++  // Tor Browser calls a "Tor bridge").
++  std::string transport;
++  // This is the bridge that Tor uses now.
++  bool connected = false;
++};
++
++// The rows of "Your current bridges" for the stored bridge settings, in the
++// order of the lines. None if bridges are off. `connected` is the bridge that
++// Tor uses now, if any (see ConnectedBridgeForCircuit()). A built-in row is
++// connected when the transport of `connected` is the type of the row: davidium
++// reads the built-in lines in the process that starts Tor, so the control
++// connection tells the transport, not which built-in line it came from, and
++// Tor has only the lines of the one type that is stored.
++std::vector<BridgeRow> BuildBridgeRows(
++    const BridgeSettings& stored,
++    const std::optional<BridgeLine>& connected);
++
++// ---- Removing bridges ---------------------------------------------------------
++
++// Whether a row of the list can be removed one by one. Tor Browser offers
++// "Remove bridge" for bridges that were added by the user or requested, not for
++// the built-in ones, which only "Remove all bridges" removes.
++bool CanRemoveSingleBridge(const BridgeSettings& stored);
++
++// The bridge settings after the bridge line `line` is removed from the stored
++// ones, or nullopt if `line` is not one of the stored lines or the settings
++// cannot be edited one line at a time (bridges off, or a built-in type). The
++// first line that equals `line` goes (Tor Browser removes the first one,
++// `strings.indexOf(bridgeLine)`). When no line is left, bridges are off, with
++// the defaults of a group that is not enabled (what NormalizeConnectionSettings
++// does to it): Tor Browser changes the source to Invalid, which turns bridges
++// off too. The result still has to pass NormalizeConnectionSettings().
++std::optional<BridgeSettings> RemoveBridgeLine(const BridgeSettings& stored,
++                                               std::string_view line);
++
++// The bridge settings after "Remove all bridges": bridges off, with the
++// defaults of a group that is not enabled.
++BridgeSettings RemoveAllBridges();
++
++// True if `line` is one of the stored lines of a stored source that has lines
++// (custom or requested). What "Copy" and "Show QR code" check, so that they
++// only handle a line that the list showed.
++bool IsStoredBridgeLine(const BridgeSettings& stored, std::string_view line);
++
++// Tor Browser does not make a QR code of more than this many bridge lines
++// together (tor-bridges-display.mjs, `_canQRBridges`): it would hold too much
++// to scan.
++inline constexpr size_t kMaxBridgesInQrCode = 3;
++
++// The text that "Copy" and "Show QR code" work on. With a `line`, that line,
++// if it is one of the stored ones. With an empty `line`, all the stored lines,
++// one per line, for the menu of all bridges (Tor Browser's "Copy bridge
++// addresses" and "Show QR code"); for a QR code (`for_qr`) only when there are
++// at most kMaxBridgesInQrCode of them. nullopt for anything else, and when
++// bridges are off or built in (the list shows no line to copy then).
++std::optional<std::string> BridgeShareText(const BridgeSettings& stored,
++                                           std::string_view line,
++                                           bool for_qr);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_BRIDGE_LIST_H_
+diff --git a/chrome/browser/davidium/bridge_list_unittest.cc b/chrome/browser/davidium/bridge_list_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bridge_list_unittest.cc
+@@ -0,0 +1,344 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/bridge_list.h"
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "chrome/browser/davidium/tor_connection_config.h"
++#include "chrome/browser/davidium/tor_control_parse.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++const char kFingerprintA[] = "0123456789ABCDEF0123456789ABCDEF01234567";
++const char kFingerprintB[] = "FEDCBA9876543210FEDCBA9876543210FEDCBA98";
++const char kFingerprintC[] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
++
++const char kObfs4A[] =
++    "obfs4 192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567 "
++    "cert=abc iat-mode=0";
++const char kObfs4B[] =
++    "obfs4 192.0.2.2:9001 FEDCBA9876543210FEDCBA9876543210FEDCBA98 "
++    "cert=def iat-mode=0";
++const char kPlainNoFingerprint[] = "192.0.2.3:443";
++
++BridgeLine Bridge(const std::string& transport,
++                  const std::string& address,
++                  const std::string& fingerprint) {
++  BridgeLine bridge;
++  bridge.transport = transport;
++  bridge.address = address;
++  bridge.fingerprint = fingerprint;
++  return bridge;
++}
++
++BridgeSettings Custom(const std::string& lines) {
++  BridgeSettings settings;
++  settings.enabled = true;
++  settings.source = kBridgeSourceCustom;
++  settings.custom_lines = lines;
++  return settings;
++}
++
++BridgeSettings Builtin(const std::string& type) {
++  BridgeSettings settings;
++  settings.enabled = true;
++  settings.source = kBridgeSourceBuiltin;
++  settings.builtin_type = type;
++  return settings;
++}
++
++}  // namespace
++
++TEST(BridgeListTest, InternetStatusFollowsTheLinkState) {
++  // nsINetworkLinkService: linkStatusKnown and isLinkUp.
++  EXPECT_EQ(InternetStatus::kUnknown, ComputeInternetStatus(false, true));
++  EXPECT_EQ(InternetStatus::kUnknown, ComputeInternetStatus(false, false));
++  EXPECT_EQ(InternetStatus::kOnline, ComputeInternetStatus(true, true));
++  EXPECT_EQ(InternetStatus::kOffline, ComputeInternetStatus(true, false));
++  EXPECT_STREQ("unknown", InternetStatusName(InternetStatus::kUnknown));
++  EXPECT_STREQ("offline", InternetStatusName(InternetStatus::kOffline));
++  EXPECT_STREQ("online", InternetStatusName(InternetStatus::kOnline));
++}
++
++TEST(BridgeListTest, FirstHopThatIsAConfiguredBridgeIsConnected) {
++  const std::vector<BridgeLine> bridges = {
++      Bridge("obfs4", "192.0.2.1:443", kFingerprintA),
++      Bridge("obfs4", "192.0.2.2:9001", kFingerprintB)};
++  std::optional<BridgeLine> found =
++      ConnectedBridgeForCircuit({kFingerprintB, kFingerprintC}, bridges);
++  ASSERT_TRUE(found);
++  EXPECT_EQ(kFingerprintB, found->fingerprint);
++  EXPECT_EQ("192.0.2.2:9001", found->address);
++}
++
++TEST(BridgeListTest, FirstHopThatIsNotABridgeIsNoBridge) {
++  const std::vector<BridgeLine> bridges = {
++      Bridge("obfs4", "192.0.2.1:443", kFingerprintA)};
++  // A guard that is not a configured bridge, a later hop that is, an empty
++  // path and no bridges at all.
++  EXPECT_FALSE(
++      ConnectedBridgeForCircuit({kFingerprintC, kFingerprintA}, bridges));
++  EXPECT_FALSE(ConnectedBridgeForCircuit({}, bridges));
++  EXPECT_FALSE(ConnectedBridgeForCircuit({kFingerprintA}, {}));
++}
++
++TEST(BridgeListTest, BridgeWithoutFingerprintIsNeverTheFirstHop) {
++  // A configured bridge whose fingerprint Tor did not tell has nothing to
++  // match a circuit with.
++  const std::vector<BridgeLine> bridges = {
++      Bridge("obfs4", "192.0.2.1:443", "")};
++  EXPECT_FALSE(ConnectedBridgeForCircuit({"", kFingerprintC}, bridges));
++}
++
++TEST(BridgeListTest, LineMatchesByFingerprint) {
++  const BridgeLine connected = Bridge("obfs4", "192.0.2.1:443", kFingerprintA);
++  EXPECT_TRUE(BridgeLineIsConnected(kObfs4A, connected));
++  EXPECT_FALSE(BridgeLineIsConnected(kObfs4B, connected));
++  // The fingerprint decides, also when the address is the same.
++  EXPECT_FALSE(BridgeLineIsConnected(
++      "obfs4 192.0.2.1:443 FEDCBA9876543210FEDCBA9876543210FEDCBA98 cert=x",
++      connected));
++  // Lower case in the line is the same fingerprint.
++  EXPECT_TRUE(BridgeLineIsConnected(
++      "obfs4 198.51.100.7:1 0123456789abcdef0123456789abcdef01234567 cert=x",
++      connected));
++}
++
++TEST(BridgeListTest, LineWithoutFingerprintMatchesByAddress) {
++  const BridgeLine connected = Bridge("vanilla", "192.0.2.3:443", kFingerprintC);
++  EXPECT_TRUE(BridgeLineIsConnected(kPlainNoFingerprint, connected));
++  EXPECT_FALSE(BridgeLineIsConnected("192.0.2.4:443", connected));
++}
++
++TEST(BridgeListTest, LineThatCannotBeReadIsNeverConnected) {
++  const BridgeLine connected = Bridge("obfs4", "192.0.2.1:443", kFingerprintA);
++  EXPECT_FALSE(BridgeLineIsConnected("", connected));
++  EXPECT_FALSE(BridgeLineIsConnected("not a bridge", connected));
++}
++
++TEST(BridgeListTest, NoRowsWhenBridgesAreOff) {
++  BridgeSettings off = Custom(kObfs4A);
++  off.enabled = false;
++  EXPECT_TRUE(BuildBridgeRows(off, std::nullopt).empty());
++  EXPECT_TRUE(BuildBridgeRows(BridgeSettings(), std::nullopt).empty());
++}
++
++TEST(BridgeListTest, BuiltinIsOneRowForTheType) {
++  const std::vector<BridgeRow> rows =
++      BuildBridgeRows(Builtin(kBridgeTypeSnowflake), std::nullopt);
++  ASSERT_EQ(1u, rows.size());
++  EXPECT_EQ(BridgeRowKind::kBuiltin, rows[0].kind);
++  EXPECT_EQ("snowflake", rows[0].value);
++  EXPECT_EQ("snowflake", rows[0].transport);
++  EXPECT_FALSE(rows[0].connected);
++}
++
++TEST(BridgeListTest, BuiltinRowIsConnectedWhenTheTransportIsTheType) {
++  EXPECT_TRUE(BuildBridgeRows(Builtin(kBridgeTypeObfs4),
++                              Bridge("obfs4", "192.0.2.1:443", kFingerprintA))[0]
++                  .connected);
++  // lyrebird's meek is named meek_lite in the torrc; the row says meek.
++  EXPECT_TRUE(BuildBridgeRows(Builtin(kBridgeTypeMeek),
++                              Bridge("meek_lite", "192.0.2.5:80", kFingerprintC))[0]
++                  .connected);
++  EXPECT_FALSE(BuildBridgeRows(Builtin(kBridgeTypeSnowflake),
++                               Bridge("obfs4", "192.0.2.1:443", kFingerprintA))[0]
++                   .connected);
++}
++
++TEST(BridgeListTest, CustomIsOneRowPerLine) {
++  const std::string lines = std::string(kObfs4A) + "\n" + kObfs4B + "\n" +
++                            kPlainNoFingerprint;
++  const std::vector<BridgeRow> rows = BuildBridgeRows(
++      Custom(lines), Bridge("obfs4", "192.0.2.2:9001", kFingerprintB));
++  ASSERT_EQ(3u, rows.size());
++  EXPECT_EQ(BridgeRowKind::kLine, rows[0].kind);
++  EXPECT_EQ(kObfs4A, rows[0].value);
++  EXPECT_EQ("obfs4", rows[0].transport);
++  EXPECT_FALSE(rows[0].connected);
++  EXPECT_EQ(kObfs4B, rows[1].value);
++  EXPECT_TRUE(rows[1].connected);
++  // A bridge without a transport has no type to name.
++  EXPECT_EQ(kPlainNoFingerprint, rows[2].value);
++  EXPECT_EQ("", rows[2].transport);
++  EXPECT_FALSE(rows[2].connected);
++}
++
++TEST(BridgeListTest, RequestedBridgesAreRowsToo) {
++  BridgeSettings requested = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  requested.source = kBridgeSourceRequested;
++  EXPECT_EQ(2u, BuildBridgeRows(requested, std::nullopt).size());
++}
++
++TEST(BridgeListTest, OnlyOneRowIsConnected) {
++  const std::string lines = std::string(kObfs4A) + "\n" + kObfs4B;
++  const std::vector<BridgeRow> rows = BuildBridgeRows(
++      Custom(lines), Bridge("obfs4", "192.0.2.1:443", kFingerprintA));
++  ASSERT_EQ(2u, rows.size());
++  EXPECT_TRUE(rows[0].connected);
++  EXPECT_FALSE(rows[1].connected);
++}
++
++TEST(BridgeListTest, BlankLinesAreNotRows) {
++  const std::vector<BridgeRow> rows = BuildBridgeRows(
++      Custom(std::string("\n  \r\n") + kObfs4A + "\r\n\n"), std::nullopt);
++  ASSERT_EQ(1u, rows.size());
++  EXPECT_EQ(kObfs4A, rows[0].value);
++}
++
++TEST(BridgeListTest, SingleBridgesCanBeRemovedForLinesOnly) {
++  EXPECT_TRUE(CanRemoveSingleBridge(Custom(kObfs4A)));
++  BridgeSettings requested = Custom(kObfs4A);
++  requested.source = kBridgeSourceRequested;
++  EXPECT_TRUE(CanRemoveSingleBridge(requested));
++  EXPECT_FALSE(CanRemoveSingleBridge(Builtin(kBridgeTypeObfs4)));
++  BridgeSettings off = Custom(kObfs4A);
++  off.enabled = false;
++  EXPECT_FALSE(CanRemoveSingleBridge(off));
++}
++
++TEST(BridgeListTest, RemoveBridgeLineDropsOnlyThatLine) {
++  const std::string lines = std::string(kObfs4A) + "\n" + kObfs4B + "\n" +
++                            kPlainNoFingerprint;
++  const std::optional<BridgeSettings> result =
++      RemoveBridgeLine(Custom(lines), kObfs4B);
++  ASSERT_TRUE(result);
++  EXPECT_TRUE(result->enabled);
++  EXPECT_EQ(kBridgeSourceCustom, result->source);
++  EXPECT_EQ(std::string(kObfs4A) + "\n" + kPlainNoFingerprint,
++            result->custom_lines);
++}
++
++TEST(BridgeListTest, RemoveBridgeLineKeepsTheSourceOfRequestedBridges) {
++  BridgeSettings requested = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  requested.source = kBridgeSourceRequested;
++  const std::optional<BridgeSettings> result =
++      RemoveBridgeLine(requested, kObfs4A);
++  ASSERT_TRUE(result);
++  EXPECT_EQ(kBridgeSourceRequested, result->source);
++  EXPECT_EQ(kObfs4B, result->custom_lines);
++}
++
++TEST(BridgeListTest, RemoveBridgeLineRemovesOnlyTheFirstOfEqualLines) {
++  const std::string lines = std::string(kObfs4A) + "\n" + kObfs4A;
++  const std::optional<BridgeSettings> result =
++      RemoveBridgeLine(Custom(lines), kObfs4A);
++  ASSERT_TRUE(result);
++  EXPECT_EQ(kObfs4A, result->custom_lines);
++}
++
++TEST(BridgeListTest, RemovingTheLastBridgeTurnsBridgesOff) {
++  const std::optional<BridgeSettings> result =
++      RemoveBridgeLine(Custom(kObfs4A), kObfs4A);
++  ASSERT_TRUE(result);
++  EXPECT_FALSE(result->enabled);
++  EXPECT_EQ("", result->custom_lines);
++  EXPECT_EQ(kBridgeSourceBuiltin, result->source);
++}
++
++TEST(BridgeListTest, RemoveBridgeLineRefusesWhatIsNotThere) {
++  const BridgeSettings stored = Custom(kObfs4A);
++  EXPECT_FALSE(RemoveBridgeLine(stored, kObfs4B));
++  EXPECT_FALSE(RemoveBridgeLine(stored, ""));
++  EXPECT_FALSE(RemoveBridgeLine(stored, "   "));
++  // Part of a line is not a line.
++  EXPECT_FALSE(RemoveBridgeLine(stored, "obfs4 192.0.2.1:443"));
++  EXPECT_FALSE(RemoveBridgeLine(Builtin(kBridgeTypeObfs4), kObfs4A));
++  BridgeSettings off = Custom(kObfs4A);
++  off.enabled = false;
++  EXPECT_FALSE(RemoveBridgeLine(off, kObfs4A));
++}
++
++TEST(BridgeListTest, RemoveBridgeLineIgnoresSpacesAroundTheLine) {
++  const std::optional<BridgeSettings> result = RemoveBridgeLine(
++      Custom(std::string(kObfs4A) + "\n" + kObfs4B),
++      std::string("  ") + kObfs4A + "\r");
++  ASSERT_TRUE(result);
++  EXPECT_EQ(kObfs4B, result->custom_lines);
++}
++
++TEST(BridgeListTest, RemovedSettingsStillPassTheNormalChecks) {
++  // What the handler does next: the removal goes through the same validation as
++  // the text area.
++  TorConnectionSettings settings;
++  settings.bridges = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  const std::optional<BridgeSettings> removed =
++      RemoveBridgeLine(settings.bridges, kObfs4A);
++  ASSERT_TRUE(removed);
++  settings.bridges = *removed;
++  EXPECT_TRUE(NormalizeConnectionSettings(&settings).ok());
++  EXPECT_EQ(kObfs4B, settings.bridges.custom_lines);
++
++  TorConnectionSettings none;
++  none.bridges = RemoveAllBridges();
++  EXPECT_TRUE(NormalizeConnectionSettings(&none).ok());
++  EXPECT_FALSE(none.bridges.enabled);
++}
++
++TEST(BridgeListTest, RemoveAllTurnsBridgesOff) {
++  const BridgeSettings off = RemoveAllBridges();
++  EXPECT_FALSE(off.enabled);
++  EXPECT_EQ("", off.custom_lines);
++  EXPECT_TRUE(BuildBridgeRows(off, std::nullopt).empty());
++}
++
++TEST(BridgeListTest, OnlyStoredLinesCanBeCopiedOrShownAsQr) {
++  const BridgeSettings stored = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  EXPECT_TRUE(IsStoredBridgeLine(stored, kObfs4A));
++  EXPECT_TRUE(IsStoredBridgeLine(stored, kObfs4B));
++  EXPECT_FALSE(IsStoredBridgeLine(stored, "obfs4 198.51.100.1:1 cert=x"));
++  EXPECT_FALSE(IsStoredBridgeLine(stored, ""));
++  EXPECT_FALSE(IsStoredBridgeLine(Builtin(kBridgeTypeObfs4), kObfs4A));
++  BridgeSettings off = stored;
++  off.enabled = false;
++  EXPECT_FALSE(IsStoredBridgeLine(off, kObfs4A));
++}
++
++TEST(BridgeListTest, ShareTextOfOneLineIsThatStoredLine) {
++  const BridgeSettings stored = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  EXPECT_EQ(std::string(kObfs4B), BridgeShareText(stored, kObfs4B, false));
++  EXPECT_EQ(std::string(kObfs4B), BridgeShareText(stored, kObfs4B, true));
++  // Only a line that is stored.
++  EXPECT_FALSE(BridgeShareText(stored, "obfs4 198.51.100.1:1 cert=x", false));
++}
++
++TEST(BridgeListTest, ShareTextOfAllBridgesIsAllLines) {
++  const BridgeSettings stored = Custom(std::string(kObfs4A) + "\n" + kObfs4B);
++  EXPECT_EQ(std::string(kObfs4A) + "\n" + kObfs4B,
++            BridgeShareText(stored, "", false));
++  EXPECT_EQ(std::string(kObfs4A) + "\n" + kObfs4B,
++            BridgeShareText(stored, "", true));
++}
++
++TEST(BridgeListTest, QrCodeOfAllBridgesOnlyForAFewLines) {
++  std::string lines;
++  for (int i = 1; i <= 4; ++i) {
++    lines += "192.0.2." + std::to_string(i) + ":443\n";
++  }
++  const BridgeSettings four = Custom(lines);
++  EXPECT_TRUE(BridgeShareText(four, "", false));
++  EXPECT_FALSE(BridgeShareText(four, "", true));
++  // Three is the most (tor-bridges-display.mjs, _canQRBridges).
++  const BridgeSettings three =
++      Custom("192.0.2.1:443\n192.0.2.2:443\n192.0.2.3:443");
++  EXPECT_TRUE(BridgeShareText(three, "", true));
++  EXPECT_EQ(3u, kMaxBridgesInQrCode);
++}
++
++TEST(BridgeListTest, NothingToShareForBuiltinOrOffBridges) {
++  EXPECT_FALSE(BridgeShareText(Builtin(kBridgeTypeObfs4), "", false));
++  EXPECT_FALSE(BridgeShareText(Builtin(kBridgeTypeObfs4), kObfs4A, false));
++  BridgeSettings off = Custom(kObfs4A);
++  off.enabled = false;
++  EXPECT_FALSE(BridgeShareText(off, "", false));
++  EXPECT_FALSE(BridgeShareText(Custom(""), "", false));
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/tor_circuits.cc b/chrome/browser/davidium/tor_circuits.cc
+--- a/chrome/browser/davidium/tor_circuits.cc
++++ b/chrome/browser/davidium/tor_circuits.cc
+@@ -14,6 +14,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/threading/platform_thread.h"
+ #include "base/time/time.h"
++#include "chrome/browser/davidium/bridge_list.h"
+ #include "chrome/browser/davidium/davidium.h"
+ #include "net/socket/davidium_socks_auth.h"
+ #include "url/gurl.h"
+@@ -34,6 +35,8 @@ constexpr size_t kMaxPostedStreams = 4096;
+ 
+ using MatchCallback = base::RepeatingCallback<
+     void(std::string, std::string, std::vector<TorRelayInfo>)>;
++// The bridge that Tor uses now (nullopt: none), see bridge_list.h.
++using BridgeCallback = base::RepeatingCallback<void(std::optional<BridgeLine>)>;
+ 
+ // The control connection and what it learns. All of it runs on the thread of
+ // TorCircuitTracker::listener_runner_.
+@@ -42,11 +45,13 @@ class Listener {
+   Listener(const TorControlEndpoint& endpoint,
+            std::shared_ptr<std::atomic<bool>> stop,
+            scoped_refptr<base::SequencedTaskRunner> reply_runner,
+-           MatchCallback on_match)
++           MatchCallback on_match,
++           BridgeCallback on_bridge)
+       : endpoint_(endpoint),
+         stop_(std::move(stop)),
+         reply_runner_(std::move(reply_runner)),
+-        on_match_(std::move(on_match)) {}
++        on_match_(std::move(on_match)),
++        on_bridge_(std::move(on_bridge)) {}
+ 
+   void Run() {
+     while (!Stopped()) {
+@@ -69,6 +74,8 @@ class Listener {
+     bridges_.reset();
+     posted_.clear();
+     pending_events_.clear();
++    // Whatever the old process used is not known to be in use any more.
++    SetCurrentBridge(std::nullopt);
+   }
+ 
+   void RunSession() {
+@@ -140,11 +147,39 @@ class Listener {
+       circuits_.clear();
+       circuit_relays_.clear();
+     }
++    UpdateCurrentBridge(circuit);
+     const std::string id = circuit.id;
+     circuits_[id] = std::move(circuit);
+     circuit_relays_.erase(id);
+   }
+ 
++  // Tor Browser: TorProvider.sys.mjs, #maybeBridgeChanged(). The first relay of
++  // a circuit that was built is a bridge if it is one of the configured ones;
++  // if it is not, bridges are not used (any more). This is the control data
++  // that is already there for the circuit display: no other connection, no
++  // network request.
++  void UpdateCurrentBridge(const TorCircuit& circuit) {
++    if (!bridges_) {
++      bridges_.emplace();
++      LoadBridges();
++    }
++    SetCurrentBridge(ConnectedBridgeForCircuit(circuit.nodes, *bridges_));
++  }
++
++  void SetCurrentBridge(std::optional<BridgeLine> bridge) {
++    const bool same =
++        bridge.has_value() == current_bridge_.has_value() &&
++        (!bridge || (bridge->fingerprint == current_bridge_->fingerprint &&
++                     bridge->address == current_bridge_->address &&
++                     bridge->transport == current_bridge_->transport));
++    if (same) {
++      return;
++    }
++    current_bridge_ = bridge;
++    reply_runner_->PostTask(FROM_HERE,
++                            base::BindOnce(on_bridge_, std::move(bridge)));
++  }
++
+   void FetchCircuits() {
+     std::optional<ControlReply> reply = connection_->Execute(
+         "GETINFO circuit-status", &pending_events_, kCommandTimeout);
+@@ -313,6 +348,7 @@ class Listener {
+   const std::shared_ptr<std::atomic<bool>> stop_;
+   const scoped_refptr<base::SequencedTaskRunner> reply_runner_;
+   const MatchCallback on_match_;
++  const BridgeCallback on_bridge_;
+ 
+   std::unique_ptr<TorControlConnection> connection_;
+   // Events that arrived while a command waited for its answer.
+@@ -324,14 +360,17 @@ class Listener {
+   std::optional<std::vector<BridgeLine>> bridges_;
+   // The circuit last reported for each pair of SOCKS credentials.
+   std::map<std::pair<std::string, std::string>, std::string> posted_;
++  // The bridge last reported, which is what the user interface has.
++  std::optional<BridgeLine> current_bridge_;
+ };
+ 
+ void RunListener(TorControlEndpoint endpoint,
+                  std::shared_ptr<std::atomic<bool>> stop,
+                  scoped_refptr<base::SequencedTaskRunner> reply_runner,
+-                 MatchCallback on_match) {
++                 MatchCallback on_match,
++                 BridgeCallback on_bridge) {
+   Listener(endpoint, std::move(stop), std::move(reply_runner),
+-           std::move(on_match))
++           std::move(on_match), std::move(on_bridge))
+       .Run();
+ }
+ 
+@@ -366,11 +405,14 @@ void TorCircuitTracker::Start(const TorControlEndpoint& endpoint) {
+   MatchCallback on_match = base::BindRepeating(
+       &TorCircuitTracker::OnStreamCircuit, weak_factory_.GetWeakPtr(),
+       generation);
++  BridgeCallback on_bridge = base::BindRepeating(
++      &TorCircuitTracker::OnCurrentBridge, weak_factory_.GetWeakPtr(),
++      generation);
+   listener_runner_->PostTask(
+       FROM_HERE,
+       base::BindOnce(&RunListener, endpoint, stop_,
+                      base::SequencedTaskRunner::GetCurrentDefault(),
+-                     std::move(on_match)));
++                     std::move(on_match), std::move(on_bridge)));
+ }
+ 
+ void TorCircuitTracker::Stop() {
+@@ -382,9 +424,18 @@ void TorCircuitTracker::Stop() {
+   // Results that are already on their way belong to the old connection.
+   ++generation_;
+   table_.Clear();
++  current_bridge_.reset();
+   changed_callbacks_.Notify();
+ }
+ 
++void TorCircuitTracker::OnCurrentBridge(int generation,
++                                        std::optional<BridgeLine> bridge) {
++  if (generation != generation_) {
++    return;
++  }
++  current_bridge_ = std::move(bridge);
++}
++
+ void TorCircuitTracker::OnStreamCircuit(int generation,
+                                         std::string username,
+                                         std::string password,
+diff --git a/chrome/browser/davidium/tor_circuits.h b/chrome/browser/davidium/tor_circuits.h
+--- a/chrome/browser/davidium/tor_circuits.h
++++ b/chrome/browser/davidium/tor_circuits.h
+@@ -79,6 +79,17 @@ class TorCircuitTracker {
+   base::CallbackListSubscription AddChangedCallback(
+       base::RepeatingClosure callback);
+ 
++  // The bridge that Tor uses now, for "Your current bridges" in the Connection
++  // section of chrome://settings/system: the first relay of the circuit that
++  // was built last, when it is one of the configured bridges (Tor Browser:
++  // TorProvider.currentBridge, see bridge_list.h). Nullopt when Tor uses no
++  // bridge, has built no circuit yet, or is not running. It comes from the
++  // same control connection as the circuit display; nothing else is asked of
++  // Tor and nothing reaches the network.
++  const std::optional<BridgeLine>& current_bridge() const {
++    return current_bridge_;
++  }
++
+   // The SOCKS user name Tor sees for `url`: "<first-party site>:0" (see
+   // net/socket/davidium_socks_auth.h), or empty if `url` has none.
+   static std::string UsernameForUrl(const GURL& url);
+@@ -103,6 +114,9 @@ class TorCircuitTracker {
+                        std::string username,
+                        std::string password,
+                        std::vector<TorRelayInfo> relays);
++  void OnCurrentBridge(int generation, std::optional<BridgeLine> bridge);
++
++  std::optional<BridgeLine> current_bridge_;
+ 
+   TorCircuitTable table_;
+   base::RepeatingClosureList changed_callbacks_;
+diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
+--- a/chrome/browser/resources/settings/system_page/system_page.css
++++ b/chrome/browser/resources/settings/system_page/system_page.css
+@@ -99,3 +99,34 @@
+ .davidium-log-message {
+   overflow-wrap: anywhere;
+ }
++
++/* The status rows of the Connection settings: the name, then its value. */
++.davidium-status-name {
++  font-weight: 500;
++  margin-inline-end: 4px;
++}
++
++/* "Your bridges": a long bridge line wraps, and the bridge in use has a
++ * marker next to its name. */
++.davidium-bridge-text {
++  overflow-wrap: anywhere;
++}
++
++.davidium-bridge-connected {
++  background: var(--cr-card-background-color);
++  border: 1px solid var(--cr-secondary-text-color);
++  border-radius: 8px;
++  font-size: 12px;
++  margin-inline-start: 8px;
++  padding: 1px 8px;
++}
++
++/* The QR code of a bridge: the canvas is drawn at its own size and scaled down
++ * to the dialog, with sharp squares. */
++.davidium-qr {
++  display: block;
++  height: auto;
++  image-rendering: pixelated;
++  margin: 0 auto;
++  max-width: 100%;
++}
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -106,6 +106,40 @@ export function getHtml(this: SettingsSystemPageElement) {
+       ` : ''}
+     </div>
+   </div>
++  ${this.davidiumState_ ? html`
++  <!-- The status rows of Tor Browser's Connection settings (connection.mjs,
++       tor-connection-status): "Internet" and "Tor network". Both read what the
++       browser already knows; neither sends a request. -->
++  <div class="cr-row" id="davidiumConnectionStatus" role="group"
++      aria-labelledby="davidiumConnectionStatusHeading">
++    <div class="flex cr-row-text">
++      <div id="davidiumConnectionStatusHeading">
++        $i18n{davidiumStatusHeading}
++      </div>
++      <div class="secondary">$i18n{davidiumStatusDesc}</div>
++    </div>
++  </div>
++  <div class="cr-row davidium-sub-row" id="davidiumInternetStatus"
++      data-status="${this.davidiumState_.internet}">
++    <div class="flex cr-row-text">
++      <span class="davidium-status-name">$i18n{davidiumInternetLabel}</span>
++      <span id="davidiumInternetValue">${this.davidiumInternetText_()}</span>
++    </div>
++  </div>
++  <div class="cr-row davidium-sub-row" id="davidiumNetworkStatus"
++      data-status="${this.davidiumState_.torNetwork}">
++    <div class="flex cr-row-text">
++      <span class="davidium-status-name">$i18n{davidiumNetworkLabel}</span>
++      <span id="davidiumNetworkValue">${this.davidiumNetworkText_()}</span>
++    </div>
++    ${this.davidiumNetworkConnectShown_() ? html`
++      <cr-button id="davidiumStatusConnect" class="action-button"
++          @click="${this.onDavidiumConnectClick_}">
++        $i18n{davidiumConnectButton}
++      </cr-button>
++    ` : ''}
++  </div>
++  ` : ''}
+   <!-- "Always connect automatically": Tor Browser's quickstart. A Local State
+        preference, like the switch of New Identity. -->
+   <settings-toggle-button id="davidiumQuickstart"
+@@ -145,6 +179,114 @@ export function getHtml(this: SettingsSystemPageElement) {
+         @change="${this.onDavidiumBridgesEnabledChange_}">
+     </cr-toggle>
+   </div>
++  ${this.davidiumBridgeUpdate_ ? html`
++    <div class="cr-row davidium-sub-row">
++      <div class="flex cr-row-text secondary" id="davidiumBridgesUpdate"
++          role="status">
++        ${this.davidiumBridgeUpdate_}
++      </div>
++    </div>
++  ` : ''}
++  ${this.davidiumBridgeRows_().length ? html`
++    <!-- "Your bridges" (Tor Browser's tor-bridges-display.mjs): the bridges
++         that are stored, one row per bridge line or one for the built-in
++         type, with a marker on the one that Tor uses now. -->
++    <div class="cr-row davidium-sub-row" id="davidiumCurrentBridges"
++        role="group" aria-labelledby="davidiumYourBridges">
++      <div class="flex cr-row-text">
++        <div id="davidiumYourBridges">$i18n{davidiumBridgesYourBridges}</div>
++        <div class="secondary" id="davidiumBridgesSource">
++          ${this.davidiumBridgeSourceText_()}
++        </div>
++        ${this.davidiumBridgeRemoveFailed_ ? html`
++          <div class="secondary davidium-error" id="davidiumBridgeRemoveFailed"
++              role="alert">
++            $i18n{davidiumBridgesRemoveFailed}
++          </div>
++        ` : ''}
++      </div>
++      <cr-icon-button class="icon-more-vert" id="davidiumAllBridgesButton"
++          title="$i18n{davidiumBridgesOptionsAll}"
++          aria-label="$i18n{davidiumBridgesOptionsAll}"
++          ?disabled="${this.davidiumConnectionDisabled_()}"
++          @click="${this.onDavidiumAllBridgesMenuClick_}">
++      </cr-icon-button>
++    </div>
++    ${this.davidiumBridgeRows_().map(row => html`
++      <div class="cr-row davidium-sub-row davidium-bridge-row"
++          data-connected="${row.connected}">
++        <div class="flex cr-row-text">
++          <div>
++            ${this.davidiumBridgeRowTitle_(row)}
++            ${row.connected ? html`
++              <span class="davidium-bridge-connected">
++                $i18n{davidiumBridgesConnected}</span>
++            ` : ''}
++          </div>
++          <div class="secondary davidium-bridge-text davidium-selectable">
++            ${this.davidiumBridgeRowText_(row)}
++          </div>
++        </div>
++        ${row.kind === 'line' ? html`
++          <cr-icon-button class="icon-more-vert davidium-bridge-menu-button"
++              data-line="${row.value}"
++              title="$i18n{davidiumBridgesOptionsOne}"
++              aria-label="$i18n{davidiumBridgesOptionsOne}"
++              ?disabled="${this.davidiumConnectionDisabled_()}"
++              @click="${this.onDavidiumBridgeMenuClick_}">
++          </cr-icon-button>
++        ` : ''}
++      </div>
++    `)}
++    ${this.davidiumBridgesCanShare_() ? html`
++      <div class="cr-row davidium-sub-row" id="davidiumBridgesShare">
++        <div class="flex cr-row-text">
++          <div>$i18n{davidiumBridgesShareHeading}</div>
++          <div class="secondary">$i18n{davidiumBridgesShareDesc}</div>
++        </div>
++        <cr-button id="davidiumBridgesCopyAll"
++            @click="${this.onDavidiumBridgesCopyAllClick_}">
++          $i18n{davidiumBridgesCopyAddresses}
++        </cr-button>
++        <cr-button id="davidiumBridgesQrAll"
++            ?disabled="${!this.davidiumBridgesCanQrAll_()}"
++            @click="${this.onDavidiumBridgesQrAllClick_}">
++          $i18n{davidiumBridgesMenuQr}
++        </cr-button>
++      </div>
++    ` : ''}
++    <cr-action-menu id="davidiumAllBridgesMenu" role-description="$i18n{menu}">
++      ${this.davidiumBridgesCanShare_() ? html`
++        <button class="dropdown-item" id="davidiumAllBridgesQr"
++            ?disabled="${!this.davidiumBridgesCanQrAll_()}"
++            @click="${this.onDavidiumBridgesQrAllClick_}">
++          $i18n{davidiumBridgesMenuQr}
++        </button>
++        <button class="dropdown-item" id="davidiumAllBridgesCopy"
++            @click="${this.onDavidiumBridgesCopyAllClick_}">
++          $i18n{davidiumBridgesMenuCopyAll}
++        </button>
++      ` : ''}
++      <button class="dropdown-item" id="davidiumAllBridgesRemove"
++          @click="${this.onDavidiumBridgesRemoveAllClick_}">
++        $i18n{davidiumBridgesMenuRemoveAll}
++      </button>
++    </cr-action-menu>
++    <cr-action-menu id="davidiumBridgeMenu" role-description="$i18n{menu}">
++      <button class="dropdown-item" id="davidiumBridgeQr"
++          @click="${this.onDavidiumBridgeQrClick_}">
++        $i18n{davidiumBridgesMenuQr}
++      </button>
++      <button class="dropdown-item" id="davidiumBridgeCopy"
++          @click="${this.onDavidiumBridgeCopyClick_}">
++        $i18n{davidiumBridgesMenuCopy}
++      </button>
++      <button class="dropdown-item" id="davidiumBridgeRemove"
++          @click="${this.onDavidiumBridgeRemoveClick_}">
++        $i18n{davidiumBridgesMenuRemove}
++      </button>
++    </cr-action-menu>
++  ` : ''}
+   ${this.davidiumConnection_.bridges.enabled ? html`
+     <div class="cr-row davidium-sub-row">
+       <select id="davidiumBridgeSource" class="md-select"
+@@ -470,6 +612,45 @@ export function getHtml(this: SettingsSystemPageElement) {
+         @close="${this.onRelaunchDialogClose}">
+     </relaunch-confirmation-dialog>
+   ` : ''}
++  <!-- The QR code of a bridge (Tor Browser's bridgeQrDialog.xhtml): the browser
++       makes the modules, this only draws them. -->
++  <cr-dialog id="davidiumBridgeQrDialog" close-text="$i18n{close}"
++      @close="${this.onDavidiumBridgeQrDialogClose_}">
++    <div slot="title">$i18n{davidiumBridgesQrTitle}</div>
++    <div slot="body">
++      ${this.davidiumBridgeQrFailed_ ? html`
++        <div class="secondary davidium-error" id="davidiumBridgeQrFailed"
++            role="alert">
++          $i18n{davidiumBridgesQrFailed}
++        </div>
++      ` : html`
++        <canvas id="davidiumBridgeQrCanvas" class="davidium-qr"
++            role="img" aria-label="$i18n{davidiumBridgesQrTitle}"></canvas>
++      `}
++    </div>
++    <div slot="button-container">
++      <cr-button class="cancel-button" id="davidiumBridgeQrClose"
++          @click="${this.onDavidiumBridgeQrCloseClick_}">
++        $i18n{close}
++      </cr-button>
++    </div>
++  </cr-dialog>
++  <!-- "Remove all bridges" asks first (Tor Browser: remove-all-bridges-warning,
++       a prompt with Remove and Cancel). -->
++  <cr-dialog id="davidiumRemoveAllBridgesDialog" close-text="$i18n{close}">
++    <div slot="title">$i18n{davidiumBridgesRemoveAllTitle}</div>
++    <div slot="body">$i18n{davidiumBridgesRemoveAllDesc}</div>
++    <div slot="button-container">
++      <cr-button class="cancel-button" id="davidiumRemoveAllBridgesCancel"
++          @click="${this.onDavidiumRemoveAllBridgesCancelClick_}">
++        $i18n{cancel}
++      </cr-button>
++      <cr-button class="action-button" id="davidiumRemoveAllBridgesConfirm"
++          @click="${this.onDavidiumRemoveAllBridgesConfirmClick_}">
++        $i18n{davidiumBridgesRemoveAllButton}
++      </cr-button>
++    </div>
++  </cr-dialog>
+   <!-- The Tor log (Tor Browser's torLogDialog.xhtml and torLogDialog.js): the
+        time of each message and "[<type>] <message>". The copy button copies
+        the log that the browser holds. -->
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -12,6 +12,7 @@
+  * connects through, firewall ports) are the ones of Tor Browser.
+  */
+ 
++import 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
+ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
+ import 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
+ import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+@@ -27,6 +28,7 @@ import '../settings_page/settings_section.js';
+ import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+ // </if>
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
++import type {CrActionMenuElement} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
+ import type {CrDialogElement} from 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+@@ -43,7 +45,7 @@ import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
+ 
+ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
+-import type {DavidiumAssistRegion, DavidiumAssistRegions, DavidiumAssistStage, DavidiumAssistStartResult, DavidiumAssistState, DavidiumConnection, DavidiumConnectionResult, DavidiumMoatError, DavidiumOnionKeys, DavidiumState, DavidiumTorLogEntry} from './system_page_browser_proxy.js';
++import type {DavidiumAssistRegion, DavidiumAssistRegions, DavidiumAssistStage, DavidiumAssistStartResult, DavidiumAssistState, DavidiumBridgeQr, DavidiumBridgeRow, DavidiumConnection, DavidiumConnectionResult, DavidiumMoatError, DavidiumOnionKeys, DavidiumState, DavidiumTorLogEntry} from './system_page_browser_proxy.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
+ type DavidiumMoatPhase =
+@@ -64,6 +66,8 @@ const DAVIDIUM_TOR_LOG_COPIED_MS = 1200;
+ // How long the notice about the request outside Tor stays without a working OK
+ // button, in milliseconds.
+ const DAVIDIUM_ASSIST_NOTICE_DELAY_MS = 600;
++// How long "One of your Tor bridges has been removed" stays on the page.
++const DAVIDIUM_BRIDGE_UPDATE_MS = 8000;
+ 
+ // The stages that have a page in the Connection Assist dialog. 'Bootstrapped'
+ // only has one right after an attempt made Tor connect.
+@@ -131,6 +135,9 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       davidiumAssistDone_: {type: String},
+       davidiumTorLog_: {type: Array},
+       davidiumTorLogCopied_: {type: Boolean},
++      davidiumBridgeUpdate_: {type: String},
++      davidiumBridgeRemoveFailed_: {type: Boolean},
++      davidiumBridgeQrFailed_: {type: Boolean},
+ 
+       hardwareAccelerationModeEnabledPref_: {type: Object},
+       // <if expr="is_win">
+@@ -204,6 +211,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   // that takes its place and allow the request outside Tor unread.
+   protected accessor davidiumAssistNoticeReady_: boolean = false;
+   private davidiumAssistNoticeTimer_: number|null = null;
++  private davidiumBridgeUpdateTimer_: number|null = null;
+   protected accessor davidiumAssistBusy_: boolean = false;
+   // The name of a loadTimeData string that says why "Try a Bridge" did not
+   // start an attempt, or ''.
+@@ -220,6 +228,16 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+   protected accessor davidiumTorLogCopied_: boolean = false;
+   private davidiumTorLogCopiedTimer_: number|null = null;
+ 
++  // "Your bridges": what was said after the last removal (for screen readers,
++  // Tor Browser's tor-bridges-update-* messages), whether the last removal was
++  // refused, the bridge line that the open row menu is for, and the QR code
++  // that the dialog draws.
++  protected accessor davidiumBridgeUpdate_: string = '';
++  protected accessor davidiumBridgeRemoveFailed_: boolean = false;
++  protected accessor davidiumBridgeQrFailed_: boolean = false;
++  private davidiumBridgeMenuLine_: string = '';
++  private davidiumBridgeQr_: DavidiumBridgeQr|null = null;
++
+   private accessor hardwareAccelerationModeEnabledPref_:
+       chrome.settingsPrivate.PrefObject<boolean>|undefined;
+   // <if expr="is_win">
+@@ -279,6 +297,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+       window.clearInterval(this.davidiumRefreshTimer_);
+       this.davidiumRefreshTimer_ = null;
+     }
++    this.clearDavidiumBridgeUpdate_();
+   }
+ 
+   private async refreshDavidiumState_() {
+@@ -1367,6 +1386,273 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     this.refreshDavidiumState_();
+   }
+ 
++  // ---- The status rows and the current bridges -------------------------------
++  // Tor Browser: browser/components/torpreferences/config/connection.mjs (the
++  // settings internetStatus, torStatus and torBridgesDisplay),
++  // widgets/tor-connection-status.mjs and widgets/tor-bridges-display.mjs.
++  // What the rows say comes from the browser's own state (davidiumState_): the
++  // page never asks the network anything.
++
++  protected davidiumInternetText_(): string {
++    switch (this.davidiumState_?.internet) {
++      case 'online':
++        return loadTimeData.getString('davidiumInternetOnline');
++      case 'offline':
++        return loadTimeData.getString('davidiumInternetOffline');
++      default:
++        return loadTimeData.getString('davidiumInternetUnknown');
++    }
++  }
++
++  protected davidiumNetworkText_(): string {
++    switch (this.davidiumState_?.torNetwork) {
++      case 'connected':
++        return loadTimeData.getString('davidiumNetworkConnected');
++      case 'connecting':
++        return loadTimeData.getString('davidiumNetworkConnecting');
++      case 'potentially-blocked':
++        return loadTimeData.getString('davidiumNetworkBlocked');
++      case 'failed':
++        return loadTimeData.getString('davidiumNetworkFailed');
++      case 'direct':
++        return loadTimeData.getString('davidiumNetworkDirect');
++      default:
++        return loadTimeData.getString('davidiumNetworkNotConnected');
++    }
++  }
++
++  // Tor Browser's row has a Connect button when Tor is not connected or may
++  // be blocked. Here Tor's network is off until the click (the same condition
++  // as the button of the Tor row above), and nowhere else.
++  protected davidiumNetworkConnectShown_(): boolean {
++    return !!this.davidiumState_?.waitingForConnect &&
++        this.davidiumState_.torState === 'running';
++  }
++
++  protected davidiumBridgeRows_(): DavidiumBridgeRow[] {
++    return this.davidiumState_?.bridgeRows ?? [];
++  }
++
++  protected davidiumBridgeSourceText_(): string {
++    switch (this.davidiumState_?.bridgeSource) {
++      case 'builtin':
++        return loadTimeData.getString('davidiumBridgesSourceBuiltin');
++      case 'requested':
++        return loadTimeData.getString('davidiumBridgesSourceRequested');
++      default:
++        return loadTimeData.getString('davidiumBridgesSourceUser');
++    }
++  }
++
++  protected davidiumBridgeRowTitle_(row: DavidiumBridgeRow): string {
++    if (row.kind === 'builtin') {
++      // Proper names of the transports, as Tor Browser writes them.
++      return row.value === 'snowflake' ? 'Snowflake' : row.value;
++    }
++    return row.transport ?
++        loadTimeData.getString('davidiumBridgesTypePrefix')
++            .replace('{type}', row.transport) :
++        loadTimeData.getString('davidiumBridgesTypePrefixGeneric');
++  }
++
++  protected davidiumBridgeRowText_(row: DavidiumBridgeRow): string {
++    if (row.kind !== 'builtin') {
++      return row.value;
++    }
++    switch (row.value) {
++      case 'obfs4':
++        return loadTimeData.getString('davidiumBridgesBuiltinObfs4');
++      case 'snowflake':
++        return loadTimeData.getString('davidiumBridgesBuiltinSnowflake');
++      case 'meek':
++        return loadTimeData.getString('davidiumBridgesBuiltinMeek');
++      default:
++        return '';
++    }
++  }
++
++  // The bridges of the list can be copied and shared when they are lines (the
++  // user's or requested ones), not the built-in type.
++  protected davidiumBridgesCanShare_(): boolean {
++    return !!this.davidiumState_?.bridgeRowsRemovable;
++  }
++
++  // Tor Browser makes one QR code of up to three bridge lines.
++  protected davidiumBridgesCanQrAll_(): boolean {
++    const count = this.davidiumBridgeRows_().length;
++    return count > 0 && count <= 3;
++  }
++
++  private davidiumAllBridgesMenu_(): CrActionMenuElement|null {
++    return this.shadowRoot.querySelector<CrActionMenuElement>(
++        '#davidiumAllBridgesMenu');
++  }
++
++  private davidiumBridgeMenu_(): CrActionMenuElement|null {
++    return this.shadowRoot.querySelector<CrActionMenuElement>(
++        '#davidiumBridgeMenu');
++  }
++
++  protected onDavidiumAllBridgesMenuClick_(e: Event) {
++    this.davidiumAllBridgesMenu_()?.showAt(e.currentTarget as HTMLElement);
++  }
++
++  protected onDavidiumBridgeMenuClick_(e: Event) {
++    const button = e.currentTarget as HTMLElement;
++    this.davidiumBridgeMenuLine_ = button.dataset['line'] ?? '';
++    this.davidiumBridgeMenu_()?.showAt(button);
++  }
++
++  // The browser puts the stored line on the clipboard; an empty line means all
++  // the stored lines.
++  protected async onDavidiumBridgeCopyClick_() {
++    this.davidiumBridgeMenu_()?.close();
++    await SystemPageBrowserProxyImpl.getInstance().copyDavidiumBridge(
++        this.davidiumBridgeMenuLine_);
++  }
++
++  protected async onDavidiumBridgesCopyAllClick_() {
++    this.davidiumAllBridgesMenu_()?.close();
++    await SystemPageBrowserProxyImpl.getInstance().copyDavidiumBridge('');
++  }
++
++  protected onDavidiumBridgeQrClick_() {
++    this.davidiumBridgeMenu_()?.close();
++    this.showDavidiumBridgeQr_(this.davidiumBridgeMenuLine_);
++  }
++
++  protected onDavidiumBridgesQrAllClick_() {
++    this.davidiumAllBridgesMenu_()?.close();
++    this.showDavidiumBridgeQr_('');
++  }
++
++  private davidiumBridgeQrDialog_(): CrDialogElement|null {
++    return this.shadowRoot.querySelector<CrDialogElement>(
++        '#davidiumBridgeQrDialog');
++  }
++
++  private async showDavidiumBridgeQr_(line: string) {
++    const qr = await SystemPageBrowserProxyImpl.getInstance()
++                   .getDavidiumBridgeQr(line);
++    const valid = qr.ok && !!qr.size && !!qr.modules &&
++        qr.modules.length === qr.size * qr.size;
++    this.davidiumBridgeQr_ = valid ? qr : null;
++    this.davidiumBridgeQrFailed_ = !valid;
++    this.davidiumBridgeQrDialog_()?.showModal();
++    await this.updateComplete;
++    this.drawDavidiumBridgeQr_();
++  }
++
++  // Draws the modules the browser made, black on white with the quiet zone of
++  // four modules that a QR code needs, whatever the theme is.
++  private drawDavidiumBridgeQr_() {
++    const qr = this.davidiumBridgeQr_;
++    const canvas = this.shadowRoot.querySelector<HTMLCanvasElement>(
++        '#davidiumBridgeQrCanvas');
++    const context = canvas?.getContext('2d');
++    if (!qr || !qr.size || !qr.modules || !canvas || !context) {
++      return;
++    }
++    const quiet = 4;
++    const scale = 6;
++    const side = (qr.size + 2 * quiet) * scale;
++    canvas.width = side;
++    canvas.height = side;
++    context.fillStyle = '#ffffff';
++    context.fillRect(0, 0, side, side);
++    context.fillStyle = '#000000';
++    for (let y = 0; y < qr.size; y++) {
++      for (let x = 0; x < qr.size; x++) {
++        if (qr.modules[y * qr.size + x] === '1') {
++          context.fillRect(
++              (x + quiet) * scale, (y + quiet) * scale, scale, scale);
++        }
++      }
++    }
++  }
++
++  protected onDavidiumBridgeQrDialogClose_() {
++    // The code is forgotten with the dialog.
++    this.davidiumBridgeQr_ = null;
++    this.davidiumBridgeQrFailed_ = false;
++  }
++
++  protected onDavidiumBridgeQrCloseClick_() {
++    this.davidiumBridgeQrDialog_()?.close();
++  }
++
++  private davidiumRemoveAllBridgesDialog_(): CrDialogElement|null {
++    return this.shadowRoot.querySelector<CrDialogElement>(
++        '#davidiumRemoveAllBridgesDialog');
++  }
++
++  protected async onDavidiumBridgeRemoveClick_() {
++    this.davidiumBridgeMenu_()?.close();
++    await this.removeDavidiumBridge_(this.davidiumBridgeMenuLine_);
++  }
++
++  // "Remove all bridges" asks first, as Tor Browser's prompt does.
++  protected onDavidiumBridgesRemoveAllClick_() {
++    this.davidiumAllBridgesMenu_()?.close();
++    this.davidiumRemoveAllBridgesDialog_()?.showModal();
++  }
++
++  protected onDavidiumRemoveAllBridgesCancelClick_() {
++    this.davidiumRemoveAllBridgesDialog_()?.close();
++  }
++
++  protected async onDavidiumRemoveAllBridgesConfirmClick_() {
++    this.davidiumRemoveAllBridgesDialog_()?.close();
++    await this.removeDavidiumBridge_('');
++  }
++
++  // Removes one stored bridge line, or all bridges when `line` is empty. The
++  // browser checks the new settings the way it checks the text area's (and
++  // refuses what is not valid), stores them and restarts Tor, as Tor Browser's
++  // changeSettings() does. The bridge rows of the draft below the list (the
++  // text area) are replaced by what is stored now, as after Connection Assist,
++  // so bridge text that was typed and not applied is dropped; the proxy and
++  // firewall rows that were changed and not applied stay (see
++  // reloadDavidiumConnection_()). The controls are off while the call runs, so
++  // that "Apply" cannot overlap with it.
++  private async removeDavidiumBridge_(line: string) {
++    if (this.davidiumConnectionBusy_) {
++      return;
++    }
++    this.davidiumBridgeRemoveFailed_ = false;
++    this.clearDavidiumBridgeUpdate_();
++    this.davidiumConnectionBusy_ = true;
++    let result: DavidiumConnectionResult;
++    try {
++      result =
++          await SystemPageBrowserProxyImpl.getInstance().removeDavidiumBridge(
++              line);
++    } finally {
++      this.davidiumConnectionBusy_ = false;
++    }
++    if (!result.ok || !result.settings) {
++      this.davidiumBridgeRemoveFailed_ = true;
++      return;
++    }
++    this.davidiumBridgeUpdate_ = loadTimeData.getString(
++        line ? 'davidiumBridgesRemovedOne' : 'davidiumBridgesRemovedAll');
++    // The "removed" text stays for a few seconds only.
++    this.davidiumBridgeUpdateTimer_ = window.setTimeout(() => {
++      this.davidiumBridgeUpdateTimer_ = null;
++      this.davidiumBridgeUpdate_ = '';
++    }, DAVIDIUM_BRIDGE_UPDATE_MS);
++    this.reloadDavidiumConnection_();
++    this.refreshDavidiumState_();
++  }
++
++  private clearDavidiumBridgeUpdate_() {
++    if (this.davidiumBridgeUpdateTimer_ !== null) {
++      window.clearTimeout(this.davidiumBridgeUpdateTimer_);
++      this.davidiumBridgeUpdateTimer_ = null;
++    }
++    this.davidiumBridgeUpdate_ = '';
++  }
++
+   // ---- The Tor log dialog -------------------------------------------------
+ 
+   private davidiumTorLogDialog_(): CrDialogElement|null {
+diff --git a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+--- a/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
++++ b/chrome/browser/resources/settings/system_page/system_page_browser_proxy.ts
+@@ -30,6 +30,49 @@ export interface DavidiumState {
+    * Start stage), and Tor has not connected.
+    */
+   waitingForConnect: boolean;
++  /**
++   * What the operating system says about the network, without any request
++   * (Tor Browser's "Internet" row): 'online', 'offline' or 'unknown'.
++   */
++  internet: 'online'|'offline'|'unknown';
++  /**
++   * The "Tor network" row: what the home page's status line says, as one of
++   * Tor Browser's three values or 'connecting', 'failed' and 'direct'.
++   */
++  torNetwork: DavidiumTorNetwork;
++  /**
++   * "Your current bridges": the stored bridges, one row per bridge line, or
++   * one row for a built-in type. Empty when bridges are off.
++   */
++  bridgeRows: DavidiumBridgeRow[];
++  /** The stored source of the bridges: 'builtin', 'custom' or 'requested'. */
++  bridgeSource: 'builtin'|'custom'|'requested';
++  /** Whether the rows can be removed one at a time (not the built-in one). */
++  bridgeRowsRemovable: boolean;
++}
++
++export type DavidiumTorNetwork =
++    'connected'|'connecting'|'not-connected'|'potentially-blocked'|'failed'|
++    'direct';
++
++/** One row of "Your current bridges". */
++export interface DavidiumBridgeRow {
++  /** 'builtin' (value is the type) or 'line' (value is the bridge line). */
++  kind: 'builtin'|'line';
++  value: string;
++  /** The transport ("obfs4", "snowflake", ...), empty for a plain bridge. */
++  transport: string;
++  /** This is the bridge that Tor uses now. */
++  connected: boolean;
++}
++
++/** The QR code of a bridge line, as modules drawn by the page. */
++export interface DavidiumBridgeQr {
++  ok: boolean;
++  /** Modules per side. */
++  size?: number;
++  /** size * size characters, row by row: '1' is a dark module. */
++  modules?: string;
+ }
+ 
+ /**
+@@ -272,6 +315,19 @@ export interface SystemPageBrowserProxy {
+   setDavidiumConnection(settings: DavidiumConnectionSettings):
+       Promise<DavidiumConnectionResult>;
+ 
++  /**
++   * "Remove bridge" (the stored bridge line `line`) and, with an empty line,
++   * "Remove all bridges". Goes through the same checks and the same restart as
++   * setDavidiumConnection(), with the stored proxy and firewall settings.
++   */
++  removeDavidiumBridge(line: string): Promise<DavidiumConnectionResult>;
++
++  /** Copies a stored bridge line to the clipboard (done by the browser). */
++  copyDavidiumBridge(line: string): Promise<boolean>;
++
++  /** The QR code of a stored bridge line. */
++  getDavidiumBridgeQr(line: string): Promise<DavidiumBridgeQr>;
++
+   /** The keys for onion sites that were saved, asked from Tor. */
+   getDavidiumOnionKeys(): Promise<DavidiumOnionKeys>;
+ 
+@@ -366,6 +422,19 @@ export class SystemPageBrowserProxyImpl implements SystemPageBrowserProxy {
+         'davidiumSetConnection', settings);
+   }
+ 
++  removeDavidiumBridge(line: string) {
++    return sendWithPromise<DavidiumConnectionResult>(
++        'davidiumRemoveBridge', line);
++  }
++
++  copyDavidiumBridge(line: string) {
++    return sendWithPromise<boolean>('davidiumCopyBridge', line);
++  }
++
++  getDavidiumBridgeQr(line: string) {
++    return sendWithPromise<DavidiumBridgeQr>('davidiumGetBridgeQr', line);
++  }
++
+   getDavidiumOnionKeys() {
+     return sendWithPromise<DavidiumOnionKeys>('davidiumGetOnionKeys');
+   }
+diff --git a/chrome/browser/ui/webui/davidium_home/BUILD.gn b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+--- a/chrome/browser/ui/webui/davidium_home/BUILD.gn
++++ b/chrome/browser/ui/webui/davidium_home/BUILD.gn
+@@ -18,6 +18,20 @@ source_set("davidium_home_status") {
+   ]
+ }
+ 
++# The input of ComputeHomeStatus() from TorService and Connection Assist: one
++# function for the home page and for the "Tor network" row of the settings.
++source_set("davidium_home_input") {
++  sources = [
++    "davidium_home_input.cc",
++    "davidium_home_input.h",
++  ]
++  public_deps = [ ":davidium_home_status" ]
++  deps = [
++    "//base",
++    "//chrome/browser:core",
++  ]
++}
++
+ # The words for those phases and for Tor's failure reasons, in the language of
+ # the browser (davidium_home_strings.grdp). Used by the home page and by the
+ # Connection section of the settings.
+@@ -58,6 +72,7 @@ source_set("davidium_home") {
+   deps = [
+     ":davidium_bootstrap_strings",
+     ":davidium_home_assets",
++    ":davidium_home_input",
+     ":davidium_home_status",
+     "//base",
+     "//chrome/app:branded_strings",
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_handler.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_connect.h"  // nogncheck
+ #include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_input.h"
+ #include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -31,41 +32,6 @@ namespace davidium {
+ 
+ namespace {
+ 
+-HomeTorRunState ToRunState(TorService::State state) {
+-  switch (state) {
+-    case TorService::State::kStopped:
+-      return HomeTorRunState::kStopped;
+-    case TorService::State::kStarting:
+-      return HomeTorRunState::kStarting;
+-    case TorService::State::kRunning:
+-      return HomeTorRunState::kRunning;
+-    case TorService::State::kFailed:
+-      return HomeTorRunState::kFailed;
+-  }
+-  return HomeTorRunState::kStopped;
+-}
+-
+-// Connection Assist's stage as the home page sees it
+-// (connection_assist.h, AssistStage). The page only says that Tor could not
+-// connect and links to the settings; it never starts anything.
+-HomeAssistStage ToHomeAssistStage(AssistStage stage) {
+-  switch (stage) {
+-    case AssistStage::kStart:
+-    case AssistStage::kBootstrapped:
+-      return HomeAssistStage::kNone;
+-    case AssistStage::kOffline:
+-      return HomeAssistStage::kOffline;
+-    case AssistStage::kChooseRegion:
+-    case AssistStage::kRegionNotFound:
+-    case AssistStage::kConfirmRegion:
+-    case AssistStage::kFinalError:
+-      return HomeAssistStage::kCouldNotConnect;
+-    case AssistStage::kBootstrapping:
+-      return HomeAssistStage::kAttempt;
+-  }
+-  return HomeAssistStage::kNone;
+-}
+-
+ // "<line> (<what Tor is doing>)", or only the line when that is not known.
+ std::u16string WithPhase(std::u16string line, BootstrapPhase phase) {
+   const std::u16string words = BootstrapPhaseText(phase);
+@@ -152,29 +118,10 @@ void DavidiumHomeHandler::OnTorStatus(TorService::Status status) {
+   if (!IsJavascriptAllowed()) {
+     return;
+   }
+-  HomeStatusInput input;
+-  input.direct_mode = IsDirectMode(*base::CommandLine::ForCurrentProcess());
+-  input.state = ToRunState(status.state);
+-  // One source for "connected": the page asks to load the original address
+-  // when it hears it, and HandleRedirectToOriginal() needs TorService to agree.
+-  input.bootstrap_percent = AgreedBootstrapPercent(status.bootstrap_percent,
+-                                                   status.bootstrap.done);
+-  if (!input.direct_mode) {
+-    // Nothing of Connection Assist exists in direct mode: it is not even made.
+-    // Asking for it here also makes it follow Tor from the first page on.
+-    const ConnectionAssistController::Status assist =
+-        ConnectionAssistController::Get().GetStatus();
+-    input.assist = ToHomeAssistStage(assist.stage);
+-    input.phase = ParseBootstrapPhase(assist.bootstrap.tag);
+-    input.waiting_for_connect = assist.bootstrap.waiting_for_connect;
+-    input.potentially_blocked = assist.bootstrap.potentially_blocked;
+-    // Tor's network is on again after a failure, and the new attempt has not
+-    // failed (yet): "Try Again" was clicked. Not the Docker image, whose Tor
+-    // keeps trying after a failure (the failure is still there).
+-    input.retrying = !assist.bootstrap.waiting_for_connect &&
+-                     !assist.bootstrap.failed &&
+-                     assist.bootstrap.potentially_blocked;
+-  }
++  // Shared with the "Tor network" row of chrome://settings/system, so that the
++  // two always agree.
++  const HomeStatusInput input = BuildHomeStatusInput(
++      IsDirectMode(*base::CommandLine::ForCurrentProcess()), status);
+   const HomeStatus home = ComputeHomeStatus(input);
+   base::DictValue result;
+   result.Set("kind", HomeStatusKindName(home.kind));
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_input.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_input.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_input.cc
+@@ -0,0 +1,78 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_input.h"
++
++#include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
++
++namespace davidium {
++
++namespace {
++
++HomeTorRunState ToRunState(TorService::State state) {
++  switch (state) {
++    case TorService::State::kStopped:
++      return HomeTorRunState::kStopped;
++    case TorService::State::kStarting:
++      return HomeTorRunState::kStarting;
++    case TorService::State::kRunning:
++      return HomeTorRunState::kRunning;
++    case TorService::State::kFailed:
++      return HomeTorRunState::kFailed;
++  }
++  return HomeTorRunState::kStopped;
++}
++
++// Connection Assist's stage as the home page sees it
++// (connection_assist.h, AssistStage). The page only says that Tor could not
++// connect and links to the settings; it never starts anything.
++HomeAssistStage ToHomeAssistStage(AssistStage stage) {
++  switch (stage) {
++    case AssistStage::kStart:
++    case AssistStage::kBootstrapped:
++      return HomeAssistStage::kNone;
++    case AssistStage::kOffline:
++      return HomeAssistStage::kOffline;
++    case AssistStage::kChooseRegion:
++    case AssistStage::kRegionNotFound:
++    case AssistStage::kConfirmRegion:
++    case AssistStage::kFinalError:
++      return HomeAssistStage::kCouldNotConnect;
++    case AssistStage::kBootstrapping:
++      return HomeAssistStage::kAttempt;
++  }
++  return HomeAssistStage::kNone;
++}
++
++}  // namespace
++
++HomeStatusInput BuildHomeStatusInput(bool direct_mode,
++                                     const TorService::Status& status) {
++  HomeStatusInput input;
++  input.direct_mode = direct_mode;
++  input.state = ToRunState(status.state);
++  // One source for "connected": the page asks to load the original address
++  // when it hears it, and HandleRedirectToOriginal() needs TorService to agree.
++  input.bootstrap_percent = AgreedBootstrapPercent(status.bootstrap_percent,
++                                                   status.bootstrap.done);
++  if (!direct_mode) {
++    // Nothing of Connection Assist exists in direct mode: it is not even made.
++    // Asking for it here also makes it follow Tor from the first page on.
++    const ConnectionAssistController::Status assist =
++        ConnectionAssistController::Get().GetStatus();
++    input.assist = ToHomeAssistStage(assist.stage);
++    input.phase = ParseBootstrapPhase(assist.bootstrap.tag);
++    input.waiting_for_connect = assist.bootstrap.waiting_for_connect;
++    input.potentially_blocked = assist.bootstrap.potentially_blocked;
++    // Tor's network is on again after a failure, and the new attempt has not
++    // failed (yet): "Try Again" was clicked. Not the Docker image, whose Tor
++    // keeps trying after a failure (the failure is still there).
++    input.retrying = !assist.bootstrap.waiting_for_connect &&
++                     !assist.bootstrap.failed &&
++                     assist.bootstrap.potentially_blocked;
++  }
++  return input;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_input.h b/chrome/browser/ui/webui/davidium_home/davidium_home_input.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_input.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_INPUT_H_
++#define CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_INPUT_H_
++
++#include "chrome/browser/davidium/tor_service.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++
++namespace davidium {
++
++// Builds the input of ComputeHomeStatus() from what the browser knows: the
++// answer of TorService::QueryStatus() and, in Tor mode, the state of
++// ConnectionAssistController. The one place that does it: the home page's
++// status line (davidium_home_handler.cc) and the "Tor network" row of the
++// Connection section of chrome://settings/system (system_handler.cc) both call
++// it, so the two cannot drift apart.
++//
++// Reads only local state: nothing here sends a request. In direct mode Tor and
++// Connection Assist are not asked at all.
++HomeStatusInput BuildHomeStatusInput(bool direct_mode,
++                                     const TorService::Status& status);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_INPUT_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.cc
+@@ -101,4 +101,47 @@ const char* HomeStatusKindName(HomeStatusKind kind) {
+   return "connecting";
+ }
+ 
++TorNetworkRow ComputeTorNetworkRow(const HomeStatus& status) {
++  switch (status.kind) {
++    case HomeStatusKind::kDirect:
++      return TorNetworkRow::kDirect;
++    case HomeStatusKind::kConnected:
++      return TorNetworkRow::kConnected;
++    case HomeStatusKind::kConnecting:
++    case HomeStatusKind::kTryingBridge:
++      return TorNetworkRow::kConnecting;
++    case HomeStatusKind::kFailed:
++      return TorNetworkRow::kFailed;
++    case HomeStatusKind::kCouldNotConnect:
++      return TorNetworkRow::kPotentiallyBlocked;
++    case HomeStatusKind::kOffline:
++      // No network at all is not a sign of a block.
++      return TorNetworkRow::kNotConnected;
++    case HomeStatusKind::kWaiting:
++      // Tor waits for the click. After a failed bootstrap ("Try Again") it may
++      // be blocked.
++      return status.try_again ? TorNetworkRow::kPotentiallyBlocked
++                              : TorNetworkRow::kNotConnected;
++  }
++  return TorNetworkRow::kNotConnected;
++}
++
++const char* TorNetworkRowName(TorNetworkRow row) {
++  switch (row) {
++    case TorNetworkRow::kDirect:
++      return "direct";
++    case TorNetworkRow::kConnected:
++      return "connected";
++    case TorNetworkRow::kConnecting:
++      return "connecting";
++    case TorNetworkRow::kNotConnected:
++      return "not-connected";
++    case TorNetworkRow::kPotentiallyBlocked:
++      return "potentially-blocked";
++    case TorNetworkRow::kFailed:
++      return "failed";
++  }
++  return "not-connected";
++}
++
+ }  // namespace davidium
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status.h
+@@ -141,6 +141,34 @@ const char* HomeStatusKindName(HomeStatusKind kind);
+ // `done` decides: 100 when it is true, and never more than 99 when it is not.
+ int AgreedBootstrapPercent(int log_percent, bool done);
+ 
++// The words of the "Tor network" row of the Connection section of
++// chrome://settings/system. It reads the same status as the home page
++// (ComputeHomeStatus()), so the two never disagree. Tor Browser 16.0 has three
++// values (connection.mjs, the setting `torStatus`: "connected" when
++// TorConnect.stageName is Bootstrapped, "potentially-blocked" when
++// TorConnect.potentiallyBlocked, else "not-connected"); davidium adds the
++// two that Tor Browser's row cannot show because it has no Tor of its own to
++// watch starting or failing, "connecting" and "failed", and "direct" for the
++// direct (no-Tor) mode.
++enum class TorNetworkRow {
++  kDirect,
++  kConnected,
++  // Tor is bootstrapping (also while Connection Assist tries a bridge).
++  kConnecting,
++  kNotConnected,
++  // A bootstrap failed and none has succeeded since: Tor may be blocked or
++  // watched here. Tor Browser's "Potentially blocked".
++  kPotentiallyBlocked,
++  // Tor could not be started, or died.
++  kFailed,
++};
++
++TorNetworkRow ComputeTorNetworkRow(const HomeStatus& status);
++
++// The name the page's script uses for `row`: "direct", "connected",
++// "connecting", "not-connected", "potentially-blocked" or "failed".
++const char* TorNetworkRowName(TorNetworkRow row);
++
+ }  // namespace davidium
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_DAVIDIUM_HOME_DAVIDIUM_HOME_STATUS_H_
+diff --git a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+--- a/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
++++ b/chrome/browser/ui/webui/davidium_home/davidium_home_status_unittest.cc
+@@ -302,5 +302,54 @@ TEST(DavidiumHomeStatusTest, KindNames) {
+   EXPECT_STREQ("assist", HomeStatusKindName(HomeStatusKind::kTryingBridge));
+ }
+ 
++TEST(DavidiumHomeStatusTest, TorNetworkRowFollowsTheHomeStatus) {
++  auto row = [](const HomeStatusInput& input) {
++    return ComputeTorNetworkRow(ComputeHomeStatus(input));
++  };
++  EXPECT_EQ(TorNetworkRow::kDirect,
++            row(Input(true, HomeTorRunState::kRunning, 100)));
++  EXPECT_EQ(TorNetworkRow::kConnected,
++            row(Input(false, HomeTorRunState::kRunning, 100)));
++  EXPECT_EQ(TorNetworkRow::kConnecting,
++            row(Input(false, HomeTorRunState::kRunning, 40)));
++  EXPECT_EQ(TorNetworkRow::kConnecting,
++            row(Input(false, HomeTorRunState::kStarting, 0)));
++  EXPECT_EQ(TorNetworkRow::kConnecting,
++            row(Input(false, HomeTorRunState::kRunning, 30,
++                      HomeAssistStage::kAttempt)));
++  EXPECT_EQ(TorNetworkRow::kFailed,
++            row(Input(false, HomeTorRunState::kFailed, 0)));
++  EXPECT_EQ(TorNetworkRow::kPotentiallyBlocked,
++            row(Input(false, HomeTorRunState::kRunning, 10,
++                      HomeAssistStage::kCouldNotConnect)));
++  // No network is not "blocked".
++  EXPECT_EQ(TorNetworkRow::kNotConnected,
++            row(Input(false, HomeTorRunState::kRunning, 10,
++                      HomeAssistStage::kOffline)));
++}
++
++TEST(DavidiumHomeStatusTest, TorNetworkRowOfATorThatWaitsForTheClick) {
++  HomeStatusInput waiting = Input(false, HomeTorRunState::kRunning, 0);
++  waiting.waiting_for_connect = true;
++  EXPECT_EQ(TorNetworkRow::kNotConnected,
++            ComputeTorNetworkRow(ComputeHomeStatus(waiting)));
++  // After a failed bootstrap the button says "Try Again" and the row says that
++  // Tor may be blocked (Tor Browser: TorConnect.potentiallyBlocked).
++  waiting.potentially_blocked = true;
++  EXPECT_EQ(TorNetworkRow::kPotentiallyBlocked,
++            ComputeTorNetworkRow(ComputeHomeStatus(waiting)));
++}
++
++TEST(DavidiumHomeStatusTest, TorNetworkRowNames) {
++  EXPECT_STREQ("direct", TorNetworkRowName(TorNetworkRow::kDirect));
++  EXPECT_STREQ("connected", TorNetworkRowName(TorNetworkRow::kConnected));
++  EXPECT_STREQ("connecting", TorNetworkRowName(TorNetworkRow::kConnecting));
++  EXPECT_STREQ("not-connected",
++               TorNetworkRowName(TorNetworkRow::kNotConnected));
++  EXPECT_STREQ("potentially-blocked",
++               TorNetworkRowName(TorNetworkRow::kPotentiallyBlocked));
++  EXPECT_STREQ("failed", TorNetworkRowName(TorNetworkRow::kFailed));
++}
++
+ }  // namespace
+ }  // namespace davidium
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -207,10 +207,13 @@ source_set("impl") {
+     "//chrome/app/vector_icons",
+     "//chrome/browser:browser_features",
+     "//chrome/browser:browser_process",
++    "//chrome/browser/davidium:bridge_list",
+     "//chrome/browser/davidium:exit_country",
+     "//chrome/browser/davidium:tor_connection_config",
+     "//chrome/browser/davidium:tor_log",
+     "//chrome/browser/ui/webui/davidium_home:davidium_bootstrap_strings",
++    "//chrome/browser/ui/webui/davidium_home:davidium_home_input",
++    "//components/qr_code_generator",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:chrome_content_browser_client",
+     "//chrome/browser:global_features",
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4549,9 +4549,60 @@ void AddSystemStrings(content::WebUIDataSource* html_source) {
+       {"davidiumOnionKeysRemove", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE},
+       {"davidiumOnionKeysRemoveAll", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_REMOVE_ALL},
+       {"davidiumOnionKeysError", IDS_SETTINGS_DAVIDIUM_ONION_KEYS_ERROR},
++      {"davidiumStatusHeading", IDS_SETTINGS_DAVIDIUM_STATUS_HEADING},
++      {"davidiumInternetLabel", IDS_SETTINGS_DAVIDIUM_INTERNET_LABEL},
++      {"davidiumInternetOnline", IDS_SETTINGS_DAVIDIUM_INTERNET_ONLINE},
++      {"davidiumInternetOffline", IDS_SETTINGS_DAVIDIUM_INTERNET_OFFLINE},
++      {"davidiumInternetUnknown", IDS_SETTINGS_DAVIDIUM_INTERNET_UNKNOWN},
++      {"davidiumNetworkLabel", IDS_SETTINGS_DAVIDIUM_NETWORK_LABEL},
++      {"davidiumNetworkConnected", IDS_SETTINGS_DAVIDIUM_NETWORK_CONNECTED},
++      {"davidiumNetworkConnecting", IDS_SETTINGS_DAVIDIUM_NETWORK_CONNECTING},
++      {"davidiumNetworkNotConnected", IDS_SETTINGS_DAVIDIUM_NETWORK_NOT_CONNECTED},
++      {"davidiumNetworkBlocked", IDS_SETTINGS_DAVIDIUM_NETWORK_BLOCKED},
++      {"davidiumNetworkFailed", IDS_SETTINGS_DAVIDIUM_NETWORK_FAILED},
++      {"davidiumNetworkDirect", IDS_SETTINGS_DAVIDIUM_NETWORK_DIRECT},
++      {"davidiumBridgesYourBridges", IDS_SETTINGS_DAVIDIUM_BRIDGES_YOUR_BRIDGES},
++      {"davidiumBridgesSourceUser", IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_USER},
++      {"davidiumBridgesSourceBuiltin", IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_BUILTIN},
++      {"davidiumBridgesSourceRequested", IDS_SETTINGS_DAVIDIUM_BRIDGES_SOURCE_REQUESTED},
++      {"davidiumBridgesConnected", IDS_SETTINGS_DAVIDIUM_BRIDGES_CONNECTED},
++      {"davidiumBridgesOptionsAll", IDS_SETTINGS_DAVIDIUM_BRIDGES_OPTIONS_ALL},
++      {"davidiumBridgesOptionsOne", IDS_SETTINGS_DAVIDIUM_BRIDGES_OPTIONS_ONE},
++      {"davidiumBridgesTypePrefixGeneric", IDS_SETTINGS_DAVIDIUM_BRIDGES_TYPE_PREFIX_GENERIC},
++      {"davidiumBridgesBuiltinObfs4", IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_OBFS4},
++      {"davidiumBridgesBuiltinSnowflake", IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_SNOWFLAKE},
++      {"davidiumBridgesBuiltinMeek", IDS_SETTINGS_DAVIDIUM_BRIDGES_BUILTIN_MEEK},
++      {"davidiumBridgesMenuQr", IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_QR},
++      {"davidiumBridgesMenuCopy", IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_COPY},
++      {"davidiumBridgesMenuCopyAll", IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_COPY_ALL},
++      {"davidiumBridgesMenuRemove", IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_REMOVE},
++      {"davidiumBridgesMenuRemoveAll", IDS_SETTINGS_DAVIDIUM_BRIDGES_MENU_REMOVE_ALL},
++      {"davidiumBridgesRemovedOne", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVED_ONE},
++      {"davidiumBridgesRemovedAll", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVED_ALL},
++      {"davidiumBridgesRemoveFailed", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_FAILED},
++      {"davidiumBridgesRemoveAllTitle", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_TITLE},
++      {"davidiumBridgesRemoveAllDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_DESC},
++      {"davidiumBridgesRemoveAllButton", IDS_SETTINGS_DAVIDIUM_BRIDGES_REMOVE_ALL_BUTTON},
++      {"davidiumBridgesShareHeading", IDS_SETTINGS_DAVIDIUM_BRIDGES_SHARE_HEADING},
++      {"davidiumBridgesShareDesc", IDS_SETTINGS_DAVIDIUM_BRIDGES_SHARE_DESC},
++      {"davidiumBridgesCopyAddresses", IDS_SETTINGS_DAVIDIUM_BRIDGES_COPY_ADDRESSES},
++      {"davidiumBridgesQrTitle", IDS_SETTINGS_DAVIDIUM_BRIDGES_QR_TITLE},
++      {"davidiumBridgesQrFailed", IDS_SETTINGS_DAVIDIUM_BRIDGES_QR_FAILED},
+   };
+   html_source->AddLocalizedStrings(kLocalizedStrings);
+ 
++  // davidium: Connection section strings with the product name, or with a
++  // placeholder that the page fills in.
++  html_source->AddString(
++      "davidiumStatusDesc",
++      l10n_util::GetStringFUTF16(
++          IDS_SETTINGS_DAVIDIUM_STATUS_DESC,
++          l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME)));
++  // "{type} bridge:", the page puts the type in place of "{type}".
++  html_source->AddString(
++      "davidiumBridgesTypePrefix",
++      l10n_util::GetStringFUTF16(IDS_SETTINGS_DAVIDIUM_BRIDGES_TYPE_PREFIX,
++                                 u"{type}"));
+   // davidium: Connection Assist texts that say the product name where Tor
+   // Browser says "Tor Browser" (TorStrings.sys.mjs, torConnect()).
+   html_source->AddString(
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -9,6 +9,7 @@
+ #include <utility>
+ 
+ #include "base/command_line.h"
++#include "base/containers/span.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/strings/string_util.h"
+@@ -16,19 +17,25 @@
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
+ // davidium.h is in //chrome/browser:core, which depends on this target.
++#include "chrome/browser/davidium/bridge_list.h"
+ #include "chrome/browser/davidium/connection_assist_controller.h"  // nogncheck
+ #include "chrome/browser/davidium/davidium.h"  // nogncheck
+ #include "chrome/browser/davidium/exit_country.h"
+ #include "chrome/browser/davidium/moat_client.h"  // nogncheck
+ #include "chrome/browser/davidium/moat_json.h"    // nogncheck
+ #include "chrome/browser/davidium/onion_auth.h"  // nogncheck
++#include "chrome/browser/davidium/tor_circuits.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_connection_config.h"
+ #include "chrome/browser/davidium/tor_log.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
+ #include "chrome/browser/ui/webui/davidium_home/davidium_bootstrap_strings.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_input.h"
++#include "chrome/browser/ui/webui/davidium_home/davidium_home_status.h"
++#include "components/qr_code_generator/qr_code_generator.h"
+ #include "content/public/browser/web_ui.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/web_ui_data_source.h"
++#include "net/base/network_change_notifier.h"
+ #include "ui/base/clipboard/clipboard_buffer.h"
+ #include "ui/base/clipboard/scoped_clipboard_writer.h"
+ 
+@@ -224,6 +231,112 @@ base::DictValue AssistDirectModeState() {
+   return state;
+ }
+ 
++// Checks `settings` the way Tor Browser does (tor_connection_config.h), stores
++// them in Local State and restarts Tor when they changed. The answer is the one
++// of "davidiumSetConnection": {ok, errors, bridgeErrorLines, settings}. It is
++// what the text area's Apply, the Request bridges dialog and the list of
++// current bridges ("Remove bridge", "Remove all bridges") all go through, so a
++// bridge that is removed is checked as strictly as one that is typed, and
++// nothing that does not pass is ever stored or used (fail closed).
++base::DictValue CheckAndStoreConnection(
++    davidium::TorConnectionSettings settings) {
++  base::DictValue response;
++  base::ListValue errors;
++  base::ListValue error_lines;
++  const davidium::ValidationResult result =
++      davidium::NormalizeConnectionSettings(&settings);
++  for (davidium::ConnectionError error : result.errors) {
++    errors.Append(davidium::ConnectionErrorName(error));
++  }
++  for (int line : result.bridge_error_lines) {
++    error_lines.Append(line);
++  }
++  response.Set("ok", result.ok());
++  response.Set("errors", std::move(errors));
++  response.Set("bridgeErrorLines", std::move(error_lines));
++  if (result.ok()) {
++    PrefService* local_state = g_browser_process->local_state();
++    base::DictValue stored =
++        ConnectionToDict(davidium::ReadConnectionSettings(local_state));
++    base::DictValue normalized = ConnectionToDict(settings);
++    if (stored != normalized) {
++      // A Connection Assist attempt that is running ends here, and its
++      // temporary bridges are not kept; the restart below puts Tor on the new
++      // settings (Tor Browser: TorConnect.sys.mjs, SettingsChanged). This is
++      // also the save of the Request bridges dialog, which uses this message.
++      davidium::ConnectionAssistController::Get()
++          .OnConnectionSettingsWillChange();
++      davidium::WriteConnectionSettings(local_state, settings);
++      // Tor reads these from its torrc at start, so it is started again. This
++      // is the same restart that a change of the exit country makes. Settings
++      // that did not change do not interrupt Tor.
++      davidium::TorService::Get().SetConnectionSettings(settings);
++    }
++    response.Set("settings", std::move(normalized));
++  }
++  return response;
++}
++
++base::DictValue DirectModeConnectionFailure() {
++  base::DictValue response;
++  base::ListValue errors;
++  errors.Append("directMode");
++  response.Set("ok", false);
++  response.Set("errors", std::move(errors));
++  response.Set("bridgeErrorLines", base::ListValue());
++  return response;
++}
++
++// The answer when nothing was stored and there is no error to show: a request
++// that does not name a bridge of the list.
++base::DictValue NoChangeConnectionFailure() {
++  base::DictValue response;
++  response.Set("ok", false);
++  response.Set("errors", base::ListValue());
++  response.Set("bridgeErrorLines", base::ListValue());
++  return response;
++}
++
++// The "Tor network" row of the Connection section: what the home page's status
++// line says (ComputeHomeStatus() on the input that BuildHomeStatusInput()
++// builds, the one function both pages call), in the words of Tor Browser's
++// three values plus connecting, failed and direct.
++const char* TorNetworkRowForStatus(bool direct_mode,
++                                   const davidium::TorService::Status& status) {
++  return davidium::TorNetworkRowName(davidium::ComputeTorNetworkRow(
++      davidium::ComputeHomeStatus(
++          davidium::BuildHomeStatusInput(direct_mode, status))));
++}
++
++// What the operating system says about the network, without any request:
++// net::NetworkChangeNotifier, as Connection Assist's offline stage reads it
++// (Tor Browser's Internet row reads nsINetworkLinkService the same way).
++davidium::InternetStatus CurrentInternetStatus() {
++  // Without a notifier (a unit test) the type is CONNECTION_UNKNOWN.
++  const net::NetworkChangeNotifier::ConnectionType type =
++      net::NetworkChangeNotifier::GetConnectionType();
++  return davidium::ComputeInternetStatus(
++      type != net::NetworkChangeNotifier::CONNECTION_UNKNOWN,
++      type != net::NetworkChangeNotifier::CONNECTION_NONE);
++}
++
++// The rows of "Your current bridges" for the stored settings, with the
++// "Connected" marker on the bridge that Tor uses now (see bridge_list.h).
++base::ListValue BridgeRowsToList(const davidium::BridgeSettings& stored) {
++  base::ListValue list;
++  for (const davidium::BridgeRow& row : davidium::BuildBridgeRows(
++           stored, davidium::TorCircuitTracker::Get().current_bridge())) {
++    base::DictValue item;
++    item.Set("kind",
++             row.kind == davidium::BridgeRowKind::kBuiltin ? "builtin" : "line");
++    item.Set("value", row.value);
++    item.Set("transport", row.transport);
++    item.Set("connected", row.connected);
++    list.Append(std::move(item));
++  }
++  return list;
++}
++
+ base::ListValue AssistRegionsToList(
+     const std::vector<davidium::AssistRegion>& regions) {
+   base::ListValue list;
+@@ -288,6 +401,18 @@ void SystemHandler::RegisterMessages() {
+       "davidiumConnect",
+       base::BindRepeating(&SystemHandler::HandleDavidiumConnect,
+                           base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumRemoveBridge",
++      base::BindRepeating(&SystemHandler::HandleDavidiumRemoveBridge,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumCopyBridge",
++      base::BindRepeating(&SystemHandler::HandleDavidiumCopyBridge,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "davidiumGetBridgeQr",
++      base::BindRepeating(&SystemHandler::HandleDavidiumGetBridgeQr,
++                          base::Unretained(this)));
+   web_ui()->RegisterMessageCallback(
+       "davidiumNewCircuit",
+       base::BindRepeating(&SystemHandler::HandleDavidiumNewCircuit,
+@@ -394,6 +519,21 @@ void SystemHandler::OnDavidiumStatus(base::Value callback_id,
+       break;
+   }
+   state.Set("torState", tor_state);
++  // The status rows and the list of current bridges of the Connection section,
++  // from what the browser already knows: no request, in or out of Tor.
++  const bool direct_mode =
++      davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess());
++  state.Set("internet",
++            davidium::InternetStatusName(CurrentInternetStatus()));
++  state.Set("torNetwork", TorNetworkRowForStatus(direct_mode, status));
++  // Direct mode starts no Tor, so there are no bridges to list.
++  const davidium::BridgeSettings stored_bridges =
++      davidium::ReadConnectionSettings(local_state).bridges;
++  state.Set("bridgeRows", direct_mode ? base::ListValue()
++                                      : BridgeRowsToList(stored_bridges));
++  state.Set("bridgeSource", stored_bridges.source);
++  state.Set("bridgeRowsRemovable",
++            !direct_mode && davidium::CanRemoveSingleBridge(stored_bridges));
+   base::ListValue countries;
+   for (const std::string& country : status.exit_countries) {
+     countries.Append(country);
+@@ -467,55 +607,102 @@ void SystemHandler::HandleDavidiumGetConnection(const base::ListValue& args) {
+ void SystemHandler::HandleDavidiumSetConnection(const base::ListValue& args) {
+   CHECK_EQ(2U, args.size());
+   AllowJavascript();
+-  base::DictValue response;
+-  base::ListValue errors;
+-  base::ListValue error_lines;
+-
+   // Tor Browser applies these only when it owns a Tor (TorSettings.sys.mjs,
+   // `enabled`). In direct mode there is none, and nothing is stored: the
+   // values could not take effect, and the page does not offer the change.
+   if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess()) ||
+       !args[1].is_dict()) {
+-    errors.Append("directMode");
+-    response.Set("ok", false);
+-    response.Set("errors", std::move(errors));
+-    response.Set("bridgeErrorLines", std::move(error_lines));
+-    ResolveJavascriptCallback(args[0], response);
++    ResolveJavascriptCallback(args[0], DirectModeConnectionFailure());
+     return;
+   }
++  ResolveJavascriptCallback(
++      args[0], CheckAndStoreConnection(ConnectionFromDict(args[1].GetDict())));
++}
+ 
++void SystemHandler::HandleDavidiumRemoveBridge(const base::ListValue& args) {
++  CHECK_EQ(2U, args.size());
++  AllowJavascript();
++  if (davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess())) {
++    ResolveJavascriptCallback(args[0], DirectModeConnectionFailure());
++    return;
++  }
++  if (!args[1].is_string()) {
++    // Not a request that the page makes: nothing changes.
++    ResolveJavascriptCallback(args[0], NoChangeConnectionFailure());
++    return;
++  }
++  // The proxy and the firewall are what is stored; only the bridges change.
+   davidium::TorConnectionSettings settings =
+-      ConnectionFromDict(args[1].GetDict());
+-  const davidium::ValidationResult result =
+-      davidium::NormalizeConnectionSettings(&settings);
+-  for (davidium::ConnectionError error : result.errors) {
+-    errors.Append(davidium::ConnectionErrorName(error));
++      davidium::ReadConnectionSettings(g_browser_process->local_state());
++  const std::string& line = args[1].GetString();
++  if (line.empty()) {
++    settings.bridges = davidium::RemoveAllBridges();
++  } else if (std::optional<davidium::BridgeSettings> remaining =
++                 davidium::RemoveBridgeLine(settings.bridges, line)) {
++    settings.bridges = std::move(*remaining);
++  } else {
++    // Not a line that the list showed (or the list is stale): nothing changes.
++    ResolveJavascriptCallback(args[0], NoChangeConnectionFailure());
++    return;
+   }
+-  for (int line : result.bridge_error_lines) {
+-    error_lines.Append(line);
++  // Stored values that were not valid (a Local State edited by hand) still
++  // fail here when the proxy or the firewall is what is wrong, as they do for
++  // Apply; the page shows the same errors then.
++  settings.invalid = false;
++  ResolveJavascriptCallback(args[0], CheckAndStoreConnection(settings));
++}
++
++void SystemHandler::HandleDavidiumCopyBridge(const base::ListValue& args) {
++  CHECK_EQ(2U, args.size());
++  AllowJavascript();
++  const davidium::BridgeSettings stored =
++      davidium::ReadConnectionSettings(g_browser_process->local_state())
++          .bridges;
++  std::optional<std::string> text;
++  if (!davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess()) &&
++      args[1].is_string()) {
++    text = davidium::BridgeShareText(stored, args[1].GetString(),
++                                     /*for_qr=*/false);
+   }
+-  response.Set("ok", result.ok());
+-  response.Set("errors", std::move(errors));
+-  response.Set("bridgeErrorLines", std::move(error_lines));
+-  if (result.ok()) {
+-    PrefService* local_state = g_browser_process->local_state();
+-    base::DictValue stored =
+-        ConnectionToDict(davidium::ReadConnectionSettings(local_state));
+-    base::DictValue normalized = ConnectionToDict(settings);
+-    if (stored != normalized) {
+-      // A Connection Assist attempt that is running ends here, and its
+-      // temporary bridges are not kept; the restart below puts Tor on the new
+-      // settings (Tor Browser: TorConnect.sys.mjs, SettingsChanged). This is
+-      // also the save of the Request bridges dialog, which uses this message.
+-      davidium::ConnectionAssistController::Get()
+-          .OnConnectionSettingsWillChange();
+-      davidium::WriteConnectionSettings(local_state, settings);
+-      // Tor reads these from its torrc at start, so it is started again. This
+-      // is the same restart that a change of the exit country makes. Settings
+-      // that did not change do not interrupt Tor.
+-      davidium::TorService::Get().SetConnectionSettings(settings);
++  if (text) {
++    // The browser's own copy of the stored line, or of all the stored lines
++    // (Tor Browser: nsIClipboardHelper.copyString(row.bridgeLine)), so the page
++    // cannot copy other text with it.
++    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
++    writer.WriteText(base::UTF8ToUTF16(*text));
++  }
++  ResolveJavascriptCallback(args[0], base::Value(text.has_value()));
++}
++
++void SystemHandler::HandleDavidiumGetBridgeQr(const base::ListValue& args) {
++  CHECK_EQ(2U, args.size());
++  AllowJavascript();
++  base::DictValue response;
++  response.Set("ok", false);
++  const davidium::BridgeSettings stored =
++      davidium::ReadConnectionSettings(g_browser_process->local_state())
++          .bridges;
++  std::optional<std::string> text;
++  if (!davidium::IsDirectMode(*base::CommandLine::ForCurrentProcess()) &&
++      args[1].is_string()) {
++    text = davidium::BridgeShareText(stored, args[1].GetString(),
++                                     /*for_qr=*/true);
++  }
++  if (text) {
++    // Tor Browser's bridgeQrDialog.js draws the text of the line with its
++    // QRCode module. The code is made here, by the generator that Chromium's
++    // own QR code sharing uses, and the page only draws the squares.
++    auto code = qr_code_generator::GenerateCode(base::as_byte_span(*text));
++    if (code.has_value() && code->qr_size > 0) {
++      std::string modules;
++      modules.reserve(code->data.size());
++      for (uint8_t module : code->data) {
++        modules.push_back((module & 1) ? '1' : '0');
++      }
++      response.Set("ok", true);
++      response.Set("size", code->qr_size);
++      response.Set("modules", std::move(modules));
+     }
+-    response.Set("settings", std::move(normalized));
+   }
+   ResolveJavascriptCallback(args[0], response);
+ }
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -71,6 +71,28 @@ class SystemHandler : public SettingsPageUIHandler {
+   // way Tor Browser does (tor_connection_config.h), stores them in Local State
+   // and restarts Tor. Resolves with {ok, errors, bridgeErrorLines, settings}.
+   void HandleDavidiumSetConnection(const base::ListValue& args);
++
++  // "Your current bridges" (Tor Browser's tor-bridges-display.mjs). The rows
++  // themselves come with "davidiumGetState" (see bridge_list.h); these are what
++  // their menus do. All of them only handle a line that the list shows (one of
++  // the stored lines), never text from the page.
++  //
++  // "davidiumRemoveBridge": [callback_id, line]. Removes the stored bridge line
++  // `line`, or every bridge when `line` is empty ("Remove all bridges"), through
++  // the same checks and the same restart as "davidiumSetConnection". Resolves
++  // with the same {ok, errors, bridgeErrorLines, settings}.
++  void HandleDavidiumRemoveBridge(const base::ListValue& args);
++  // "davidiumCopyBridge": [callback_id, line]. Puts the line on the clipboard,
++  // or all the stored lines when `line` is empty. Resolves with true, or false
++  // if `line` is not a stored line.
++  void HandleDavidiumCopyBridge(const base::ListValue& args);
++  // "davidiumGetBridgeQr": [callback_id, line]. Resolves with {ok, size,
++  // modules}: the QR code of the line (of all the stored lines when `line` is
++  // empty, if there are at most three) as `size` x `size` modules, row by row,
++  // as "1" (dark) and "0" characters. The page draws it; nothing is sent
++  // anywhere. {ok: false} if `line` is not a stored line or does not fit in a
++  // QR code.
++  void HandleDavidiumGetBridgeQr(const base::ListValue& args);
+   // "davidiumGetOnionKeys": [callback_id]. Resolves with {directMode, ok, keys:
+   // [{address, key}]}: the keys for onion sites that were saved ("Remember this
+   // key"), asked from Tor. `ok` is false when Tor does not answer.

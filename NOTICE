@@ -709,6 +709,29 @@ bundled components is added by patches/davidium/credits.patch
        OnionLocationChild.sys.mjs, OnionLocationParent.sys.mjs,
        onionlocation-urlbar.inc.xhtml, CryptoSafetyChild.sys.mjs and
        CryptoSafetyParent.sys.mjs.
+       The onion site identity of the address bar and the page info bubble
+       (tor-browser-parity-23-onion-identity-and-circuit.patch):
+       IDS_DAVIDIUM_PAGE_INFO_ONION_SUMMARY
+       ("Connection encrypted (Onion site)", page-info-onion-site-
+       encryption-plain of toolkit/locales/en-US/toolkit/global/
+       tor-browser.ftl) and IDS_DAVIDIUM_PAGE_INFO_ONION_DETAILS ("You are
+       securely connected to this site.", identity-connection-verified of
+       browser/locales/en-US/browser/browser.ftl, which Tor Browser's identity
+       panel shows for an onion page), both at tag
+       tor-browser-153.9.0esr-16.0-1. IDS_DAVIDIUM_ONION_SITE_LABEL ("Onion
+       site") is the name that Tor Browser's strings give such a page; Tor
+       Browser shows no text in the address bar, so the label is davidium's
+       own, and so is IDS_DAVIDIUM_TOR_CIRCUIT_PREVIOUS_NOTE. The code
+       (onion_identity_rules.cc, onion_identity.cc) is davidium's own,
+       written after the identity states of browser-siteIdentity.js
+       (_uriIsOnionHost, onionVerifiedDomain and onionUnknownIdentity) and
+       the rules of identity-block.css; none of Tor Browser's onion icons
+       (onion-site.svg, onion-warning.svg, onion-slash.svg) is copied or
+       redrawn, because they are Tor Project artwork: the address bar uses
+       Chromium's own secure-page icon. The redraw of an open circuit bubble
+       and the previous circuit follow TorDomainIsolator.sys.mjs
+       (getCircuits(), #trackBrowser()) and torCircuitPanel.js; no code is
+       copied.
     k. The Bech32 checksum (MIT, not MPL). chrome/browser/davidium/
        bech32_checksum.cc and .h (tor-browser-ui.patch) are adapted from the
        reference implementation of Bech32, https://github.com/sipa/bech32,
@@ -1009,6 +1032,49 @@ bundled components is added by patches/davidium/credits.patch
        browser/components/preferences/config/appearance.mjs, and the fact
        that prefs.js of the profile survives. The names of the Chromium
        preferences on the allowlist are Chromium's (BSD-3-Clause).
+
+    v. Connection status rows and the list of current bridges
+       (chrome/browser/davidium/bridge_list.{h,cc}, tor_circuits.{h,cc},
+       chrome/browser/ui/webui/davidium_home/davidium_home_status.{h,cc},
+       davidium_home_input.{h,cc},
+       chrome/browser/ui/webui/settings/system_handler.cc,
+       chrome/browser/resources/settings/system_page/;
+       tor-browser-parity-24-connection-status.patch). davidium's own code.
+       Followed from Tor Browser 16.0 (tag tor-browser-153.9.0esr-16.0-1;
+       MPL-2.0; read, not copied): browser/components/torpreferences/config/
+       connection.mjs (the settings internetStatus, torStatus,
+       connectedBridgeId and torBridgesDisplay), widgets/tor-connection-
+       status.mjs, widgets/tor-bridges-display.mjs, content/bridgeQrDialog.js,
+       toolkit/modules/TorConnect.sys.mjs (internetStatus, from the network
+       link service) and toolkit/components/tor-launcher/TorProvider.sys.mjs
+       (#maybeBridgeChanged: the first relay of a built circuit that is one
+       of the configured bridges). English strings of
+       toolkit/locales/en-US/toolkit/global/tor-browser.ftl, MPL-2.0, with
+       "Tor Browser" replaced by the product name where it occurs, compared
+       with the file of the branch on 2026-12-10: in chrome/app/
+       settings_strings.grdp the messages IDS_SETTINGS_DAVIDIUM_STATUS_*,
+       _INTERNET_* (tor-connection-internet-status-*), _NETWORK_LABEL,
+       _NETWORK_CONNECTED, _NETWORK_NOT_CONNECTED and _NETWORK_BLOCKED
+       (tor-connection-network-status-*), and the IDS_SETTINGS_DAVIDIUM_
+       BRIDGES_* messages for "Your bridges" (_YOUR_BRIDGES, _SOURCE_*,
+       _CONNECTED, _OPTIONS_ALL, _OPTIONS_ONE, _TYPE_PREFIX,
+       _TYPE_PREFIX_GENERIC, _BUILTIN_OBFS4, _BUILTIN_SNOWFLAKE,
+       _BUILTIN_MEEK, _MENU_*, _REMOVED_ONE, _REMOVED_ALL, _REMOVE_ALL_*,
+       _SHARE_*, _COPY_ADDRESSES and _QR_TITLE: tor-bridges-your-bridges,
+       tor-bridges-source-*, tor-bridges-status-connected,
+       tor-bridges-options-button, tor-bridges-individual-bridge-options-
+       button, tor-bridges-type-prefix, tor-bridges-built-in-*-description,
+       tor-bridges-menu-item-*, tor-bridges-update-removed-*, remove-all-
+       bridges-warning-*, tor-bridges-share-*, tor-bridges-copy-addresses-
+       button and bridge-qr-dialog-title). The desc attribute of each of
+       them names its source and the license. IDS_SETTINGS_DAVIDIUM_
+       NETWORK_CONNECTING, _NETWORK_FAILED, _NETWORK_DIRECT,
+       _BRIDGES_REMOVE_FAILED and _BRIDGES_QR_FAILED are davidium's own.
+       The QR code is made by components/qr_code_generator (BSD-3-Clause,
+       Chromium). Not copied: the bridge emoji of Tor Browser
+       (content/bridgemoji/: 256 SVG files, bridge-emojis.json and
+       annotations.json), whose license could not be confirmed from the
+       source tree, and no Tor Project logo or artwork is used.
 
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,

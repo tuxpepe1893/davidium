@@ -1,11 +1,13 @@
 name: Bundled component updates
 
-# Fails when a bundled component is older than its latest release: NoScript and
-# uBlock Origin Lite (pinned in docker/components.env), and Tor, libevent, the
-# Tor pluggable transports and the en-US spell-check dictionary (pinned in the
-# Flatpak manifest; the transports, the dictionary and the Dockerfile must
-# agree). A failed run is the reminder to update the pin. The script only
-# reads; it changes nothing.
+# Fails when a bundled component or a build input is older than its latest
+# release: NoScript and uBlock Origin Lite (pinned in docker/components.env),
+# Tor, libevent, the Tor pluggable transports and the en-US spell-check
+# dictionary (pinned in the Flatpak manifest; the Dockerfile must agree),
+# ungoogled-chromium (chromium_version.txt and revision.txt), zypak, the
+# Freedesktop runtime branch and the Chromium BaseApp branch (Flatpak manifest),
+# and Go (Dockerfile). A failed run is the reminder to update the pin. The
+# script only reads; it changes nothing.
 on:
   schedule:
     - cron: '17 5 * * 1'

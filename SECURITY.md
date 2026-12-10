@@ -25,6 +25,12 @@ davidium is maintained by one person in their own time. There is no guaranteed r
 * The MCP server (`docker/mcp/davidium_mcp.py`) and its bearer token: bypassing the token, reaching the server from a non-loopback origin, DNS rebinding, a DevTools port that is reachable, or reading the token file from outside.
 * Flaws in the build tooling and the bundled components' pinning, for example a download that is not checked against its hash.
 
+## Known limits
+
+* davidium users look like each other, not like Tor Browser users. davidium is Chromium, and a site can tell it from Tor Browser by the engine (Blink and V8), the user agent string (Chromium's reduced `Chrome/159.0.0.0`, where Tor Browser reports one Firefox ESR string for its platform), the web APIs that only Chromium has, and the TLS and HTTP/2 fingerprint (BoringSSL and the header order). The protections make davidium users alike; they cannot make them look like Tor Browser's users, and a davidium user is not hidden among them. Reports that only say "a site can tell this is Chromium" are not vulnerabilities.
+* Some Chromium-only web APIs stay exposed because no Blink runtime feature gates exactly that API, or because they report the same for every davidium user and reach nothing outside the page. design.md ("Fingerprinting") lists what is hidden and what stays, with the reasons.
+* The `--user-agent` switch is ignored in Tor mode (as Tor Browser ignores its user-agent override) and honoured in direct mode. The DevTools protocol can still set a user agent for a tab.
+
 ## What is upstream
 
 Report problems that are not caused by davidium's patches or tooling to the project that owns the code:
@@ -36,7 +42,7 @@ Report problems that are not caused by davidium's patches or tooling to the proj
 
 If you are not sure, report it here and say so. If the problem turns out to be upstream, it will be passed on or fixed here with a patch.
 
-Many Chromium fixes arrive only when davidium moves to a newer Chromium version. A browser that was built from an old Chromium version has known vulnerabilities. Rebuild from the latest commit. The same holds for the bundled NoScript, uBlock Origin Lite, Tor and pluggable transports: they are pinned versions that change only with a new build, and they never update themselves. A weekly job flags new upstream versions.
+Many Chromium fixes arrive only when davidium moves to a newer Chromium version. A browser that was built from an old Chromium version has known vulnerabilities. Rebuild from the latest commit, or, if you use a release, download and install the newest one from the [releases page](https://github.com/tuxpepe1893/davidium/releases) (there is no release yet): the browser has no update check by design, and a Flatpak installed from a bundle file is not updated by `flatpak update`, so you must replace it by hand with every release (see the README, "Flatpak"). The same holds for the bundled NoScript, uBlock Origin Lite, Tor and pluggable transports: they are pinned versions that change only with a new build, and they never update themselves. A weekly job flags new upstream versions.
 
 ## Supported versions
 

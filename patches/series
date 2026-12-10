@@ -202,3 +202,6 @@ davidium/tor-browser-parity-19-search-engines.patch
 davidium/tor-browser-parity-20-kept-across-restarts.patch
 davidium/tor-browser-parity-21-qwac-on-demand.patch
 davidium/tor-network-leaks-2.patch
+davidium/tor-browser-parity-22-chromium-only-apis.patch
+davidium/tor-browser-parity-23-onion-identity-and-circuit.patch
+davidium/tor-browser-parity-24-connection-status.patch

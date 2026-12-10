@@ -1,0 +1,348 @@
+# Turn off what Tor Browser 16.0 does not have: Bounce Tracking Mitigations (DIPS, DIPSTtl; privacy.bounceTrackingProtection.mode=0), the File System Access pickers (FileSystemAccessLocal), the built-in AI APIs (Prompt, Summarizer, Translator, Language Detector) and other Chromium-only APIs that reach the device, the OS or other applications. Drop --user-agent in Tor mode, as Tor Browser ignores general.useragent.override while it resists fingerprinting. DevTools saves images and Recorder exports through the host's save dialog instead of showSaveFilePicker(). The test harness (InProcessBrowserTest) gives upstream tests upstream's Blink features and BTM.
+diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
+--- a/chrome/browser/davidium/fingerprinting.cc
++++ b/chrome/browser/davidium/fingerprinting.cc
+@@ -59,7 +59,40 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+ //     Known gap: XSLT has a deprecation origin trial, so a page with a valid
+ //     token can still turn it on for itself. Not blocked: disabling every
+ //     origin-trial feature would also switch off stable features that carry
+-//     a trial name.
++//     a trial name. CpuPerformance and CrashReportingStorageAPI have a trial
++//     too, with the same gap.
++//   File System Access pickers (FileSystemAccessLocal):
++//     window.showOpenFilePicker, showSaveFilePicker and showDirectoryPicker,
++//     and DataTransferItem.getAsFileSystemHandle. Firefox has none of them.
++//     showSaveFilePicker lets a page write a file without the download path
++//     (no "Be careful opening downloads" warning). FileHandling depends on it
++//     and goes with it. FileSystemAccessOriginPrivate (navigator.storage.
++//     getDirectory(), the origin private file system) stays: Firefox has it.
++//     The two DevTools panels that called showSaveFilePicker (the image
++//     preview and the Recorder export) use the host's save dialog instead.
++//   Not in Firefox, and reaching the device, the OS or data outside the
++//     cleared profile: CpuPerformance (navigator.cpuPerformance, a tier of
++//     this machine's CPU), ManagedConfiguration (navigator.managed, enterprise
++//     configuration of the device), WebAppInstallation (navigator.install),
++//     InstallElement (<install>) and SubApps (navigator.subApps), which install
++//     web apps as OS launchers outside the profile, WebAppLaunchQueue
++//     (window.launchQueue, launch parameters from the OS),
++//     CrashReportingStorageAPI (window.crashReport, key/value pairs in crash
++//     reports), and FencedFrames (<fencedframe> and window.fence, the ad API
++//     that belongs with Fledge).
++//   Built-in AI (on-device model): AIPromptAPI (LanguageModel),
++//     AISummarizationAPI (Summarizer), TranslationAPI (Translator) and
++//     LanguageDetectionAPI (LanguageDetector), with their *ForWorkers features
++//     (which only extension service workers get). Firefox has none of them.
++//     Whether they answer, and which languages and model they report, depends
++//     on the device (GPU, disk, the downloaded model, which lives outside the
++//     cleared profile). Nothing davidium ships calls them (DevTools'
++//     BuiltInAi.ts catches the failure when LanguageModel is missing).
++//     The Writer, Rewriter and Proofreader APIs are experimental (origin trial
++//     only), so a page does not get them by default.
++//   Not hidden here, because no runtime feature gates exactly that API, or the
++//     API is the same for every davidium user and reaches nothing: see
++//     "Fingerprinting" in docs/design.md.
+ //
+ // APIs that have no runtime feature (Web MIDI, Network Information, Battery,
+ // Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
+@@ -72,15 +105,37 @@ constexpr char kDisabledBlinkFeatures[] =
+     "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
+     "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
+     "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
+-    "AttributionReporting,PrivateStateTokens,XSLT,EnableXSLTForCAPAlerts";
++    "AttributionReporting,PrivateStateTokens,XSLT,EnableXSLTForCAPAlerts,"
++    "FileSystemAccessLocal,CpuPerformance,ManagedConfiguration,"
++    "WebAppInstallation,InstallElement,SubApps,WebAppLaunchQueue,"
++    "CrashReportingStorageAPI,FencedFrames,AIPromptAPI,AIPromptAPIForWorkers,"
++    "AISummarizationAPI,AISummarizationAPIForWorkers,TranslationAPI,"
++    "TranslationAPIForWorkers,LanguageDetectionAPI,"
++    "LanguageDetectionAPIForWorkers";
++
++bool g_use_upstream_blink_features_for_testing = false;
+ 
+ }  // namespace
+ 
++ScopedUseUpstreamBlinkFeaturesForTesting::
++    ScopedUseUpstreamBlinkFeaturesForTesting(bool use_upstream)
++    : previous_(g_use_upstream_blink_features_for_testing) {
++  g_use_upstream_blink_features_for_testing = use_upstream;
++}
++
++ScopedUseUpstreamBlinkFeaturesForTesting::
++    ~ScopedUseUpstreamBlinkFeaturesForTesting() {
++  g_use_upstream_blink_features_for_testing = previous_;
++}
++
+ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+   // content::RenderProcessHostImpl copies these two switches from the browser
+-  // command line to every renderer.
+-  AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
+-                               kDisabledBlinkFeatures);
++  // command line to every renderer. Upstream browser tests keep upstream's
++  // features (ScopedUseUpstreamBlinkFeaturesForTesting).
++  if (!g_use_upstream_blink_features_for_testing) {
++    AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
++                                 kDisabledBlinkFeatures);
++  }
+ 
+   // ungoogled-chromium's add-flag-to-remove-client-hints.patch: no
+   // Sec-CH-UA-* request headers and no navigator.userAgentData values.
+@@ -101,6 +156,23 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+   // reach every child process.
+   AppendToCommaSeparatedSwitch(command_line, "disable-features",
+                                "CompressionDictionaryTransport");
++
++  // Tor Browser: browser/app/profile/001-base-profile.js,
++  // privacy.bounceTrackingProtection.mode=0. Chromium's Bounce Tracking
++  // Mitigations (feature "DIPS", content::features::kBtm) keep a SQLite
++  // database of the sites visited, their interactions and the redirects between
++  // them (BtmServiceImpl, the "DIPS" file in the profile), and delete the
++  // storage of sites that only redirected. With the feature off no BtmService
++  // is created (content/browser/browser_context_impl.cc, GetBtmService),
++  // BtmBrowserSigninDetectorFactory builds nothing, and the callers
++  // (StorageAccessGrantPermissionContext, DevTools' StorageHandler, the
++  // browsing data remover) all handle a missing service. At the next start
++  // BrowserContextImpl::MaybeCleanupBtm deletes a database that an earlier
++  // version left behind. DIPSTtl (kBtmTtl) is the separate flag that holds the
++  // interaction TTL (the kBtmInteractionTtl parameter); it is turned off too.
++  // Features reach every child process.
++  AppendToCommaSeparatedSwitch(command_line, "disable-features",
++                               "DIPS,DIPSTtl");
+ }
+ 
+ bool IsDavidiumDisabledBlinkFeatures(std::string_view value) {
+diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/fingerprinting.h
+--- a/chrome/browser/davidium/fingerprinting.h
++++ b/chrome/browser/davidium/fingerprinting.h
+@@ -31,6 +31,26 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line);
+ // IsStartupSwitchSetByDavidium).
+ bool IsDavidiumDisabledBlinkFeatures(std::string_view value);
+ 
++// Tests only. The browser of an upstream browser test runs davidium's start-up
++// code, which hides Blink features that upstream tests use (the file pickers,
++// WebUSB, the built-in AI APIs, ...) with --disable-blink-features. While one
++// of these with `use_upstream` true is alive, AppendFingerprintingSwitches()
++// leaves that switch alone, so the renderers of the test have upstream's
++// features. InProcessBrowserTest keeps one alive from SetUp(), before the
++// browser starts; a test of davidium's own list creates one with `false`.
++class ScopedUseUpstreamBlinkFeaturesForTesting {
++ public:
++  explicit ScopedUseUpstreamBlinkFeaturesForTesting(bool use_upstream);
++  ScopedUseUpstreamBlinkFeaturesForTesting(
++      const ScopedUseUpstreamBlinkFeaturesForTesting&) = delete;
++  ScopedUseUpstreamBlinkFeaturesForTesting& operator=(
++      const ScopedUseUpstreamBlinkFeaturesForTesting&) = delete;
++  ~ScopedUseUpstreamBlinkFeaturesForTesting();
++
++ private:
++  const bool previous_;
++};
++
+ // Called for every renderer process with the security level that applies
+ // (kSecurityLevelSafe/Safer/Safest from davidium.h, already clamped).
+ void AppendFingerprintingRendererSwitches(base::CommandLine* command_line,
+diff --git a/chrome/browser/davidium/tor_connection_config.cc b/chrome/browser/davidium/tor_connection_config.cc
+--- a/chrome/browser/davidium/tor_connection_config.cc
++++ b/chrome/browser/davidium/tor_connection_config.cc
+@@ -809,6 +809,15 @@ void ApplyModeSwitches(bool direct_mode,
+   // Belt and braces: if anything still tries a local lookup, make it fail
+   // instead of leaking the name.
+   switches->Set("host-resolver-rules", kTorModeHostResolverRules);
++  // No user-agent override. Tor Browser ignores general.useragent.override
++  // while privacy.resistFingerprinting is on: Navigator::GetUserAgent
++  // (dom/base/Navigator.cpp) takes the spoofed string first, and so does
++  // nsHttpHandler::UserAgent (netwerk/protocol/http/nsHttpHandler.cpp,
++  // mSpoofedUserAgent is checked before mUserAgentOverride). Chromium honours
++  // --user-agent (components/embedder_support/user_agent_utils.cc,
++  // GetUserAgentFromCommandLine), which would give this browser a string that
++  // differs from every other davidium user's. Direct mode keeps the switch.
++  switches->Remove("user-agent");
+ }
+ 
+ bool IsHostResolverRulesSetByDavidium(
+diff --git a/chrome/browser/davidium/tor_connection_config.h b/chrome/browser/davidium/tor_connection_config.h
+--- a/chrome/browser/davidium/tor_connection_config.h
++++ b/chrome/browser/davidium/tor_connection_config.h
+@@ -307,7 +307,9 @@ std::string AppendToCommaSeparatedValue(std::string_view current,
+ // Tor mode: the proxy switches of the command line are replaced by the SOCKS5
+ // proxy of the bundled Tor on `socks_port` ("<-loopback>" so that loopback goes
+ // through it too), --davidium-lock-proxy, and kTorModeHostResolverRules.
+-// --disable-features is not touched, and `allow_hosts` is ignored.
++// --disable-features is not touched, and `allow_hosts` is ignored. --user-agent
++// is removed (Tor Browser ignores its user-agent override while it resists
++// fingerprinting); direct mode leaves it alone.
+ //
+ // Nothing here depends on the process type or adds the switches that apply in
+ // both modes (--disable-quic and so on); davidium.cc does that.
+diff --git a/chrome/browser/davidium/tor_connection_config_unittest.cc b/chrome/browser/davidium/tor_connection_config_unittest.cc
+--- a/chrome/browser/davidium/tor_connection_config_unittest.cc
++++ b/chrome/browser/davidium/tor_connection_config_unittest.cc
+@@ -683,6 +683,29 @@ TEST(DavidiumModeSwitchesTest, TorModeSetsTheProxyAndNotTheDirectSwitches) {
+   EXPECT_FALSE(switches.Has("disable-features"));
+ }
+ 
++TEST(DavidiumModeSwitchesTest, TorModeDropsTheUserAgentOverride) {
++  MapSwitchSet switches;
++  switches.Set("user-agent", "Mozilla/5.0 (X11; Linux x86_64) Custom/1.0");
++  Apply(false, std::nullopt, std::nullopt, &switches);
++  EXPECT_FALSE(switches.Has("user-agent"));
++  // DAVIDIUM_TOR values that do not mean "0" keep Tor mode, so they drop it too.
++  MapSwitchSet other;
++  other.Set("user-agent", "Custom/1.0");
++  Apply(false, "00", std::nullopt, &other);
++  EXPECT_FALSE(other.Has("user-agent"));
++  // Nothing else is added for it.
++  MapSwitchSet plain;
++  Apply(false, std::nullopt, std::nullopt, &plain);
++  EXPECT_FALSE(plain.Has("user-agent"));
++}
++
++TEST(DavidiumModeSwitchesTest, DirectModeKeepsTheUserAgentOverride) {
++  MapSwitchSet switches;
++  switches.Set("user-agent", "Custom/1.0");
++  Apply(true, std::nullopt, std::nullopt, &switches);
++  EXPECT_EQ("Custom/1.0", switches.Get("user-agent"));
++}
++
+ TEST(DavidiumModeSwitchesTest, TorModeUsesTheSocksPort) {
+   MapSwitchSet switches;
+   Apply(false, std::nullopt, std::nullopt, &switches, 9999);
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -496,6 +496,13 @@ void InProcessBrowserTest::Initialize() {
+   if (ShouldRestoreUpstreamBookmarkDirectory()) {
+     enabled_features.push_back(bookmarks::kEncryptBookmarks);
+   }
++  // davidium: ApplyEarlyStartupSwitches() turns Bounce Tracking Mitigations
++  // (kBtm, kBtmTtl) off for the browser, like Tor Browser. The upstream tests
++  // (BtmService::Get(), SimulateBtmBounce(), the DevTools Storage domain) expect
++  // upstream's default, so both are back on here. Tests that set the features
++  // themselves (ScopedFeatureList) still win.
++  enabled_features.push_back(features::kBtm);
++  enabled_features.push_back(features::kBtmTtl);
+   // In-product help can conflict with tests' expected window activation and
+   // focus. Individual tests can re-enable IPH.
+   block_all_iph_feature_list_.InitWithNoFeaturesAllowed();
+@@ -562,6 +569,12 @@ void InProcessBrowserTest::SetUp() {
+   upstream_qwac_fetch_.emplace(
+       /*fetch_on_navigation=*/ShouldRestoreUpstreamQwacFetch());
+ 
++  // davidium: no --disable-blink-features of davidium's, so the renderers of
++  // the test have upstream's features (see ShouldRestoreUpstreamBlinkFeatures()).
++  // This is before the browser starts, which is where the switch is added.
++  upstream_blink_features_.emplace(
++      /*use_upstream=*/ShouldRestoreUpstreamBlinkFeatures());
++
+   ui_controls::ResetUIControlsIfEnabled();
+ 
+   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+@@ -881,6 +894,10 @@ bool InProcessBrowserTest::ShouldRestoreUpstreamQwacFetch() const {
+   return true;
+ }
+ 
++bool InProcessBrowserTest::ShouldRestoreUpstreamBlinkFeatures() const {
++  return true;
++}
++
+ Profile* InProcessBrowserTest::GetProfile() const {
+   return browser() ? browser()->GetProfile() : nullptr;
+ }
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -18,6 +18,7 @@
+ #include "base/run_loop.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
++#include "chrome/browser/davidium/fingerprinting.h"
+ #include "chrome/browser/davidium/persistent_data.h"
+ #include "chrome/browser/davidium/tor_connect.h"
+ #include "chrome/browser/net/qwac_web_contents_observer.h"
+@@ -274,6 +275,15 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // davidium's own behaviour overrides this to return false.
+   virtual bool ShouldRestoreUpstreamQwacFetch() const;
+ 
++  // davidium: davidium's start-up code hides Blink features that Firefox does
++  // not have with --disable-blink-features (the file pickers, WebUSB, the
++  // built-in AI APIs, <fencedframe>, navigator.managed, window.launchQueue and
++  // others, chrome/browser/davidium/fingerprinting.cc), and upstream tests call
++  // some of them. By default SetUp() keeps davidium from adding that switch, so
++  // the renderers of the test have upstream's features. A test of davidium's
++  // own list overrides this to return false.
++  virtual bool ShouldRestoreUpstreamBlinkFeatures() const;
++
+   // Returns the profile. Prefer this method to browser()->GetProfile() for
+   // cross-platform compatibility.
+   Profile* GetProfile() const;
+@@ -548,6 +558,10 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   std::optional<QwacWebContentsObserver::ScopedFetchOnNavigationForTesting>
+       upstream_qwac_fetch_;
+ 
++  // davidium: see ShouldRestoreUpstreamBlinkFeatures().
++  std::optional<davidium::ScopedUseUpstreamBlinkFeaturesForTesting>
++      upstream_blink_features_;
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS does not create a browser by default when the full restore feature
+   // is enabled. However almost all existing browser tests assume a browser is
+diff --git a/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts b/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts
+--- a/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts
++++ b/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts
+@@ -1624,19 +1624,12 @@ export class RecorderPanel extends UI.Widget.VBox<DocumentFragment> {
+   }
+ 
+   async #exportContent(suggestedName: string, data: string): Promise<void> {
+-    try {
+-      const handle = await window.showSaveFilePicker({suggestedName});
+-      const writable = await handle.createWritable();
+-      await writable.write(data);
+-      await writable.close();
+-    } catch (error) {
+-      // If the user aborts the action no need to report it, otherwise do.
+-      if (error.name === 'AbortError') {
+-        return;
+-      }
+-
+-      throw error;
+-    }
++    // davidium: window.showSaveFilePicker does not exist (the File System
++    // Access pickers are off in every renderer), so the file goes through the
++    // browser's own save dialog (the host call behind Workspace.FileManager).
++    const fileName = suggestedName as Platform.DevToolsPath.RawPathString;
++    Host.InspectorFrontendHost.InspectorFrontendHostInstance.save(
++        fileName, data, /* forceSaveAs=*/ true, /* isBase64=*/ false);
+   }
+ 
+   async #handleAddAssertionEvent(): Promise<void> {
+diff --git a/third_party/devtools-frontend/src/front_end/ui/legacy/components/source_frame/ImageView.ts b/third_party/devtools-frontend/src/front_end/ui/legacy/components/source_frame/ImageView.ts
+--- a/third_party/devtools-frontend/src/front_end/ui/legacy/components/source_frame/ImageView.ts
++++ b/third_party/devtools-frontend/src/front_end/ui/legacy/components/source_frame/ImageView.ts
+@@ -395,22 +395,12 @@ export class ImageView extends ImageViewBase {
+       suggestedName = decodeURIComponent(this.#parsedURL.displayName);
+     }
+ 
+-    const blob = this.#cachedContent.asBlob();
+-    if (!blob) {
+-      return;
+-    }
+-    try {
+-      const handle = await window.showSaveFilePicker({suggestedName});
+-      const writable = await handle.createWritable();
+-      await writable.write(blob);
+-      await writable.close();
+-    } catch (error) {
+-      // If the user aborts the action no need to report it, otherwise do.
+-      if (error.name === 'AbortError') {
+-        return;
+-      }
+-      throw error;
+-    }
++    // davidium: window.showSaveFilePicker does not exist (the File System
++    // Access pickers are off in every renderer), so the file goes through the
++    // browser's own save dialog, as the other "Save as" actions of DevTools do.
++    const fileName = suggestedName as Platform.DevToolsPath.RawPathString;
++    await Workspace.FileManager.FileManager.instance().save(fileName, this.#cachedContent, /* forceSaveAs=*/ true);
++    Workspace.FileManager.FileManager.instance().close(fileName);
+   }
+ 
+   #openInNewTab(): void {

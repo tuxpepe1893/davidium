@@ -154,6 +154,10 @@ gh release edit <tag> --notes-file <your notes> --draft=false    # publish
 
 Do not upload a `davidium-STANDIN-*` bundle (`--stand-in`): it is a test bundle and not a browser. The `.sha256` file holds the bundle's file name, so `sha256sum -c` works in the directory that holds both files. Users check the download the same way, install it with `flatpak install --user`, and run it as described above. Nothing in this repository is uploaded to Flathub.
 
+Say in the notes of every release that users must download and install it by hand. A bundle that is installed from a file has no remote for davidium itself, so `flatpak update` never offers a new davidium: `build-flatpak.sh` passes only `--runtime-repo` to `flatpak build-bundle`, which makes `flatpak update` fetch the runtime and `org.chromium.Chromium.BaseApp` from Flathub, and nothing else. The browser has no update check by design. Users replace the version: they download the new bundle from the [releases page](https://github.com/tuxpepe1893/davidium/releases) (there is no release yet), check its SHA-256 sum, run `flatpak uninstall --user io.github.tuxpepe1893.Davidium` (the app data, with bookmarks and settings, stays unless `--delete-data` is given) and `flatpak install --user` the new file.
+
+`flatpak update` for davidium would need a repository that the owner hosts over HTTPS and signs: `flatpak build-bundle --repo-url=<URL> --gpg-keys=<public key file>` on a repository whose commits are signed (`flatpak-builder --gpg-sign=<key id>`, then `flatpak build-update-repo --gpg-sign=<key id> build/flatpak/repo`), and the contents of `build/flatpak/repo` published at that URL. That is left to the owner and `build-flatpak.sh` does not offer it: it needs a hosting place and a signing key whose custody is the owner's decision, and the container run could not be tried here. Until then, releases are the files on the releases page.
+
 ## Build problems
 
 * **The build runs out of memory.** Lower `NINJA_JOBS`.

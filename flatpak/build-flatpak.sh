@@ -84,6 +84,12 @@ Install and run the result:
 The bundle names the Flathub runtime repository, so the runtime and
 org.chromium.Chromium.BaseApp 26.08 are installed from Flathub at that point.
 
+`flatpak update` updates only that runtime and base app. The bundle has no repository
+for davidium itself (this script passes --runtime-repo to flatpak build-bundle, and no
+--repo-url), and the browser has no update check by design. A new davidium version is
+installed by hand: uninstall the old one (flatpak uninstall --user
+io.github.tuxpepe1893.Davidium; bookmarks and settings stay) and install the new bundle.
+
 Why the container needs extra privileges
   flatpak-builder builds every module inside bubblewrap (bwrap), which creates
   user, mount and PID namespaces and mounts /proc. Docker's default seccomp profile
@@ -154,16 +160,30 @@ Permissions (finish-args in the manifest), and why each one is there
                             is in the app's own data directory, which Flatpak keeps
                             anyway; the rest of the profile is in memory and is deleted
                             at exit.
-  Compared with Flathub's org.chromium.Chromium and
-  io.github.ungoogled_software.ungoogled_chromium (finish-args as of 2026-12-09):
-  they grant --device=all, --share=ipc, --socket=cups, pcsc, bluetooth, system-talk to
-  bluez, Avahi and UPower, 12 session bus names, --own-name for MPRIS, and the
-  filesystems xdg-download, xdg-desktop, /tmp, xdg-run/pipewire-0, xdg-run/dconf, host-etc
-  (Brave), ~/.config/dconf, ~/.config/kioslaverc, home/.local/share/applications and icons
-  (PWAs), and --persist=.pki. davidium grants none of those, and adds
-  --env=FONTCONFIG_FILE, which they do not have. They are built from source with a
-  Flatpak sandbox patch in Chromium; davidium is built by docker/build/build.sh, so it uses
-  zypak (as the Brave and Google Chrome Flatpaks do) instead of that patch.
+  Compared with the two Chromium Flatpaks on Flathub (their manifests, read on 2026-12-10;
+  org.chromium.Chromium is on runtime 25.08, ungoogled-chromium on 26.08 like davidium):
+  org.chromium.Chromium (finish-args) grants --filesystem=home,
+  --filesystem=/run/.heim_org.h5l.kcm-socket, --device=all, --share=ipc, --socket=cups,
+  --socket=x11, --system-talk-name for org.bluez, org.freedesktop.Avahi and
+  org.freedesktop.UPower, 8 --talk-name entries (AppMenu.Registrar, FileManager1,
+  Notifications, ScreenSaver, secrets, kwalletd5, kwalletd6, SessionManager),
+  --own-name=org.mpris.MediaPlayer2.chromium.*, and --env=LD_LIBRARY_PATH for its codecs
+  extension. It does not grant pcsc, bluetooth, xdg-download, xdg-desktop, /tmp or
+  --persist.
+  io.github.ungoogled_software.ungoogled_chromium (finish-args) has no --filesystem=home.
+  It grants --device=all, --share=ipc, --socket=cups, --socket=pcsc, --allow=bluetooth,
+  --socket=x11, the same three --system-talk-name entries, 14 --talk-name entries (the 8
+  above, org.gnome.ScreenSaver, org.gnome.Mutter.IdleMonitor.*, org.cinnamon.ScreenSaver,
+  org.mate.ScreenSaver, org.xfce.ScreenSaver and ca.desrt.dconf), the same --own-name, the
+  filesystems xdg-download, xdg-desktop, /tmp, xdg-run/pipewire-0, xdg-run/dconf,
+  ~/.config/dconf (read-only), ~/.config/kioslaverc, /run/.heim_org.h5l.kcm-socket and
+  home/.local/share/applications and icons (create, for PWAs), --persist=.pki, and the
+  environment variables DCONF_USER_CONFIG_DIR, GIO_EXTRA_MODULES and GSETTINGS_BACKEND.
+  davidium grants none of those, uses --socket=fallback-x11 where both have --socket=x11,
+  and adds --env=FONTCONFIG_FILE and two shader-cache variables, which neither has. Both
+  are built from source with Flathub's "flatpak: Add initial sandbox support" patch for
+  Chromium; davidium is built by docker/build/build.sh, so it uses zypak (as the Brave
+  and Google Chrome Flatpaks do) instead of that patch.
 EOF
 }
 
