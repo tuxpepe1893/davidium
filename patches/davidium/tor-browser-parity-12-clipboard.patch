@@ -1,0 +1,473 @@
+# On exit the clipboard and the primary selection are emptied when they still hold what this browser wrote (the sequence number is the one recorded after its own last write), and every clipboard write carries the x-kde-passwordManagerHint target so clipboard managers keep it out of their history, as Tor Browser does (preserveClipboard=false, copyPrivateDataToClipboardCloudOrHistory=false). A change by another application is seen only once its notification is handled, so on X11 a copy made elsewhere in the last moment before the exit can still be replaced.
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -151,6 +151,7 @@ source_set("security_level") {
+ #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
+ test("davidium_unittests") {
+   sources = [
++    "clipboard_exit_policy_unittest.cc",
+     "connection_assist_regions_unittest.cc",
+     "connection_assist_unittest.cc",
+     "crypto_address_matcher_unittest.cc",
+@@ -181,6 +182,7 @@ test("davidium_unittests") {
+     ":tor_pt_config",
+     "//base:i18n",
+     "//testing/gtest",
++    "//ui/base/clipboard:clipboard_exit_policy",
+ 
+     # Not //base/test:run_all_unittests: it needs the test fonts, which the
+     # Chromium release tarball davidium builds from does not contain.
+diff --git a/chrome/browser/davidium/clipboard_exit_policy_unittest.cc b/chrome/browser/davidium/clipboard_exit_policy_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/clipboard_exit_policy_unittest.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "ui/base/clipboard/clipboard_exit_policy.h"
++
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace ui {
++
++namespace {
++
++// The browser uses ClipboardSequenceNumberToken; the rule only compares.
++using Tracker = OwnClipboardWriteTracker<std::string>;
++
++}  // namespace
++
++TEST(ClipboardExitPolicyTest, NothingWrittenHoldsNothing) {
++  Tracker tracker;
++  EXPECT_FALSE(tracker.HoldsOwnData("a"));
++  EXPECT_FALSE(tracker.HoldsOwnData(""));
++}
++
++TEST(ClipboardExitPolicyTest, WhatTheBrowserWroteIsOwnedWhileUnchanged) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/true, "after-write");
++  EXPECT_TRUE(tracker.HoldsOwnData("after-write"));
++  // Asking again changes nothing.
++  EXPECT_TRUE(tracker.HoldsOwnData("after-write"));
++}
++
++TEST(ClipboardExitPolicyTest, ChangeByAnotherApplicationIsNotOwned) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/true, "after-write");
++  // Another application took the buffer: the platform reports a new number.
++  EXPECT_FALSE(tracker.HoldsOwnData("after-foreign-change"));
++}
++
++TEST(ClipboardExitPolicyTest, LastWriteWins) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/true, "first");
++  tracker.RecordOffer(/*has_data=*/true, "second");
++  EXPECT_FALSE(tracker.HoldsOwnData("first"));
++  EXPECT_TRUE(tracker.HoldsOwnData("second"));
++}
++
++TEST(ClipboardExitPolicyTest, EmptyingTheBufferItselfLeavesNothingToClear) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/true, "after-write");
++  tracker.RecordOffer(/*has_data=*/false, "after-clear");
++  EXPECT_FALSE(tracker.HoldsOwnData("after-write"));
++  EXPECT_FALSE(tracker.HoldsOwnData("after-clear"));
++}
++
++TEST(ClipboardExitPolicyTest, WriteAfterOwnClearIsOwnedAgain) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/false, "after-clear");
++  tracker.RecordOffer(/*has_data=*/true, "after-second-write");
++  EXPECT_TRUE(tracker.HoldsOwnData("after-second-write"));
++}
++
++TEST(ClipboardExitPolicyTest, ForeignChangeThenBrowserWriteIsOwned) {
++  Tracker tracker;
++  tracker.RecordOffer(/*has_data=*/true, "first");
++  EXPECT_FALSE(tracker.HoldsOwnData("foreign"));
++  tracker.RecordOffer(/*has_data=*/true, "second");
++  EXPECT_TRUE(tracker.HoldsOwnData("second"));
++}
++
++TEST(ClipboardExitPolicyTest, BuffersAreTrackedSeparately) {
++  Tracker clipboard;
++  Tracker primary_selection;
++  clipboard.RecordOffer(/*has_data=*/true, "clipboard-1");
++  primary_selection.RecordOffer(/*has_data=*/true, "selection-1");
++  // The primary selection changes hands; the clipboard does not.
++  EXPECT_TRUE(clipboard.HoldsOwnData("clipboard-1"));
++  EXPECT_FALSE(primary_selection.HoldsOwnData("selection-foreign"));
++}
++
++}  // namespace ui
+diff --git a/ui/base/clipboard/BUILD.gn b/ui/base/clipboard/BUILD.gn
+--- a/ui/base/clipboard/BUILD.gn
++++ b/ui/base/clipboard/BUILD.gn
+@@ -106,6 +106,13 @@ source_set("url_file_parser") {
+   deps = [ "//base" ]
+ }
+ 
++# davidium: the rule that decides which clipboard buffers are emptied at exit
++# (header only, no dependencies, so it can be tested without a display:
++# //chrome/browser/davidium:davidium_unittests).
++source_set("clipboard_exit_policy") {
++  sources = [ "clipboard_exit_policy.h" ]
++}
++
+ component("clipboard") {
+   output_name = "ui_base_clipboard"
+ 
+@@ -199,6 +206,7 @@ component("clipboard") {
+         "clipboard_ozone.h",
+       ]
+       deps += [
++        ":clipboard_exit_policy",
+         "//ui/base",
+         "//ui/ozone",
+       ]
+diff --git a/ui/base/clipboard/clipboard_exit_policy.h b/ui/base/clipboard/clipboard_exit_policy.h
+new file mode 100644
+--- /dev/null
++++ b/ui/base/clipboard/clipboard_exit_policy.h
+@@ -0,0 +1,60 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_BASE_CLIPBOARD_CLIPBOARD_EXIT_POLICY_H_
++#define UI_BASE_CLIPBOARD_CLIPBOARD_EXIT_POLICY_H_
++
++#include <optional>
++
++namespace ui {
++
++// davidium: when the browser exits, the clipboard (and, on X11 and Wayland,
++// the primary selection) is emptied if it still holds what this browser wrote.
++// Tor Browser does the same for content copied in a private window
++// (browser.privatebrowsing.preserveClipboard=false, tor-browser#42154,
++// browser/modules/ClipboardPrivacy.sys.mjs: it hashes the clipboard when the
++// focus moves, remembers whether the change happened in a private window, and
++// at the last private window's close or at shutdown empties the clipboard only
++// when the hash is unchanged). In davidium every window is part of the wiped
++// session, so "written by a private window" becomes "written by this browser".
++//
++// Chromium gives the exact signal Tor Browser has to approximate with a hash:
++// the platform clipboard replaces the buffer's sequence number token on every
++// change, the browser's own offers included and another application's too. A
++// buffer therefore still holds the browser's data exactly when its sequence
++// number is the one recorded right after the browser's last non-empty write.
++// Data that another application put there since (or that the browser never
++// wrote) never matches, so it is never cleared.
++//
++// This class holds that rule for one buffer. It is a template over the token
++// type (ClipboardSequenceNumberToken in the browser; anything that compares
++// with == in the tests) so that it has no dependency at all and can be tested
++// without a display.
++template <typename SequenceNumber>
++class OwnClipboardWriteTracker {
++ public:
++  // The browser offered data to the buffer. `has_data` is false for an offer
++  // of nothing (the browser emptied the buffer itself), `sequence_number` is
++  // the buffer's token right after the offer.
++  void RecordOffer(bool has_data, const SequenceNumber& sequence_number) {
++    if (has_data) {
++      written_ = sequence_number;
++    } else {
++      written_.reset();
++    }
++  }
++
++  // Whether the buffer, whose sequence number is now `current`, still holds
++  // what the browser wrote last.
++  bool HoldsOwnData(const SequenceNumber& current) const {
++    return written_.has_value() && *written_ == current;
++  }
++
++ private:
++  std::optional<SequenceNumber> written_;
++};
++
++}  // namespace ui
++
++#endif  // UI_BASE_CLIPBOARD_CLIPBOARD_EXIT_POLICY_H_
+diff --git a/ui/base/clipboard/clipboard_ozone.cc b/ui/base/clipboard/clipboard_ozone.cc
+--- a/ui/base/clipboard/clipboard_ozone.cc
++++ b/ui/base/clipboard/clipboard_ozone.cc
+@@ -32,6 +32,7 @@
+ #include "third_party/skia/include/core/SkBitmap.h"
+ #include "ui/base/clipboard/clipboard_buffer.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
++#include "ui/base/clipboard/clipboard_exit_policy.h"
+ #include "ui/base/clipboard/clipboard_metrics.h"
+ #include "ui/base/clipboard/clipboard_monitor.h"
+ #include "ui/base/clipboard/clipboard_util.h"
+@@ -151,7 +152,27 @@ class ClipboardOzone::AsyncClipboardOzone {
+   AsyncClipboardOzone& operator=(const AsyncClipboardOzone&) = delete;
+   ~AsyncClipboardOzone() = default;
+ 
+-  void OnPreShutdown() { platform_clipboard_ = nullptr; }
++  void OnPreShutdown() {
++    // davidium: empty what this browser wrote before the platform clipboard
++    // goes away. See clipboard_exit_policy.h; Tor Browser:
++    // browser/modules/ClipboardPrivacy.sys.mjs (emptyPrivate() at shutdown).
++    // Chromium has no clipboard manager hand-off on this path (no
++    // SAVE_TARGETS request on X11), so nothing of it is handed over.
++    // A change by another application is seen only once its notification
++    // has been handled (on X11, the XFixes event); there is no synchronous
++    // owner query here, so a copy made elsewhere in the last moment before
++    // the exit can still be replaced by this empty offer.
++    if (platform_clipboard_) {
++      for (ClipboardBuffer buffer :
++           {ClipboardBuffer::kCopyPaste, ClipboardBuffer::kSelection}) {
++        if (IsBufferSupported(buffer) &&
++            own_writes_[buffer].HoldsOwnData(GetSequenceNumber(buffer))) {
++          Clear(buffer);
++        }
++      }
++    }
++    platform_clipboard_ = nullptr;
++  }
+ 
+   bool IsSelectionBufferAvailable() const {
+     return platform_clipboard_->IsSelectionBufferAvailable();
+@@ -270,6 +291,12 @@ class ClipboardOzone::AsyncClipboardOzone {
+   void Offer(ClipboardBuffer buffer, PlatformClipboard::DataMap data_map) {
+     offered_data_[buffer] = data_map;
+     platform_clipboard_->OfferClipboardData(buffer, data_map);
++    // The platform clipboards bump the sequence number synchronously while
++    // they take the offer (OnClipboardDataChanged()), so this is the state
++    // right after the browser's own write. If one ever reported it later, the
++    // numbers would differ and the exit step would leave the buffer alone.
++    own_writes_[buffer].RecordOffer(!data_map.empty(),
++                                    GetSequenceNumber(buffer));
+   }
+ 
+   void OnClipboardDataChanged(ClipboardBuffer buffer) {
+@@ -322,6 +349,11 @@ class ClipboardOzone::AsyncClipboardOzone {
+   ClipboardSequenceNumberToken clipboard_sequence_number_;
+   ClipboardSequenceNumberToken selection_sequence_number_;
+ 
++  // davidium: what this browser last wrote to each buffer, to empty it at exit.
++  base::flat_map<ClipboardBuffer,
++                 OwnClipboardWriteTracker<ClipboardSequenceNumberToken>>
++      own_writes_;
++
+   base::WeakPtrFactory<AsyncClipboardOzone> weak_factory_;
+ };
+ 
+@@ -697,11 +729,13 @@ void ClipboardOzone::WritePortableTextRepresentation(
+   async_clipboard_ozone_->OfferData(ClipboardBuffer::kSelection);
+ }
+ 
+-void ClipboardOzone::WritePrivacyMetadata(PrivacyTypes privacy_types) {
+-  if ((privacy_types & (PrivacyTypes::kNoLocalClipboardHistory |
+-                        PrivacyTypes::kNoDisplay)) == 0) {
+-    return;
+-  }
++void ClipboardOzone::WritePrivacyMetadata(PrivacyTypes /*privacy_types*/) {
++  // davidium: every write of the browser asks clipboard managers to keep it
++  // out of their history, whatever the caller said. Tor Browser sets
++  // clipboard.copyPrivateDataToClipboardCloudOrHistory=false, which adds this
++  // same x-kde-passwordManagerHint=secret target (widget/gtk/nsClipboard.cpp)
++  // to everything copied in a private window, and every Tor Browser window is
++  // one (browser.privatebrowsing.autostart=true).
+   if (async_clipboard_ozone_->HasFormatToOffer(
+           kMimeTypeLinuxPasswordManagerHint)) {
+     return;
+diff --git a/ui/base/clipboard/clipboard_ozone_unittest.cc b/ui/base/clipboard/clipboard_ozone_unittest.cc
+--- a/ui/base/clipboard/clipboard_ozone_unittest.cc
++++ b/ui/base/clipboard/clipboard_ozone_unittest.cc
+@@ -12,6 +12,7 @@
+ #include <vector>
+ 
+ #include "base/containers/flat_map.h"
++#include "base/containers/span.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/ref_counted_memory.h"
+@@ -84,6 +85,16 @@ class FakePlatformClipboard : public PlatformClipboard {
+ 
+   bool IsSelectionBufferAvailable() const override { return true; }
+ 
++  // Another application takes `buffer`: new data, not owned by the browser,
++  // and the platform reports the change.
++  void SimulateExternalChange(ClipboardBuffer buffer, const DataMap& data_map) {
++    data_map_[buffer] = data_map;
++    is_owner_[buffer] = false;
++    if (callback_) {
++      callback_.Run(buffer);
++    }
++  }
++
+   const DataMap& GetDataMap(ClipboardBuffer buffer) const {
+     static const base::NoDestructor<DataMap> kEmptyMap;
+     auto it = data_map_.find(buffer);
+@@ -130,6 +141,9 @@ class ClipboardOzoneTest : public testing::Test {
+ 
+   Clipboard* clipboard() { return Clipboard::GetForCurrentThread(); }
+ 
++  // What the browser's shutdown does (BrowserMainLoop::PreShutdown()).
++  void PreShutdown() { clipboard_ozone_->OnPreShutdown(); }
++
+   void WriteTextWithPrivacyTypes(std::string text,
+                                  Clipboard::PrivacyTypes privacy_types) {
+     ClipboardOzone::ObjectMap objects;
+@@ -148,7 +162,10 @@ class ClipboardOzoneTest : public testing::Test {
+   raw_ptr<ClipboardOzone> clipboard_ozone_ = nullptr;
+ };
+ 
+-TEST_F(ClipboardOzoneTest, PublicTextMirrorsToSelectionWithoutPasswordHint) {
++// davidium: every write carries the password manager hint, so that clipboard
++// managers keep it out of their history (Tor Browser's
++// clipboard.copyPrivateDataToClipboardCloudOrHistory=false).
++TEST_F(ClipboardOzoneTest, PublicTextMirrorsToSelectionWithPasswordHint) {
+   {
+     ScopedClipboardWriter writer(ClipboardBuffer::kCopyPaste);
+     writer.WriteText(u"public text");
+@@ -159,7 +176,7 @@ TEST_F(ClipboardOzoneTest, PublicTextMirrorsToSelectionWithoutPasswordHint) {
+   ASSERT_TRUE(copy_paste_map.contains(kMimeTypePlainText));
+   EXPECT_EQ(base::as_string_view(*copy_paste_map.at(kMimeTypePlainText)),
+             "public text");
+-  EXPECT_FALSE(copy_paste_map.contains(kMimeTypeLinuxPasswordManagerHint));
++  ExpectExactSecretHint(copy_paste_map);
+ 
+   EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection),
+             1);
+@@ -168,7 +185,7 @@ TEST_F(ClipboardOzoneTest, PublicTextMirrorsToSelectionWithoutPasswordHint) {
+   ASSERT_TRUE(selection_map.contains(kMimeTypePlainText));
+   EXPECT_EQ(base::as_string_view(*selection_map.at(kMimeTypePlainText)),
+             "public text");
+-  EXPECT_FALSE(selection_map.contains(kMimeTypeLinuxPasswordManagerHint));
++  ExpectExactSecretHint(selection_map);
+ }
+ 
+ TEST_F(ClipboardOzoneTest,
+@@ -248,19 +265,120 @@ TEST_F(ClipboardOzoneTest, MarkAsOffTheRecordWritesSecretHintOnBothBuffers) {
+   ExpectExactSecretHint(selection_map);
+ }
+ 
+-TEST_F(ClipboardOzoneTest, NoCloudClipboardOnlyDoesNotWritePasswordHint) {
++TEST_F(ClipboardOzoneTest, NoCloudClipboardOnlyStillWritesPasswordHint) {
+   WriteTextWithPrivacyTypes("cloud-excluded text",
+                             Clipboard::PrivacyTypes::kNoCloudClipboard);
+ 
+   const auto& copy_paste_map =
+       fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kCopyPaste);
+   ASSERT_TRUE(copy_paste_map.contains(kMimeTypePlainText));
+-  EXPECT_FALSE(copy_paste_map.contains(kMimeTypeLinuxPasswordManagerHint));
++  ExpectExactSecretHint(copy_paste_map);
+ 
+   const auto& selection_map =
+       fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection);
+   ASSERT_TRUE(selection_map.contains(kMimeTypePlainText));
+-  EXPECT_FALSE(selection_map.contains(kMimeTypeLinuxPasswordManagerHint));
++  ExpectExactSecretHint(selection_map);
++}
++
++// davidium: at exit the clipboard and the primary selection are emptied when
++// they still hold what the browser wrote (see clipboard_exit_policy.h).
++TEST_F(ClipboardOzoneTest, ShutdownEmptiesWhatTheBrowserWrote) {
++  {
++    ScopedClipboardWriter writer(ClipboardBuffer::kCopyPaste);
++    writer.WriteText(u"copied in the browser");
++  }
++  ASSERT_FALSE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kCopyPaste).empty());
++  ASSERT_FALSE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection).empty());
++  const int copy_paste_offers =
++      fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste);
++  const int selection_offers =
++      fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection);
++
++  PreShutdown();
++
++  EXPECT_TRUE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kCopyPaste).empty());
++  EXPECT_TRUE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection).empty());
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste),
++            copy_paste_offers + 1);
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection),
++            selection_offers + 1);
++}
++
++TEST_F(ClipboardOzoneTest, ShutdownEmptiesPrimarySelectionWrittenOnItsOwn) {
++  {
++    ScopedClipboardWriter writer(ClipboardBuffer::kSelection);
++    writer.WriteText(u"selected in a page");
++  }
++  ASSERT_FALSE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection).empty());
++
++  PreShutdown();
++
++  EXPECT_TRUE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection).empty());
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste),
++            0);
++}
++
++TEST_F(ClipboardOzoneTest, ShutdownKeepsWhatAnotherApplicationPut) {
++  {
++    ScopedClipboardWriter writer(ClipboardBuffer::kCopyPaste);
++    writer.WriteText(u"copied in the browser");
++  }
++  PlatformClipboard::DataMap other_data;
++  other_data[kMimeTypePlainText] = base::MakeRefCounted<base::RefCountedBytes>(
++      base::as_byte_span(std::string_view("from another application")));
++  fake_platform_clipboard_.SimulateExternalChange(ClipboardBuffer::kCopyPaste,
++                                                  other_data);
++  const int copy_paste_offers =
++      fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste);
++
++  PreShutdown();
++
++  // The clipboard belongs to the other application now: not touched.
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste),
++            copy_paste_offers);
++  const auto& copy_paste_map =
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kCopyPaste);
++  ASSERT_TRUE(copy_paste_map.contains(kMimeTypePlainText));
++  EXPECT_EQ(base::as_string_view(*copy_paste_map.at(kMimeTypePlainText)),
++            "from another application");
++  // The primary selection is still the browser's own and is emptied.
++  EXPECT_TRUE(
++      fake_platform_clipboard_.GetDataMap(ClipboardBuffer::kSelection).empty());
++}
++
++TEST_F(ClipboardOzoneTest, ShutdownWithNothingWrittenOffersNothing) {
++  PreShutdown();
++
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste),
++            0);
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection),
++            0);
++}
++
++TEST_F(ClipboardOzoneTest, ShutdownAfterTheBrowserClearedItDoesNothing) {
++  {
++    ScopedClipboardWriter writer(ClipboardBuffer::kCopyPaste);
++    writer.WriteText(u"copied in the browser");
++  }
++  clipboard()->Clear(ClipboardBuffer::kCopyPaste);
++  clipboard()->Clear(ClipboardBuffer::kSelection);
++  const int copy_paste_offers =
++      fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste);
++  const int selection_offers =
++      fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection);
++
++  PreShutdown();
++
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kCopyPaste),
++            copy_paste_offers);
++  EXPECT_EQ(fake_platform_clipboard_.GetOfferCount(ClipboardBuffer::kSelection),
++            selection_offers);
+ }
+ 
+ }  // namespace ui

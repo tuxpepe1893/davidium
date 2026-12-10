@@ -1,0 +1,588 @@
+# New Identity stops every tab and ends its renderer before closing the windows (Tor Browser disableAllJS), and davidium is a single-profile browser by default: no Add profile, no Guest, no profile picker or profile menu (Tor Browser browser.profiles.enabled=false).
+diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
+--- a/chrome/browser/profiles/profiles_state.cc
++++ b/chrome/browser/profiles/profiles_state.cc
+@@ -112,15 +112,22 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
+   registry->RegisterListPref(prefs::kProfilesDeleted);
+ 
+   // Preferences about the user manager.
+-  registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnabled, true);
++  // davidium: a single-profile browser, like Tor Browser 16.0, which sets
++  // browser.profiles.enabled=false (000-tor-browser.js, tor-browser#45237). No
++  // "Add profile", no Guest window, and the profile picker is not shown at
++  // start-up. The enterprise policies BrowserAddPersonEnabled and
++  // BrowserGuestModeEnabled can still turn the first two on; the default is
++  // off, and no setting of davidium's own does it. See
++  // IsMultipleProfilesUiEnabled().
++  registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnabled, false);
+   registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnforced, false);
+-  registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, true);
++  registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, false);
+   registry->RegisterBooleanPref(prefs::kForceBrowserSignin, false);
+   registry->RegisterBooleanPref(prefs::kBrowserShowProfilePickerOnStartup,
+                                 true);
+   registry->RegisterIntegerPref(
+       prefs::kBrowserProfilePickerAvailabilityOnStartup,
+-      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
++      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kDisabled));
+   registry->RegisterBooleanPref(prefs::kBrowserProfilePickerShown, false);
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+   registry->RegisterBooleanPref(
+@@ -278,6 +285,10 @@ bool IsGuestModeEnabled() {
+   return true;
+ }
+ 
++bool IsMultipleProfilesUiEnabled() {
++  return IsProfileCreationAllowed() || !IsGuestModeGloballyDisabledInternal();
++}
++
+ bool IsGuestModeEnabled(const Profile& profile) {
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   ProfileAttributesEntry* profile_attributes =
+diff --git a/chrome/browser/profiles/profiles_state.h b/chrome/browser/profiles/profiles_state.h
+--- a/chrome/browser/profiles/profiles_state.h
++++ b/chrome/browser/profiles/profiles_state.h
+@@ -108,6 +108,14 @@ bool IsProfileCreationAllowed();
+ // associated with a specific profile.
+ bool IsGuestModeEnabled();
+ 
++// davidium: whether the multiple-profiles interface is available at all, that
++// is, whether adding a profile or a guest window is allowed by prefs. Both are
++// off by default (Tor Browser 16.0: browser.profiles.enabled=false). When this
++// is false the profile submenu of the app menu, the avatar button of a regular
++// profile, the commands that open the profile picker, a guest window or a new
++// profile, and the profile picker's menu entry points are not offered.
++bool IsMultipleProfilesUiEnabled();
++
+ // Returns true if guest mode is allowed by prefs, for an entry point that is
+ // associated with |profile|.
+ bool IsGuestModeEnabled(const Profile& profile);
+diff --git a/chrome/browser/profiles/profiles_state_unittest.cc b/chrome/browser/profiles/profiles_state_unittest.cc
+--- a/chrome/browser/profiles/profiles_state_unittest.cc
++++ b/chrome/browser/profiles/profiles_state_unittest.cc
+@@ -15,6 +15,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/common/chrome_constants.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/pref_names.h"
+@@ -305,3 +306,67 @@ TEST_F(GetLastUsedProfileBaseNameTest, ReturnsUnknownLastUsedProfile) {
+   EXPECT_EQ(base::FilePath::FromASCII(kProfile1), GetLastUsedProfileBaseName());
+ }
+ #endif  // BUILDFLAG(IS_ANDROID)
++
++#if !BUILDFLAG(IS_ANDROID)
++// davidium: a single-profile browser by default, like Tor Browser 16.0
++// (browser.profiles.enabled=false, tor-browser#45237).
++TEST(ProfilesStateDavidiumTest, RegisteredDefaultsAreSingleProfile) {
++  TestingPrefServiceSimple local_state;
++  profiles::RegisterPrefs(local_state.registry());
++
++  EXPECT_FALSE(local_state.GetBoolean(prefs::kBrowserAddPersonEnabled));
++  EXPECT_FALSE(local_state.GetBoolean(prefs::kBrowserGuestModeEnabled));
++  EXPECT_FALSE(local_state.GetBoolean(prefs::kBrowserGuestModeEnforced));
++  EXPECT_EQ(static_cast<int>(ProfilePicker::AvailabilityOnStartup::kDisabled),
++            local_state.GetInteger(
++                prefs::kBrowserProfilePickerAvailabilityOnStartup));
++}
++
++TEST(ProfilesStateDavidiumTest, GuestSwitchIsIgnoredByDefault) {
++  TestingPrefServiceSimple local_state;
++  profiles::RegisterPrefs(local_state.registry());
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  command_line.AppendSwitch("guest");
++
++  EXPECT_FALSE(profiles::IsGuestModeRequested(command_line, &local_state,
++                                              /*show_warning=*/false));
++
++  // An enterprise policy can still allow it.
++  local_state.SetBoolean(prefs::kBrowserGuestModeEnabled, true);
++  EXPECT_TRUE(profiles::IsGuestModeRequested(command_line, &local_state,
++                                             /*show_warning=*/false));
++}
++
++class ProfilesStateDavidiumBrowserProcessTest : public testing::Test {
++ public:
++  ProfilesStateDavidiumBrowserProcessTest()
++      : profile_manager_(TestingBrowserProcess::GetGlobal()) {}
++
++  void SetUp() override { ASSERT_TRUE(profile_manager_.SetUp()); }
++
++  PrefService& local_state() {
++    return *TestingBrowserProcess::GetGlobal()->local_state();
++  }
++
++ private:
++  content::BrowserTaskEnvironment task_environment_;
++  TestingProfileManager profile_manager_;
++};
++
++TEST_F(ProfilesStateDavidiumBrowserProcessTest, NoMultipleProfilesUiByDefault) {
++  EXPECT_FALSE(profiles::IsProfileCreationAllowed());
++  EXPECT_FALSE(profiles::IsGuestModeEnabled());
++  EXPECT_FALSE(profiles::IsMultipleProfilesUiEnabled());
++}
++
++TEST_F(ProfilesStateDavidiumBrowserProcessTest,
++       EitherPrefTurnsTheProfileUiOn) {
++  local_state().SetBoolean(prefs::kBrowserAddPersonEnabled, true);
++  EXPECT_TRUE(profiles::IsMultipleProfilesUiEnabled());
++  local_state().SetBoolean(prefs::kBrowserAddPersonEnabled, false);
++  EXPECT_FALSE(profiles::IsMultipleProfilesUiEnabled());
++
++  local_state().SetBoolean(prefs::kBrowserGuestModeEnabled, true);
++  EXPECT_TRUE(profiles::IsMultipleProfilesUiEnabled());
++}
++#endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/profiles/profiles_state.h"
+ #include "chrome/browser/sessions/tab_restore_service_factory.h"
+ #include "chrome/browser/sharing_hub/sharing_hub_features.h"
+ #include "chrome/browser/shell_integration.h"
+@@ -2007,9 +2008,16 @@ void BrowserCommandController::InitCommandState() {
+   command_updater_->UpdateCommandEnabled(IDC_CUSTOMIZE_CHROME, true);
+   command_updater_->UpdateCommandEnabled(IDC_CLOSE_PROFILE, true);
+   command_updater_->UpdateCommandEnabled(IDC_MANAGE_GOOGLE_ACCOUNT, true);
+-  command_updater_->UpdateCommandEnabled(IDC_OPEN_GUEST_PROFILE, true);
+-  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_PROFILE, true);
+-  command_updater_->UpdateCommandEnabled(IDC_MANAGE_CHROME_PROFILES, true);
++  // davidium: a single-profile browser (Tor Browser 16.0:
++  // browser.profiles.enabled=false). Guest and "Add profile" follow the prefs
++  // that are off by default; "Manage profiles" opens the picker, which has
++  // nothing to manage.
++  command_updater_->UpdateCommandEnabled(IDC_OPEN_GUEST_PROFILE,
++                                         profiles::IsGuestModeEnabled());
++  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_PROFILE,
++                                         profiles::IsProfileCreationAllowed());
++  command_updater_->UpdateCommandEnabled(
++      IDC_MANAGE_CHROME_PROFILES, profiles::IsMultipleProfilesUiEnabled());
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   if (profile()->IsIncognitoProfile()) {
+@@ -2027,8 +2035,12 @@ void BrowserCommandController::InitCommandState() {
+   command_updater_->UpdateCommandEnabled(
+       IDC_SHOW_AVATAR_MENU, /*state=*/profile()->IsIncognitoProfile());
+ #else
+-  command_updater_->UpdateCommandEnabled(IDC_SHOW_AVATAR_MENU,
+-                                         /*state=*/normal_window);
++  // davidium: a regular profile has no avatar button (see
++  // AvatarToolbarButtonInterface::CanShowForProfile()), so no shortcut for it.
++  command_updater_->UpdateCommandEnabled(
++      IDC_SHOW_AVATAR_MENU,
++      /*state=*/normal_window && (!profile()->IsRegularProfile() ||
++                                  profiles::IsMultipleProfilesUiEnabled()));
+ #endif
+   command_updater_->UpdateCommandEnabled(IDC_CARET_BROWSING_TOGGLE, true);
+   // Navigation commands
+diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BUILD.gn
+--- a/chrome/browser/ui/davidium/BUILD.gn
++++ b/chrome/browser/ui/davidium/BUILD.gn
+@@ -29,6 +29,7 @@ source_set("davidium") {
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/keep_alive_registry",
+     "//content/public/browser",
++    "//content/public/common",
+     "//extensions/browser",
+     "//extensions/common",
+     "//services/network/public/mojom",
+diff --git a/chrome/browser/ui/davidium/new_identity.cc b/chrome/browser/ui/davidium/new_identity.cc
+--- a/chrome/browser/ui/davidium/new_identity.cc
++++ b/chrome/browser/ui/davidium/new_identity.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/davidium/new_identity.h"
+ 
+ #include <memory>
++#include <set>
+ #include <utility>
+ #include <vector>
+ 
+@@ -35,10 +36,14 @@
+ #include "content/public/browser/browsing_data_remover.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/reload_type.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/common/result_codes.h"
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
++#include "extensions/browser/process_map.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_id.h"
+ #include "extensions/common/manifest.h"
+@@ -126,9 +131,66 @@ class NewIdentityRunner : public content::BrowsingDataRemover::Observer {
+ 
+   ~NewIdentityRunner() override { g_running = false; }
+ 
+-  // Step 1: close every window. Unload handlers are skipped, like Tor
+-  // Browser, which switches JavaScript off first.
++  // Step 1, part one. Tor Browser: newidentity.js, run() starts with
++  // disableAllJS(): for every tab it sets browsingContext.allowJavascript to
++  // false, calls webNavigation.stop(STOP_ALL), resets window.name and calls
++  // suppressEventHandling(true), and only then closes the tabs. Chromium has no
++  // switch that turns script off in a page that is already running, so this
++  // does the two things that matter for the same reason (nothing may run or
++  // start loading while the data is cleared):
++  //   * WebContents::Stop() on every tab of the profile stops the navigations
++  //     in every frame, pending ones included (webNavigation.stop). It does not
++  //     stop the subresource loads of a page that stays alive, nor its script;
++  //   * the renderer processes of those tabs are then terminated without
++  //     running any unload handler (RenderProcessHost::Shutdown), which stops
++  //     the page's script and drops every request it had started (the URL
++  //     loader pipes close, so the network service cancels them). This is what
++  //     allowJavascript = false and suppressEventHandling do in Tor Browser.
++  // window.name needs no reset: every window of the profile is closed next, so
++  // no browsing context outlives this step (Tor Browser keeps one window).
++  // Differences: the tabs show the "Aw, Snap" page for a moment before the
++  // windows close, and a renderer that hosts an extension (a page of NoScript,
++  // for example) is left alone, because killing it would make Chromium show
++  // the extension crash notification; the extensions are reloaded in step 3.
++  // The tabs of other profiles and non-tab contents (extension background
++  // pages) are not touched.
++  void StopPages() {
++    std::set<content::RenderProcessHost*> processes;
++    extensions::ProcessMap* process_map =
++        extensions::ProcessMap::Get(profile_);
++    GlobalBrowserCollection::GetInstance()->ForEach(
++        [&](BrowserWindowInterface* browser) {
++          if (browser->GetProfile()->GetOriginalProfile() != profile_) {
++            return true;
++          }
++          TabStripModel* tab_strip = browser->GetTabStripModel();
++          for (int i = 0; i < tab_strip->count(); ++i) {
++            content::WebContents* contents = tab_strip->GetWebContentsAt(i);
++            if (!contents) {
++              continue;
++            }
++            contents->Stop();
++            contents->ForEachRenderFrameHost(
++                [&](content::RenderFrameHost* frame) {
++                  content::RenderProcessHost* process = frame->GetProcess();
++                  if (process && !(process_map &&
++                                   process_map->Contains(process->GetID()))) {
++                    processes.insert(process);
++                  }
++                });
++          }
++          return true;
++        });
++    for (content::RenderProcessHost* process : processes) {
++      process->Shutdown(content::RESULT_CODE_KILLED);
++    }
++  }
++
++  // Step 1: close every window. Only the beforeunload prompts are skipped
++  // (skip_beforeunload); the pages have been stopped and their renderers
++  // terminated by StopPages(), so no unload or pagehide handler can run.
+   void CloseWindows() {
++    StopPages();
+     chrome::CloseAllBrowsersWithProfile(profile_, /*skip_beforeunload=*/true);
+     poll_timer_.Start(FROM_HERE, kWindowPollInterval, this,
+                       &NewIdentityRunner::PollWindows);
+diff --git a/chrome/browser/ui/davidium/new_identity.h b/chrome/browser/ui/davidium/new_identity.h
+--- a/chrome/browser/ui/davidium/new_identity.h
++++ b/chrome/browser/ui/davidium/new_identity.h
+@@ -12,7 +12,10 @@ namespace davidium {
+ 
+ // "New Identity", like Tor Browser's (browser/components/newidentity/content/
+ // newidentity.js). After the user confirms, this
+-//   1. closes every window and tab of the profile,
++//   1. stops the navigations of every tab of the profile and terminates the
++//      tabs' renderer processes (no page script runs and no unload handler
++//      fires; Tor Browser switches JavaScript off and stops all navigation),
++//      then closes every window and tab of the profile,
+ //   2. clears the profile's browsing data (history, cookies, site storage,
+ //      caches, downloads list, form data, site permissions) for web origins;
+ //      the storage of the bundled extensions is left alone,
+diff --git a/chrome/browser/ui/profiles/profile_picker_unittest.cc b/chrome/browser/ui/profiles/profile_picker_unittest.cc
+--- a/chrome/browser/ui/profiles/profile_picker_unittest.cc
++++ b/chrome/browser/ui/profiles/profile_picker_unittest.cc
+@@ -91,12 +91,26 @@ class ProfilePickerTest : public testing::Test {
+   TestingProfileManager testing_profile_manager_;
+ };
+ 
++// davidium: the picker is not shown at start-up by default, even when more than
++// one profile exists (a single-profile browser; Tor Browser 16.0:
++// browser.profiles.enabled=false).
+ TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesDefault) {
+   testing_profile_manager().CreateTestingProfile("profile1");
+   testing_profile_manager().CreateTestingProfile("profile2");
+   ASSERT_TRUE(
+       local_state().GetBoolean(prefs::kBrowserShowProfilePickerOnStartup));
+ 
++  EXPECT_EQ(ProfilePicker::GetStartupMode(),
++            StartupProfileMode::kBrowserWindow);
++}
++
++TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesStartupEnabled) {
++  testing_profile_manager().CreateTestingProfile("profile1");
++  testing_profile_manager().CreateTestingProfile("profile2");
++  local_state().SetInteger(
++      prefs::kBrowserProfilePickerAvailabilityOnStartup,
++      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
++
+   EXPECT_EQ(ProfilePicker::GetStartupMode(),
+             StartupProfileMode::kProfilePicker);
+ }
+@@ -129,6 +143,10 @@ TEST_F(ProfilePickerTest, ShouldShowAtLaunchSingleProfileDisabledStartup) {
+ 
+ TEST_F(ProfilePickerTest,
+        ShouldShowAtLaunchProfileEmailSwitchCreateProfileNoMatchingProfile) {
++  // davidium: the picker is disabled at start-up by default.
++  local_state().SetInteger(
++      prefs::kBrowserProfilePickerAvailabilityOnStartup,
++      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
+   {
+     TestingProfile* profile1 =
+         testing_profile_manager().CreateTestingProfile("profile1");
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -2064,20 +2064,27 @@ void AppMenuModel::Build() {
+   AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
+-  sub_menus_.push_back(std::make_unique<ProfileSubMenuModel>(
+-      this, browser()->GetProfile(),
+-      BrowserWindow::FromBrowser(browser())->GetColorProvider()));
+-  auto* const profile_submenu_model =
+-      static_cast<ProfileSubMenuModel*>(sub_menus_.back().get());
+-  AddSubMenu(kProfileMenuPlaceholder, profile_submenu_model->profile_name(),
+-             profile_submenu_model);
+-  SetIconForCommandId(kProfileMenuPlaceholder,
+-                      profile_submenu_model->avatar_image_model());
+-  SetElementIdentifierAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+-                         kProfileMenuItem);
+-  SetAccessibleNameAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+-                      profile_submenu_model->accessible_name());
+-  AddSeparator(ui::SPACING_SEPARATOR);
++  // davidium: a single-profile browser, like Tor Browser 16.0
++  // (browser.profiles.enabled=false). The profile submenu only offers other
++  // profiles, a guest window, "Add profile" and "Manage profiles", so it is
++  // left out unless an enterprise policy turned those on.
++  if (profiles::IsMultipleProfilesUiEnabled()) {
++    sub_menus_.push_back(std::make_unique<ProfileSubMenuModel>(
++        this, browser()->GetProfile(),
++        BrowserWindow::FromBrowser(browser())->GetColorProvider()));
++    auto* const profile_submenu_model =
++        static_cast<ProfileSubMenuModel*>(sub_menus_.back().get());
++    AddSubMenu(kProfileMenuPlaceholder, profile_submenu_model->profile_name(),
++               profile_submenu_model);
++    SetIconForCommandId(kProfileMenuPlaceholder,
++                        profile_submenu_model->avatar_image_model());
++    SetElementIdentifierAt(
++        GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
++        kProfileMenuItem);
++    SetAccessibleNameAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
++                        profile_submenu_model->accessible_name());
++    AddSeparator(ui::SPACING_SEPARATOR);
++  }
+ #endif
+ 
+   if (!browser_->GetProfile()->IsGuestSession()) {
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -713,40 +713,47 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+         Profile* profile = browser_window_interface_->GetProfile();
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
+-        std::u16string profile_name = GetProfileName(profile);
+-        std::optional<std::u16string> chip_text;
+-        section.AddSubmenu(
+-            kActionProfileSubmenu,
+-            [this, profile](AppMenuBuilder& sub) {
+-              sub.AddDynamicSection([this](actions::BaseAction* parent) {
+-                   profile_menu_->BuildSyncSection(parent);
+-                 })
+-                  .AddAction(kActionManageGoogleAccount)
+-                  .AddAction(kActionCustomizeChrome)
+-                  .AddAction(
+-                      kActionCloseProfile,
+-                      {.text_override = l10n_util::GetPluralStringFUTF16(
+-                           IDS_CLOSE_PROFILE, CountBrowsersFor(profile))})
+-                  .AddDynamicSection([this](actions::BaseAction* parent) {
+-                    profile_menu_->BuildOtherProfiles(parent);
+-                  })
+-                  .AddAction(kActionAddNewProfile);
+-              if (!g_browser_process || !g_browser_process->profile_manager() ||
+-                  profiles::IsGuestModeEnabled(*profile)) {
+-                sub.AddAction(
+-                    kActionOpenGuestProfile,
+-                    {.element_id = AppMenuModel::kProfileOpenGuestItem});
+-              }
+-              sub.AddAction(kActionManageChromeProfiles);
+-            },
+-            {.text_override = profile_name.empty()
+-                                  ? std::nullopt
+-                                  : std::make_optional(std::move(profile_name)),
+-             .icon_override = profile_menu_->GetProfileAvatarIcon(),
+-             .chip_text = std::move(chip_text),
+-             .item_height = AppMenuActionItem::ItemHeight::kExpanded,
+-             .element_id = AppMenuModel::kProfileMenuItem});
+-        section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
++        // davidium: a single-profile browser, like Tor Browser 16.0
++        // (browser.profiles.enabled=false); the same rule as
++        // AppMenuModel::Build() for the menu behind kAppMenuGlowUp.
++        if (profiles::IsMultipleProfilesUiEnabled()) {
++          std::u16string profile_name = GetProfileName(profile);
++          std::optional<std::u16string> chip_text;
++          section.AddSubmenu(
++              kActionProfileSubmenu,
++              [this, profile](AppMenuBuilder& sub) {
++                sub.AddDynamicSection([this](actions::BaseAction* parent) {
++                     profile_menu_->BuildSyncSection(parent);
++                   })
++                    .AddAction(kActionManageGoogleAccount)
++                    .AddAction(kActionCustomizeChrome)
++                    .AddAction(
++                        kActionCloseProfile,
++                        {.text_override = l10n_util::GetPluralStringFUTF16(
++                             IDS_CLOSE_PROFILE, CountBrowsersFor(profile))})
++                    .AddDynamicSection([this](actions::BaseAction* parent) {
++                      profile_menu_->BuildOtherProfiles(parent);
++                    })
++                    .AddAction(kActionAddNewProfile);
++                if (!g_browser_process ||
++                    !g_browser_process->profile_manager() ||
++                    profiles::IsGuestModeEnabled(*profile)) {
++                  sub.AddAction(
++                      kActionOpenGuestProfile,
++                      {.element_id = AppMenuModel::kProfileOpenGuestItem});
++                }
++                sub.AddAction(kActionManageChromeProfiles);
++              },
++              {.text_override =
++                   profile_name.empty()
++                       ? std::nullopt
++                       : std::make_optional(std::move(profile_name)),
++               .icon_override = profile_menu_->GetProfileAvatarIcon(),
++               .chip_text = std::move(chip_text),
++               .item_height = AppMenuActionItem::ItemHeight::kExpanded,
++               .element_id = AppMenuModel::kProfileMenuItem});
++          section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
++        }
+ #endif
+ 
+         if (!profile->IsGuestSession()) {
+diff --git a/chrome/browser/ui/views/profiles/profile_picker_view.cc b/chrome/browser/ui/views/profiles/profile_picker_view.cc
+--- a/chrome/browser/ui/views/profiles/profile_picker_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_picker_view.cc
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/profiles/profile_avatar_icon_util.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/profiles/profiles_state.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
+ #include "chrome/browser/signin/signin_promo.h"
+ #include "chrome/browser/signin/signin_util.h"
+@@ -159,8 +160,33 @@ void ClearLockedProfilesFirstBrowserKeepAlive() {
+ 
+ }  // namespace
+ 
++// davidium: the entry points that a user reaches from the profile menu or the
++// app menu. They open the picker to manage or add profiles, which a
++// single-profile browser (Tor Browser 16.0: browser.profiles.enabled=false)
++// does not offer. The picker stays available for the entry points that the
++// browser itself uses (a locked profile, no usable profile, first run).
++namespace {
++
++bool IsMenuEntryPointRefused(ProfilePicker::EntryPoint entry_point) {
++  switch (entry_point) {
++    case ProfilePicker::EntryPoint::kProfileMenuManageProfiles:
++    case ProfilePicker::EntryPoint::kProfileMenuAddNewProfile:
++    case ProfilePicker::EntryPoint::kAppMenuProfileSubMenuManageProfiles:
++    case ProfilePicker::EntryPoint::kAppMenuProfileSubMenuAddNewProfile:
++      return !profiles::IsMultipleProfilesUiEnabled();
++    default:
++      return false;
++  }
++}
++
++}  // namespace
++
+ // static
+ void ProfilePicker::Show(Params&& params) {
++  if (IsMenuEntryPointRefused(params.entry_point())) {
++    return;
++  }
++
+   // Re-open with new params if necessary.
+   if (g_profile_picker_view && g_profile_picker_view->MaybeReopen(params)) {
+     return;
+diff --git a/chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.cc b/chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.cc
+--- a/chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.cc
++++ b/chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/time/time.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profiles_state.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/interaction/browser_elements.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+@@ -24,9 +25,14 @@ bool AvatarToolbarButtonInterface::CanShowForProfile(Profile* profile) {
+           profile->GetOTRProfileID().IsCaptivePortal());
+ #else
+   // DevTools profiles are OffTheRecord, so hide it there.
++  // davidium: the avatar button of a regular profile only opens the profile
++  // menu (other profiles, guest, add profile), which a single-profile browser
++  // does not have (Tor Browser 16.0: browser.profiles.enabled=false). Incognito
++  // and Guest windows keep it, as their indicator.
+   return profile->IsIncognitoProfile() || profile->IsGuestSession() ||
+          profile->IsEnterpriseIsolatedModeProfile() ||
+-         profile->IsRegularProfile();
++         (profile->IsRegularProfile() &&
++          profiles::IsMultipleProfilesUiEnabled());
+ #endif
+ }
+ 
+diff --git a/chrome/browser/ui/webui/signin/profile_picker_handler.cc b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+--- a/chrome/browser/ui/webui/signin/profile_picker_handler.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+@@ -532,6 +532,12 @@ void ProfilePickerHandler::HandleLaunchGuestProfile(
+     const base::ListValue& args) {
+   // TODO(crbug.com/40123459): Add check |IsGuestModeEnabled| once policy
+   // checking has been added to the UI.
++  // davidium: Guest mode is off by default (Tor Browser 16.0:
++  // browser.profiles.enabled=false), also for a picker page that was opened
++  // by its address.
++  if (!profiles::IsGuestModeEnabled()) {
++    return;
++  }
+   ProfilePicker::PickProfile(
+       ProfileManager::GetGuestProfilePath(),
+       ProfilePicker::ProfilePickingArgs{.open_settings = false,
+@@ -615,6 +621,12 @@ void ProfilePickerHandler::HandleContinueWithoutAccount(
+     profile_color = args[0].GetInt();
+   }
+ 
++  // davidium: no new profile unless adding profiles is allowed by prefs (off by
++  // default; Tor Browser 16.0: browser.profiles.enabled=false).
++  if (!profiles::IsProfileCreationAllowed()) {
++    return;
++  }
++
+   RecordProfilePickerAction(ProfilePickerAction::kLaunchNewProfile);
+   ProfileMetrics::LogProfileAddNewUser(
+       ProfileMetrics::ADD_NEW_PROFILE_PICKER_LOCAL);
+@@ -841,6 +853,10 @@ void ProfilePickerHandler::OnProfileStatisticsReceived(
+ 
+ void ProfilePickerHandler::HandleSelectNewAccount(const base::ListValue& args) {
+   AllowJavascript();
++  // davidium: see HandleContinueWithoutAccount().
++  if (!profiles::IsProfileCreationAllowed()) {
++    return;
++  }
+   CHECK_EQ(1U, args.size());
+   std::optional<SkColor> profile_color = args[0].GetIfInt();
+   if (signin_util::IsForceSigninEnabled()) {

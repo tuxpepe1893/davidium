@@ -1,0 +1,821 @@
+# Letterboxing user interface as in Tor Browser: the page size shown while the window is resized, double-click on the margin to shrink the window to the page, and shrinking a window that still has its initial size when browser chrome above the page goes away.
+diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
+--- a/chrome/app/davidium_ui_strings.grdp
++++ b/chrome/app/davidium_ui_strings.grdp
+@@ -8,7 +8,9 @@
+        - the security level button and panel: toolkit/locales/en-US/toolkit/global/
+          base-browser.ftl, security-level-*;
+        - the crypto address warning: toolkit/locales/en-US/toolkit/global/tor-browser.ftl,
+-         crypto-safety-prompt-*. -->
++         crypto-safety-prompt-*;
++       - the letterboxing size status: toolkit/locales/en-US/toolkit/global/base-browser.ftl,
++         letterboxing-size-status. -->
+ <grit-part>
+   <!-- Onion-Location button in the address bar. -->
+   <message name="IDS_DAVIDIUM_ONION_AVAILABLE" desc="Text of the button in the address bar that appears when the site says that it also has an onion service (a version of the site on the Tor network, with an address that ends in .onion). Clicking it opens the onion version of the page.">
+@@ -73,4 +75,9 @@
+   <message name="IDS_DAVIDIUM_CRYPTO_WARNING_DISMISS" desc="Button of the cryptocurrency address warning that closes it and does nothing else.">
+     Dismiss Warning
+   </message>
++
++  <!-- Letterboxing: the page is shown at a stepped size inside the window. -->
++  <message name="IDS_DAVIDIUM_LETTERBOXING_SIZE_STATUS" desc="Text of the status bubble at the bottom of the web page area, shown for a moment while the user resizes the window. Letterboxing is a privacy feature: the web page is shown at one of a few fixed sizes, centered in the window with a margin around it, so a site cannot tell the exact window size. The placeholders are the width and the height of the web page in pixels, written as plain numbers.">
++    Letterboxing size: <ph name="WIDTH">$1<ex>1400</ex></ph> × <ph name="HEIGHT">$2<ex>900</ex></ph>
++  </message>
+ </grit-part>
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -6,6 +6,7 @@ import("//build/config/features.gni")
+ import("//build/config/ozone.gni")
+ import("//build/config/ui.gni")
+ import("//extensions/buildflags/buildflags.gni")
++import("//testing/test.gni")
+ 
+ assert(!is_android)
+ 
+@@ -1376,12 +1377,42 @@ source_set("browser_native_widget_factory") {
+   ]
+ }
+ 
++# davidium: the size computations of letterboxing (stepped sizes, the size
++# status, double-click to fit, shrinking the window). Geometry only, so it can
++# be tested without the browser.
++source_set("davidium_letterbox_size") {
++  sources = [
++    "davidium_letterbox_size.cc",
++    "davidium_letterbox_size.h",
++  ]
++  public_deps = [
++    "//base",
++    "//ui/gfx/geometry",
++  ]
++}
++
++# Small, fast tests that need no browser:
++#   ninja -C out/Default davidium_letterbox_unittests &&
++#       out/Default/davidium_letterbox_unittests
++test("davidium_letterbox_unittests") {
++  sources = [ "davidium_letterbox_size_unittest.cc" ]
++  deps = [
++    ":davidium_letterbox_size",
++    "//testing/gtest",
++
++    # Not //base/test:run_all_unittests: it needs the test fonts, which the
++    # Chromium release tarball davidium builds from does not contain.
++    "//testing/gtest:gtest_main",
++  ]
++}
++
+ # davidium: Tor Browser style letterboxing of the web contents, see
+ # davidium_letterbox.h.
+ source_set("davidium_letterbox") {
+   public = [ "davidium_letterbox.h" ]
+   sources = [ "davidium_letterbox.cc" ]
+   public_deps = [
++    ":davidium_letterbox_size",
+     "//base",
+     "//skia",
+     "//ui/base/metadata",
+@@ -1417,6 +1448,7 @@ source_set("contents_web_view") {
+   deps = [
+     ":safe_invoke",
+     ":web_contents_close_handler",
++    "//chrome/app:generated_resources",
+     "//chrome/browser/ui/color:color_headers",
+     "//chrome/browser/ui/views:status_bubble",
+     "//chrome/browser/ui/views/animations",
+@@ -1425,8 +1457,10 @@ source_set("contents_web_view") {
+     "//content/public/browser",
+     "//skia:skia_core_public_headers",
+     "//third_party/blink/public/common:headers",
++    "//ui/base",
+     "//ui/color:color_headers",
+     "//ui/compositor",
++    "//ui/events",
+     "//ui/views",
+   ]
+   if (use_aura) {
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -2273,12 +2273,83 @@ void BrowserView::ApplyDavidiumInitialWindowSize() {
+   const gfx::Size target =
+       davidium::NewWindowContentSize(chrome_size, display.work_area().size());
+   if (target == contents_size) {
++    RecordDavidiumOriginalWindowSize();
+     return;
+   }
+   bounds.set_size(chrome_size + target);
+   bounds.AdjustToFit(display.work_area());
+   SetBounds(bounds);
+   browser_widget_->LayoutRootViewIfNecessary();
++  RecordDavidiumOriginalWindowSize();
++}
++
++int BrowserView::DavidiumContainerHeight() const {
++  // Tor Browser: the height of the "browser container", which holds the
++  // notification box and the page and sits below the toolbars.
++  return multi_contents_view_->height() +
++         (infobar_container_ && infobar_container_->GetVisible()
++              ? infobar_container_->height()
++              : 0);
++}
++
++void BrowserView::RecordDavidiumOriginalWindowSize() {
++  // Tor Browser: RFPHelper.sys.mjs _recordWindowSize().
++  davidium_original_window_size_ = GetBounds().size();
++  davidium_original_container_height_ = DavidiumContainerHeight();
++  davidium_shrink_target_.reset();
++}
++
++void BrowserView::MaybeShrinkWindowForLetterbox() {
++  if (!davidium_original_window_size_ || davidium_shrink_pending_ ||
++      !browser_widget_ || browser_widget_->IsMaximized() ||
++      browser_widget_->IsFullscreen() || browser_widget_->IsMinimized() ||
++      multi_contents_view_->IsInSplitView()) {
++    return;
++  }
++  const gfx::Size window_size = GetBounds().size();
++  if (davidium_shrink_target_) {
++    // A shrink was asked for. Tor Browser records the new "original" size when
++    // the window resize event arrives; do the same when the new size shows
++    // up, and stop shrinking this window if it ends up with another size.
++    if (window_size == *davidium_shrink_target_) {
++      RecordDavidiumOriginalWindowSize();
++    } else if (window_size != *davidium_original_window_size_) {
++      davidium_original_window_size_.reset();
++      davidium_shrink_target_.reset();
++    }
++    return;
++  }
++  const int container_height = DavidiumContainerHeight();
++  if (!davidium::letterbox::NeedToShrinkWindow(
++          *davidium_original_window_size_, davidium_original_container_height_,
++          window_size, container_height)) {
++    return;
++  }
++  davidium_shrink_pending_ = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&BrowserView::ShrinkWindowForLetterbox,
++                                weak_ptr_factory_.GetWeakPtr()));
++}
++
++void BrowserView::ShrinkWindowForLetterbox() {
++  davidium_shrink_pending_ = false;
++  if (!davidium_original_window_size_ || !browser_widget_ ||
++      browser_widget_->IsClosed()) {
++    return;
++  }
++  // Tor Browser: RFPHelper.sys.mjs shrinkToLetterbox().
++  browser_widget_->LayoutRootViewIfNecessary();
++  // The window or the chrome may have changed since the check.
++  if (!davidium::letterbox::NeedToShrinkWindow(
++          *davidium_original_window_size_, davidium_original_container_height_,
++          GetBounds().size(), DavidiumContainerHeight())) {
++    return;
++  }
++  if (ContentsWebView* contents_view =
++          multi_contents_view_->GetActiveContentsContainerView()
++              ->contents_view()) {
++    davidium_shrink_target_ = contents_view->ShrinkWindowToLetterbox();
++  }
+ }
+ 
+ void BrowserView::SetContentsSize(const gfx::Size& size) {
+@@ -5129,6 +5200,9 @@ void BrowserView::Layout(PassKey) {
+ 
+   layout_deferred_while_invisible_ = false;
+   last_laid_out_size_ = size();
++
++  // davidium: shrink the window when the chrome above the page went away.
++  MaybeShrinkWindowForLetterbox();
+ }
+ 
+ void BrowserView::OnGestureEvent(ui::GestureEvent* event) {
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -1057,6 +1057,17 @@ class BrowserView : public BrowserWindow,
+   // stepped size, at most 1400x900, that fits the screen).
+   void ApplyDavidiumInitialWindowSize();
+ 
++  // davidium: Tor Browser shrinks a window that still has the size it was
++  // created with when extra browser chrome above the page (for example a
++  // bookmarks bar shown only on the new tab page) goes away, so no letterbox
++  // margin is left behind (RFPHelper.sys.mjs needToShrink). The original size
++  // is recorded after the initial sizing, the check runs after each layout and
++  // the shrink itself is posted, as Tor Browser does it in an animation frame.
++  int DavidiumContainerHeight() const;
++  void RecordDavidiumOriginalWindowSize();
++  void MaybeShrinkWindowForLetterbox();
++  void ShrinkWindowForLetterbox();
++
+   // Updates the Window Controls Overlay availability in this window.
+   void UpdateWindowControlsOverlayAvailable();
+ 
+@@ -1284,6 +1295,14 @@ class BrowserView : public BrowserWindow,
+   // size, see ApplyDavidiumInitialWindowSize().
+   bool davidium_initial_size_applied_ = false;
+ 
++  // The window size and the height of the area below the toolbars (infobars
++  // and contents) recorded by RecordDavidiumOriginalWindowSize().
++  std::optional<gfx::Size> davidium_original_window_size_;
++  int davidium_original_container_height_ = 0;
++  // The window size asked for by a shrink that was not applied yet.
++  std::optional<gfx::Size> davidium_shrink_target_;
++  bool davidium_shrink_pending_ = false;
++
+   // True if layout should be suppressed (used during teardown).
+   bool suppress_layout_for_teardown_ = false;
+ 
+diff --git a/chrome/browser/ui/views/frame/contents_web_view.cc b/chrome/browser/ui/views/frame/contents_web_view.cc
+--- a/chrome/browser/ui/views/frame/contents_web_view.cc
++++ b/chrome/browser/ui/views/frame/contents_web_view.cc
+@@ -4,13 +4,20 @@
+ 
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
+ 
++#include <optional>
++
+ #include "base/debug/dump_without_crashing.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/animations/common_animation_values.h"
++#include "chrome/browser/ui/views/frame/davidium_letterbox_size.h"
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+ #include "chrome/browser/ui/views/frame/web_contents_close_handler.h"
+ #include "chrome/browser/ui/views/status_bubble_views.h"
++#include "chrome/grit/generated_resources.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #include "content/public/browser/render_widget_host_view.h"
+@@ -18,10 +25,12 @@
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/compositor/layer_solid_color.h"
+ #include "ui/compositor/layer_tree_owner.h"
++#include "ui/events/event.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/widget/widget.h"
+ 
+@@ -175,15 +184,19 @@ void ContentsWebView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+     }
+     holder()->SetNativeViewSize(gfx::Size());
+   }
+-  UpdateLetterbox();
++  // Tor Browser counts a size change of a browser that already had a size as
++  // a resize; the first layout of a tab is not one.
++  UpdateLetterbox(
++      /*is_resize=*/!previous_bounds.IsEmpty() &&
++      previous_bounds.size() != size());
+ }
+ 
+ void ContentsWebView::PrimaryPageChanged(content::Page& page) {
+   views::WebView::PrimaryPageChanged(page);
+-  UpdateLetterbox();
++  UpdateLetterbox(/*is_resize=*/false);
+ }
+ 
+-void ContentsWebView::UpdateLetterbox() {
++void ContentsWebView::UpdateLetterbox(bool is_resize) {
+   // The scaled screen-captured fullscreen layout of views::WebView is in
+   // effect; leave it alone.
+   if (is_letterboxing()) {
+@@ -208,6 +221,11 @@ void ContentsWebView::UpdateLetterbox() {
+   // The single resize of the page for this layout pass.
+   holder()->SetBoundsRect(page_rect);
+ 
++  UpdateLetterboxSizeStatus(
++      !area.IsEmpty() && davidium::letterbox::ShouldShowSizeStatus(
++                             is_resize, area.size(), page_rect.size()),
++      page_rect.size());
++
+   if (GetWidget() && !letterbox_colors_) {
+     letterbox_colors_ = davidium::letterbox::ComputeColors(*GetColorProvider());
+   }
+@@ -233,6 +251,73 @@ void ContentsWebView::UpdateLetterbox() {
+   }
+ }
+ 
++void ContentsWebView::UpdateLetterboxSizeStatus(bool show,
++                                                const gfx::Size& page_size) {
++  if (!show) {
++    HideLetterboxSizeStatus();
++    return;
++  }
++  if (!status_bubble_) {
++    return;
++  }
++  letterbox_size_status_shown_ = true;
++  status_bubble_->SetStatus(l10n_util::GetStringFUTF16(
++      IDS_DAVIDIUM_LETTERBOXING_SIZE_STATUS,
++      base::NumberToString16(page_size.width()),
++      base::NumberToString16(page_size.height())));
++  // Every resize restarts the one second countdown.
++  letterbox_size_status_timer_.Start(
++      FROM_HERE,
++      base::Milliseconds(davidium::letterbox::kSizeStatusHideDelayMs),
++      base::BindOnce(&ContentsWebView::HideLetterboxSizeStatus,
++                     base::Unretained(this)));
++}
++
++void ContentsWebView::HideLetterboxSizeStatus() {
++  letterbox_size_status_timer_.Stop();
++  if (!letterbox_size_status_shown_) {
++    return;
++  }
++  letterbox_size_status_shown_ = false;
++  if (status_bubble_) {
++    status_bubble_->SetStatus(std::u16string());
++  }
++}
++
++bool ContentsWebView::OnMousePressed(const ui::MouseEvent& event) {
++  // Tor Browser: RFPHelper.sys.mjs _onWindowDoubleClick(). A double-click (of
++  // the primary button) on the margin around the page, not on the page.
++  if (letterbox_has_margin_ && event.IsOnlyLeftMouseButton() &&
++      davidium::letterbox::IsInMargin(event.location(), GetLocalBounds(),
++                                      holder()->bounds())) {
++    if (event.GetClickCount() == 2) {
++      ShrinkWindowToLetterbox();
++    }
++    // Every press in the margin is taken, not only the second: RootView drops
++    // the double-click flag when the view that gets the second press did not
++    // handle the first (views/widget/root_view.cc, last_click_handler_). The
++    // margin has nothing else to click.
++    return true;
++  }
++  return views::WebView::OnMousePressed(event);
++}
++
++std::optional<gfx::Size> ContentsWebView::ShrinkWindowToLetterbox() {
++  views::Widget* widget = GetWidget();
++  if (!widget || !letterbox_has_margin_ || widget->IsMaximized() ||
++      widget->IsFullscreen() || widget->IsMinimized()) {
++    return std::nullopt;
++  }
++  const gfx::Size window_size = widget->GetWindowBoundsInScreen().size();
++  const gfx::Size new_size = davidium::letterbox::ShrunkWindowSize(
++      window_size, size(), holder()->size());
++  if (new_size == window_size) {
++    return std::nullopt;
++  }
++  widget->SetSize(new_size);
++  return new_size;
++}
++
+ bool ContentsWebView::GetNeedsNotificationWhenVisibleBoundsChange() const {
+   return true;
+ }
+@@ -248,7 +333,7 @@ void ContentsWebView::OnVisibleBoundsChanged() {
+ void ContentsWebView::OnThemeChanged() {
+   views::WebView::OnThemeChanged();
+   letterbox_colors_ = davidium::letterbox::ComputeColors(*GetColorProvider());
+-  UpdateLetterbox();
++  UpdateLetterbox(/*is_resize=*/false);
+   UpdateBackgroundColor();
+ }
+ 
+@@ -261,6 +346,8 @@ void ContentsWebView::OnLetterboxingChanged() {
+ void ContentsWebView::SetWebContents(content::WebContents* web_contents) {
+   views::WebView::SetWebContents(web_contents);
+   if (web_contents == nullptr) {
++    letterbox_size_status_timer_.Stop();
++    letterbox_size_status_shown_ = false;
+     status_bubble_.reset();
+     holder()->SetProperty(views::kIsBlockedByModalKey, false);
+     // Early exit: Without web contents, views dependent on ContentsWebView's
+diff --git a/chrome/browser/ui/views/frame/contents_web_view.h b/chrome/browser/ui/views/frame/contents_web_view.h
+--- a/chrome/browser/ui/views/frame/contents_web_view.h
++++ b/chrome/browser/ui/views/frame/contents_web_view.h
+@@ -9,6 +9,7 @@
+ #include <optional>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/ui/views/frame/web_contents_close_handler_delegate.h"
+ #include "chrome/browser/ui/views/frame/davidium_letterbox.h"
+@@ -59,6 +60,13 @@ class ContentsWebView : public views::WebView,
+   // Update the blocked state based on the tab's modal dialog status.
+   void UpdateIsBlockedByModal();
+ 
++  // davidium: resizes the window so the letterbox margin around the page
++  // disappears, i.e. so this view is exactly the (stepped) size of the page.
++  // Tor Browser: RFPHelper.sys.mjs shrinkToLetterbox(). Does nothing for a
++  // maximized, fullscreen or minimized window. Returns the window size asked
++  // for, or nothing when the window was left alone.
++  std::optional<gfx::Size> ShrinkWindowToLetterbox();
++
+   // WebView overrides:
+   bool GetNeedsNotificationWhenVisibleBoundsChange() const override;
+   void OnVisibleBoundsChanged() override;
+@@ -68,6 +76,11 @@ class ContentsWebView : public views::WebView,
+   void SetWebContents(content::WebContents* web_contents) override;
+   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+ 
++  // views::View overrides:
++  // davidium: a double-click on the letterbox margin shrinks the window to the
++  // page, see ShrinkWindowToLetterbox().
++  bool OnMousePressed(const ui::MouseEvent& event) override;
++
+   // content::WebContentsObserver overrides:
+   // davidium: pages that are exempt from letterboxing (browser pages) differ
+   // from web pages, so the layout is redone when the page changes.
+@@ -95,9 +108,18 @@ class ContentsWebView : public views::WebView,
+   // native view held by holder()) to Tor Browser's stepped size inside this
+   // view and updates the margin appearance. Never lets the page see an
+   // intermediate size: holder() is resized exactly once per call.
+-  void UpdateLetterbox();
++  // `is_resize` is true when the view changed size while it already had one
++  // (not for its first layout), see UpdateLetterboxSizeStatus().
++  void UpdateLetterbox(bool is_resize);
+   void ApplyHolderCornerRadii();
+ 
++  // Shows "Letterboxing size: W × H" in the status bubble while the window is
++  // resized and a margin is visible, and hides it a second after the last
++  // resize (Tor Browser: RFPHelper.sys.mjs "letterboxing-size-status").
++  // `page_size` is the stepped size of the page.
++  void UpdateLetterboxSizeStatus(bool show, const gfx::Size& page_size);
++  void HideLetterboxSizeStatus();
++
+   std::unique_ptr<StatusBubbleViews> status_bubble_;
+   std::unique_ptr<WebContentsCloseHandler> web_contents_close_handler_;
+ 
+@@ -116,6 +138,9 @@ class ContentsWebView : public views::WebView,
+   bool letterbox_has_margin_ = false;
+   // True when the page is also drawn with rounded corners and an outline.
+   bool letterbox_has_outline_ = false;
++  // True while this view's size text is in the status bubble.
++  bool letterbox_size_status_shown_ = false;
++  base::OneShotTimer letterbox_size_status_timer_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_CONTENTS_WEB_VIEW_H_
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox.cc b/chrome/browser/ui/views/frame/davidium_letterbox.cc
+--- a/chrome/browser/ui/views/frame/davidium_letterbox.cc
++++ b/chrome/browser/ui/views/frame/davidium_letterbox.cc
+@@ -68,28 +68,6 @@ SkRRect MakeRoundedRect(const gfx::RectF& rect,
+ 
+ }  // namespace
+ 
+-int Stepping(int dimension, bool is_width) {
+-  if (dimension <= 500) {
+-    return 50;
+-  }
+-  if (dimension <= 1600) {
+-    return is_width ? 200 : 100;
+-  }
+-  return 200;
+-}
+-
+-int SteppedDimension(int dimension, bool is_width) {
+-  if (dimension <= 50) {
+-    return dimension;
+-  }
+-  return dimension - (dimension % Stepping(dimension, is_width));
+-}
+-
+-gfx::Size SteppedSize(const gfx::Size& available) {
+-  return gfx::Size(SteppedDimension(available.width(), /*is_width=*/true),
+-                   SteppedDimension(available.height(), /*is_width=*/false));
+-}
+-
+ bool ShouldLetterbox(content::WebContents* web_contents) {
+   if (!web_contents) {
+     return false;
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox.h b/chrome/browser/ui/views/frame/davidium_letterbox.h
+--- a/chrome/browser/ui/views/frame/davidium_letterbox.h
++++ b/chrome/browser/ui/views/frame/davidium_letterbox.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_H_
+ #define CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_H_
+ 
++#include "chrome/browser/ui/views/frame/davidium_letterbox_size.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/gfx/geometry/rect.h"
+@@ -64,16 +65,6 @@ inline constexpr int kShadowBlur = 14;
+ // offset) and the outline.
+ inline constexpr int kFrameExtent = kShadowBlur + kShadowOffsetY + 2;
+ 
+-// RFPHelper.sys.mjs stepping(): the step for a width or height in CSS pixels.
+-int Stepping(int dimension, bool is_width);
+-
+-// RFPHelper.sys.mjs steppedSize(): rounds a dimension down to its step.
+-// Dimensions of 50 or less are kept.
+-int SteppedDimension(int dimension, bool is_width);
+-
+-// Applies SteppedDimension() to both dimensions.
+-gfx::Size SteppedSize(const gfx::Size& available);
+-
+ // RFPHelper.sys.mjs _noLetterBoxingFor(): pages that are not letterboxed are
+ // browser pages (chrome://, devtools://, chrome-untrusted://,
+ // chrome-extension://), about: pages other than about:blank and about:srcdoc,
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox_size.cc b/chrome/browser/ui/views/frame/davidium_letterbox_size.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/davidium_letterbox_size.cc
+@@ -0,0 +1,63 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/frame/davidium_letterbox_size.h"
++
++#include <algorithm>
++
++namespace davidium::letterbox {
++
++int Stepping(int dimension, bool is_width) {
++  if (dimension <= 500) {
++    return 50;
++  }
++  if (dimension <= 1600) {
++    return is_width ? 200 : 100;
++  }
++  return 200;
++}
++
++int SteppedDimension(int dimension, bool is_width) {
++  if (dimension <= 50) {
++    return dimension;
++  }
++  return dimension - (dimension % Stepping(dimension, is_width));
++}
++
++gfx::Size SteppedSize(const gfx::Size& available) {
++  return gfx::Size(SteppedDimension(available.width(), /*is_width=*/true),
++                   SteppedDimension(available.height(), /*is_width=*/false));
++}
++
++bool ShouldShowSizeStatus(bool is_resize,
++                          const gfx::Size& available,
++                          const gfx::Size& page_size) {
++  return is_resize && (available.width() > page_size.width() ||
++                       available.height() > page_size.height());
++}
++
++bool IsInMargin(const gfx::Point& point,
++                const gfx::Rect& available,
++                const gfx::Rect& page_rect) {
++  return available.Contains(point) && !page_rect.Contains(point);
++}
++
++gfx::Size ShrunkWindowSize(const gfx::Size& window_size,
++                           const gfx::Size& available,
++                           const gfx::Size& page_size) {
++  const int dx = std::min(0, page_size.width() - available.width());
++  const int dy = std::min(0, page_size.height() - available.height());
++  return gfx::Size(std::max(1, window_size.width() + dx),
++                   std::max(1, window_size.height() + dy));
++}
++
++bool NeedToShrinkWindow(const gfx::Size& original_window_size,
++                        int original_container_height,
++                        const gfx::Size& window_size,
++                        int container_height) {
++  return window_size == original_window_size &&
++         container_height > original_container_height;
++}
++
++}  // namespace davidium::letterbox
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox_size.h b/chrome/browser/ui/views/frame/davidium_letterbox_size.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/davidium_letterbox_size.h
+@@ -0,0 +1,71 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_SIZE_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_SIZE_H_
++
++#include "ui/gfx/geometry/point.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
++
++// The size computations of letterboxing (see davidium_letterbox.h) that need
++// nothing but geometry, so they can be unit tested without the browser. The
++// behaviour follows Tor Browser 16.0 (branch tor-browser-153.9.0esr-16.0-1,
++// MPL-2.0; a re-implementation, only numeric constants are reused):
++//  - toolkit/components/resistfingerprinting/RFPHelper.sys.mjs
++//    (stepping(), steppedSize(), the "letterboxing-size-status" block of
++//    _roundOrResetContentSize(), needToShrink, shrinkToLetterbox() and
++//    _onWindowDoubleClick())
++namespace davidium::letterbox {
++
++// How long the size shown while the window is resized stays visible after the
++// last resize. RFPHelper.sys.mjs: `win.setTimeout(updateStatus, 1000)`.
++inline constexpr int kSizeStatusHideDelayMs = 1000;
++
++// RFPHelper.sys.mjs stepping(): the step for a width or height in CSS pixels.
++int Stepping(int dimension, bool is_width);
++
++// RFPHelper.sys.mjs steppedSize(): rounds a dimension down to its step.
++// Dimensions of 50 or less are kept.
++int SteppedDimension(int dimension, bool is_width);
++
++// Applies SteppedDimension() to both dimensions.
++gfx::Size SteppedSize(const gfx::Size& available);
++
++// RFPHelper.sys.mjs: the size is shown ("letterboxing-size-status") only when
++// the change of the available area is a resize (not the first layout of a new
++// tab) and the page is smaller than the area it sits in, i.e. a margin is
++// visible.
++bool ShouldShowSizeStatus(bool is_resize,
++                          const gfx::Size& available,
++                          const gfx::Size& page_size);
++
++// RFPHelper.sys.mjs _onWindowDoubleClick(): the double-click acts on the
++// letterbox margin (the `.browserStack` element around the page), not on the
++// page. True when `point` (in the coordinates of `available`) is inside
++// `available` but outside `page_rect`.
++bool IsInMargin(const gfx::Point& point,
++                const gfx::Rect& available,
++                const gfx::Rect& page_rect);
++
++// RFPHelper.sys.mjs shrinkToLetterbox(): the window size after
++// `resizeBy(inner - outer)`, where inner is the page and outer the area the
++// page sits in. The window never gets smaller than one pixel in a dimension
++// and is not grown (the page is never larger than its area).
++gfx::Size ShrunkWindowSize(const gfx::Size& window_size,
++                           const gfx::Size& available,
++                           const gfx::Size& page_size);
++
++// RFPHelper.sys.mjs needToShrink: the window still has the size it was
++// created with and the area for the page (below the toolbars) is taller than
++// when it was recorded, which means extra browser chrome was shown at the time
++// and is gone now.
++bool NeedToShrinkWindow(const gfx::Size& original_window_size,
++                        int original_container_height,
++                        const gfx::Size& window_size,
++                        int container_height);
++
++}  // namespace davidium::letterbox
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_DAVIDIUM_LETTERBOX_SIZE_H_
+diff --git a/chrome/browser/ui/views/frame/davidium_letterbox_size_unittest.cc b/chrome/browser/ui/views/frame/davidium_letterbox_size_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/davidium_letterbox_size_unittest.cc
+@@ -0,0 +1,150 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/frame/davidium_letterbox_size.h"
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium::letterbox {
++
++namespace {
++
++// Compared as a bool so the test does not need gfx::PrintTo(), which lives in
++// a test-only library.
++bool SameSize(const gfx::Size& a, const gfx::Size& b) {
++  return a == b;
++}
++
++}  // namespace
++
++TEST(DavidiumLetterboxSizeTest, Stepping) {
++  // RFPHelper.sys.mjs stepping(): 50 up to 500, then 200 (width) or 100
++  // (height) up to 1600, then 200.
++  EXPECT_EQ(50, Stepping(1, true));
++  EXPECT_EQ(50, Stepping(500, true));
++  EXPECT_EQ(50, Stepping(500, false));
++  EXPECT_EQ(200, Stepping(501, true));
++  EXPECT_EQ(100, Stepping(501, false));
++  EXPECT_EQ(200, Stepping(1600, true));
++  EXPECT_EQ(100, Stepping(1600, false));
++  EXPECT_EQ(200, Stepping(1601, true));
++  EXPECT_EQ(200, Stepping(1601, false));
++}
++
++TEST(DavidiumLetterboxSizeTest, SteppedDimension) {
++  EXPECT_EQ(0, SteppedDimension(0, true));
++  EXPECT_EQ(50, SteppedDimension(50, true));
++  EXPECT_EQ(50, SteppedDimension(99, true));
++  EXPECT_EQ(100, SteppedDimension(100, false));
++  EXPECT_EQ(400, SteppedDimension(549, true));
++  EXPECT_EQ(500, SteppedDimension(549, false));
++  EXPECT_EQ(400, SteppedDimension(599, true));
++  EXPECT_EQ(500, SteppedDimension(599, false));
++  EXPECT_EQ(1400, SteppedDimension(1599, true));
++  EXPECT_EQ(1500, SteppedDimension(1599, false));
++  EXPECT_EQ(1800, SteppedDimension(1999, true));
++}
++
++TEST(DavidiumLetterboxSizeTest, SteppedSize) {
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1400, 900), SteppedSize(gfx::Size(1479, 962))));
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1000, 600), SteppedSize(gfx::Size(1000, 600))));
++  EXPECT_TRUE(SameSize(gfx::Size(), SteppedSize(gfx::Size())));
++}
++
++TEST(DavidiumLetterboxSizeTest, SizeStatusNeedsAResizeAndAMargin) {
++  const gfx::Size available(1479, 962);
++  const gfx::Size page = SteppedSize(available);
++  EXPECT_TRUE(ShouldShowSizeStatus(true, available, page));
++  // The first layout of a tab is not a resize.
++  EXPECT_FALSE(ShouldShowSizeStatus(false, available, page));
++  // No margin: the page fills the area.
++  EXPECT_FALSE(
++      ShouldShowSizeStatus(true, gfx::Size(1400, 900), gfx::Size(1400, 900)));
++  // A margin on one axis is enough.
++  EXPECT_TRUE(
++      ShouldShowSizeStatus(true, gfx::Size(1400, 950), gfx::Size(1400, 900)));
++  EXPECT_TRUE(
++      ShouldShowSizeStatus(true, gfx::Size(1450, 900), gfx::Size(1400, 900)));
++}
++
++TEST(DavidiumLetterboxSizeTest, IsInMargin) {
++  const gfx::Rect available(0, 0, 1000, 800);
++  const gfx::Rect page(25, 20, 950, 760);
++  EXPECT_TRUE(IsInMargin(gfx::Point(0, 0), available, page));
++  EXPECT_TRUE(IsInMargin(gfx::Point(24, 400), available, page));
++  EXPECT_TRUE(IsInMargin(gfx::Point(500, 19), available, page));
++  EXPECT_TRUE(IsInMargin(gfx::Point(999, 799), available, page));
++  // The page itself (its right and bottom edges are outside a Rect).
++  EXPECT_FALSE(IsInMargin(gfx::Point(25, 20), available, page));
++  EXPECT_FALSE(IsInMargin(gfx::Point(500, 400), available, page));
++  EXPECT_FALSE(IsInMargin(gfx::Point(974, 779), available, page));
++  EXPECT_TRUE(IsInMargin(gfx::Point(975, 400), available, page));
++  // Outside the area altogether.
++  EXPECT_FALSE(IsInMargin(gfx::Point(1000, 400), available, page));
++  EXPECT_FALSE(IsInMargin(gfx::Point(-1, 400), available, page));
++  // No margin at all.
++  EXPECT_FALSE(IsInMargin(gfx::Point(10, 10), available, available));
++}
++
++TEST(DavidiumLetterboxSizeTest, ShrunkWindowSize) {
++  // The window loses exactly the margin.
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1400 + 16, 900 + 120),
++               ShrunkWindowSize(gfx::Size(1479 + 16, 962 + 120),
++                                gfx::Size(1479, 962), gfx::Size(1400, 900))));
++  // Already fitting: unchanged.
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1416, 1020),
++               ShrunkWindowSize(gfx::Size(1416, 1020), gfx::Size(1400, 900),
++                                gfx::Size(1400, 900))));
++  // A margin on one axis only.
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1500, 1000),
++               ShrunkWindowSize(gfx::Size(1500, 1062), gfx::Size(1400, 962),
++                                gfx::Size(1400, 900))));
++  // A page that is (wrongly) larger than its area never grows the window.
++  EXPECT_TRUE(
++      SameSize(gfx::Size(1000, 800),
++               ShrunkWindowSize(gfx::Size(1000, 800), gfx::Size(900, 700),
++                                gfx::Size(1000, 800))));
++  // Never below one pixel.
++  EXPECT_TRUE(SameSize(
++      gfx::Size(1, 1),
++      ShrunkWindowSize(gfx::Size(10, 10), gfx::Size(100, 100), gfx::Size())));
++}
++
++TEST(DavidiumLetterboxSizeTest, ShrunkWindowGivesAnExactlySteppedArea) {
++  // After the window shrinks by the margin, the area equals the stepped page,
++  // so stepping it again changes nothing.
++  const gfx::Size chrome(16, 120);
++  for (int w = 300; w < 2200; w += 37) {
++    for (int h = 200; h < 1300; h += 41) {
++      const gfx::Size available(w, h);
++      const gfx::Size page = SteppedSize(available);
++      const gfx::Size window =
++          ShrunkWindowSize(available + chrome, available, page);
++      const gfx::Size new_available(window.width() - chrome.width(),
++                                    window.height() - chrome.height());
++      EXPECT_TRUE(SameSize(page, new_available));
++      EXPECT_TRUE(SameSize(page, SteppedSize(new_available)));
++    }
++  }
++}
++
++TEST(DavidiumLetterboxSizeTest, NeedToShrinkWindow) {
++  const gfx::Size initial(1416, 1020);
++  // The bar above the page went away: the area is taller, the window is as it
++  // was created.
++  EXPECT_TRUE(NeedToShrinkWindow(initial, 900, initial, 934));
++  // Same area, or a smaller one (a bar appeared).
++  EXPECT_FALSE(NeedToShrinkWindow(initial, 900, initial, 900));
++  EXPECT_FALSE(NeedToShrinkWindow(initial, 900, initial, 870));
++  // The user resized the window: leave it alone.
++  EXPECT_FALSE(NeedToShrinkWindow(initial, 900, gfx::Size(1416, 1100), 1014));
++  EXPECT_FALSE(NeedToShrinkWindow(initial, 900, gfx::Size(1500, 1020), 934));
++}
++
++}  // namespace davidium::letterbox

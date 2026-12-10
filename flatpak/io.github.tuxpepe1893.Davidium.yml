@@ -51,6 +51,10 @@ finish-args:
   # file, which lists only the bundled fonts. It must be in the sandbox environment,
   # not only in the launcher, so that the nested sandboxes zypak starts get it as well.
   - --env=FONTCONFIG_FILE=/app/etc/davidium/fonts.conf
+  # GPU driver shader caches off in every process of the sandbox, the GPU process
+  # included, which zypak starts with Flatpak's default XDG_CACHE_HOME.
+  - --env=MESA_SHADER_CACHE_DISABLE=true
+  - --env=__GL_SHADER_DISK_CACHE=0
   # The OpenURI portal (org.freedesktop.portal.Desktop, which also serves the file
   # chooser) stays reachable: no finer permission exists, and --no-talk-name on that
   # name would break the file chooser too. External applications are blocked in the

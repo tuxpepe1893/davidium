@@ -191,3 +191,6 @@ davidium/connection-assist-ui-home.patch
 davidium/connection-assist-ui-settings.patch
 davidium/tor-browser-parity-10-window-move-resize.patch
 davidium/tor-browser-parity-11-credentials.patch
+davidium/tor-browser-parity-12-clipboard.patch
+davidium/tor-browser-parity-13-new-identity-profiles.patch
+davidium/tor-browser-parity-14-letterboxing-ui.patch

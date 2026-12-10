@@ -15,7 +15,10 @@
 #                           only exactly "0" turns it on, anything else (or
 #                           nothing) keeps Tor. Meant for automation against
 #                           sites that block Tor exits.
-#   DAVIDIUM_RESOLUTION     Display size, default 1920x1080.
+#   DAVIDIUM_RESOLUTION     Display size, default 1920x1080. The first window is not
+#                           maximized: it gets Tor Browser's new-window size (content
+#                           area up to 1400x900) if the display is large enough, and
+#                           the largest 200x100 step that fits if it is smaller.
 #   DAVIDIUM_VNC_PASSWORD   Password for the noVNC view (default: none; the
 #                           compose file only publishes it on 127.0.0.1).
 #   DAVIDIUM_SANDBOX=0      EXPLICIT opt-out of Chromium's sandbox (--no-sandbox).
@@ -138,8 +141,10 @@ browser_args=(
   --no-first-run --no-default-browser-check
   --ozone-platform=x11
   --disable-dev-shm-usage
-  --start-maximized
 )
+# No --start-maximized: the browser sizes its first window itself, as Tor Browser does
+# (content area 1400x900 at most, in steps of 200x100, BrowserView::ApplyDavidiumInitialWindowSize);
+# a maximized window skips that rule. The default 1920x1080 screen holds that window.
 
 # In memory, the shell stays as the parent: it keeps Local State and First Run on the
 # volume, and removes the tmpfs directories when the browser has exited.

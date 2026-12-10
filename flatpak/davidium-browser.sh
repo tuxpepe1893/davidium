@@ -36,6 +36,58 @@
 # stored in it. Nothing else is written outside the sandbox's own directories: the app
 # has no --filesystem permission.
 #
+# HOME and the XDG directories are in the tmpfs too. Next to the profile there is a
+# $XDG_RUNTIME_DIR/app/<app id>/home directory, and the browser process gets HOME, XDG_CONFIG_HOME
+# (home/.config), XDG_CACHE_HOME (home/.cache), XDG_DATA_HOME (home/.local/share) and
+# XDG_STATE_HOME (home/.local/state) inside it. They are removed with the profile. Without
+# this, Flatpak points these at ~/.var/app/<app id>/{config,cache,data,.local/state}, which
+# are on the disk and survive. What would write there (looked up in the Chromium 159 tree,
+# and in the libraries the Flatpak ships; not observed in a running browser):
+#   Chromium's user cache directory (chrome_paths_linux.cc GetUserCacheDirectory): it
+#       is under $XDG_CACHE_HOME only when the user data directory is under
+#       $XDG_CONFIG_HOME. Here it is not (it is on the tmpfs), so the cache directory is
+#       the profile directory itself, and this variable change is not what moves it.
+#   xdg-user-dirs (xdg_user_dir_lookup.cc reads $XDG_CONFIG_HOME/user-dirs.dirs) and the default
+#       Documents and Downloads directories (chrome_paths_linux.cc): without the file they
+#       fall back to HOME/Documents and HOME/Downloads, which are in the tmpfs.
+#   NSS (crypto/nss_util.cc): $XDG_DATA_HOME/pki/nssdb, or $HOME/.pki/nssdb if that exists.
+#       Certificates and trust settings that a person imports are gone at the next start.
+#   Fontconfig: its per-user configuration and cache. See the next paragraph.
+#   GTK and GLib (file chooser fallback, recently-used.xbel, gtk-3.0/settings and bookmarks,
+#       dconf's user database, GIO's per-user data): XDG_CONFIG_HOME, XDG_DATA_HOME and
+#       XDG_CACHE_HOME.
+#   Mesa (the shader cache, $XDG_CACHE_HOME/mesa_shader_cache or MESA_SHADER_CACHE_DIR) and
+#       NVIDIA's GL cache (__GL_SHADER_DISK_CACHE_PATH, default under $XDG_CACHE_HOME):
+#       also turned off below (MESA_SHADER_CACHE_DISABLE, __GL_SHADER_DISK_CACHE), and the
+#       browser has --disable-gpu-shader-disk-cache.
+#   Crash reports (chrome_paths.cc, DIR_CRASH_DUMPS): already in $XDG_RUNTIME_DIR, a tmpfs
+#       (patches/davidium/tor-network-leaks.patch), and never uploaded.
+# These variables are those of the browser process and of the helpers it starts in its own
+# sandbox. Zypak starts the other helpers through the Flatpak portal, and the portal's Spawn
+# call gets only zypak's own variables (zypak src/preload/host/spawn_strategy/
+# spawn_launcher_delegate.cc), so those helpers have Flatpak's default HOME and XDG
+# directories. A helper that zypak starts with the portal's sandbox flag (the renderers and
+# the sandboxed utility processes) does not see ~/.var/app/<app id> at all: Flatpak mounts
+# the app's directory only into a sandbox that is not sandboxed (common/flatpak-run.c,
+# app_id_dir). The GPU process is started without that flag, so it does see it; the shader
+# caches are off for the whole sandbox (finish-args --env), but anything else a GPU driver
+# or fontconfig writes from that process would go under ~/.var/app/<app id>/cache. That was
+# not observed. The script's own persistent directory is worked out before the variables
+# are changed.
+#
+# What is NOT in memory, so the claim stays exact:
+#   TMPDIR=/var/tmp, below. Flatpak backs /var/tmp with ~/.var/app/<app id>/cache/tmp on the
+#       disk. It stays there because /tmp is private to each sandbox, and the nested
+#       sandboxes must share their temporary files. Chromium's own browsing data does not
+#       go there, but a temporary file that goes through TMPDIR does.
+#   Nothing else is known to be left on the disk. The fontconfig cache is in memory now
+#       (fonts.conf: $XDG_CACHE_HOME/fontconfig), so fontconfig scans the bundled fonts
+#       again at every start. How long that takes was not measured.
+#   The files kept on purpose (above): the persistent directory.
+# If there is no tmpfs, none of this applies: HOME and the XDG directories stay as
+# Flatpak sets them, the profile is written to the persistent directory, and a warning is
+# printed.
+#
 # A second `flatpak run` while the browser is open starts a browser that hands its URL to
 # the first one (Chromium's singleton), and does not touch the directories.
 #
@@ -212,16 +264,35 @@ browser_command=(
   "--disable-features=WebAssemblyTrapHandler,DesktopPWAsRunOnOsLogin"
 )
 
+# GPU driver shader caches off, whatever else happens: they would be written under
+# XDG_CACHE_HOME (Mesa, NVIDIA) and Chromium's --disable-gpu-shader-disk-cache does not
+# reach them.
+export MESA_SHADER_CACHE_DISABLE=true
+export __GL_SHADER_DISK_CACHE=0
+
 # No tmpfs: the profile is in the persistent directory, as before.
 if [ -z "$ram_profile" ]; then
   exec "${browser_command[@]}" --user-data-dir="$persist" "${browser_arguments[@]}"
 fi
+
+# HOME and the XDG directories of the browser process, in the tmpfs (see the top of this
+# file). $persist was worked out above, from the XDG_DATA_HOME of the sandbox, so the
+# change does not move it. The directories are made by the start that owns them.
+ram_home=$ram_parent/home
+use_ram_home() {
+  export HOME=$ram_home
+  export XDG_CONFIG_HOME=$ram_home/.config
+  export XDG_CACHE_HOME=$ram_home/.cache
+  export XDG_DATA_HOME=$ram_home/.local/share
+  export XDG_STATE_HOME=$ram_home/.local/state
+}
 
 # One start owns the directories; the lock is on a file of the tmpfs, so that it is gone
 # with it. A second start is only a client of the running browser.
 exec 9>"$ram_parent/profile.lock"
 if ! flock -n 9; then
   exec 9>&-
+  use_ram_home
   exec "${browser_command[@]}" --user-data-dir="$ram_profile" "${browser_arguments[@]}"
 fi
 
@@ -233,9 +304,11 @@ if ! persist_is_davidium; then
   exit 2
 fi
 # Leftovers of an earlier run that did not end cleanly are removed.
-rm -rf -- "$ram_profile"
-mkdir -p "$ram_profile" "$persist/davidium"
-chmod 700 "$ram_profile" "$persist/davidium"
+rm -rf -- "$ram_profile" "$ram_home"
+mkdir -p "$ram_profile" "$persist/davidium" "$ram_home/.config" "$ram_home/.cache" \
+  "$ram_home/.local/share" "$ram_home/.local/state"
+chmod 700 "$ram_profile" "$persist/davidium" "$ram_home"
+use_ram_home
 : >"$persist/$marker"
 ln -s "$persist/davidium" "$ram_profile/davidium"
 # Anything else in the persistent directory is a profile that an older version wrote
@@ -290,5 +363,5 @@ done
 
 kill "$syncer" 2>/dev/null || true
 sync_back
-rm -rf -- "$ram_profile"
+rm -rf -- "$ram_profile" "$ram_home"
 exit "$status"

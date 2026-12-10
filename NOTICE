@@ -482,9 +482,57 @@ bundled components is added by patches/davidium/credits.patch
        and widgets/tor-connection-assist-banner.mjs)
      toolkit/components/mozintl/mozIntl.sys.mjs (compared with ICU's region
        table, not copied)
+     toolkit/locales/en-US/toolkit/intl/regionNames.ftl (the region names
+       that connection-assist-core.patch cites by line; compared, not copied)
      toolkit/torbutton/chrome/locale/en-US/ (torConnect.properties and
        torlauncher.properties, the files that TorStrings.sys.mjs reads)
      toolkit/locales/en-US/toolkit/global/tor-browser.ftl (as above)
+   The patches of wave 5F to 5H (tor-browser-parity-10-window-move-resize and
+   tor-browser-parity-11-credentials), and the paragraphs of docs/design.md
+   about them, cite these further files and prefs of the same branch. They
+   were found on 2026-12-10 by reading the added lines of the two patches
+   and those paragraphs. They were read for facts (which interface or call
+   has a pref, which pref is set to what, where a check sits); no text, code
+   or data was copied from them, and the patches are davidium code
+   (BSD-3-Clause):
+     dom/webidl/ (CredentialManagement.webidl, IdentityCredential.webidl,
+       DigitalCredential.webidl, LoginStatus.webidl,
+       WebAuthentication.webidl, moz.build, and Navigator.webidl, as
+       above)
+     dom/credentialmanagement/identity/ (NavigatorLogin.cpp,
+       WebIdentityParent.cpp)
+     dom/base/nsGlobalWindowOuter.cpp (CanMoveResizeWindows), netwerk/
+       protocol/http/nsHttpChannel.cpp (Set-Login), modules/libpref/init/
+       StaticPrefList.yaml and browser/app/profile/001-base-profile.js, as
+       above
+     the prefs dom.disable_window_move_resize (001-base-profile.js),
+       security.webauth.webauthn (001-base-profile.js),
+       dom.security.credentialmanagement.identity.enabled and
+       dom.security.credentialmanagement.digital.enabled (both at their
+       default of false in StaticPrefList.yaml; neither 000-tor-browser.js
+       nor 001-base-profile.js sets them)
+   The patches of wave 5I (tor-browser-parity-12-clipboard,
+   tor-browser-parity-13-new-identity-profiles and
+   tor-browser-parity-14-letterboxing-ui), and the paragraphs of
+   docs/design.md and docs/default_settings.md about them, cite these
+   further files and prefs of the same branch (tor-browser-153.9.0esr-16.0-1).
+   They were found on 2026-12-10 by reading the added lines of the three
+   patches and those paragraphs. They were read for facts (when the
+   clipboard is emptied and which target marks a copy as secret, what New
+   Identity stops before it closes the windows, which profile features are
+   off, when the letterbox shows its size or shrinks the window); no code
+   or data was copied from them, and the patches are davidium code
+   (BSD-3-Clause), except the one string of item p:
+     browser/modules/ClipboardPrivacy.sys.mjs (tor-browser#42154) and
+       widget/gtk/nsClipboard.cpp (the x-kde-passwordManagerHint target)
+     browser/components/newidentity/content/newidentity.js
+     browser/app/profile/000-tor-browser.js (browser.profiles.enabled,
+       tor-browser#45237) and 001-base-profile.js, as above
+     toolkit/components/resistfingerprinting/RFPHelper.sys.mjs (the size
+       status, the double-click on the margin and needToShrink)
+     the prefs browser.privatebrowsing.preserveClipboard,
+       clipboard.copyPrivateDataToClipboardCloudOrHistory and
+       browser.privatebrowsing.autostart
    Read but not copied: toolkit/components/antitracking/StripOnShareLists/
    LGPL/StripOnShareLGPL.json (LGPL; it is left out, see item f).
    A patch that cites another file should be added here when it lands.
@@ -778,6 +826,14 @@ bundled components is added by patches/davidium/credits.patch
        5ae9b65f71d7fff6956721bf5dd56d925445bdbb1360a3f4bc35a9a7f8ef790a).
        No other file of Tor Browser, Firefox or rdsys-admin is copied for
        Connection Assist.
+    p. Letterboxing size status. IDS_DAVIDIUM_LETTERBOXING_SIZE_STATUS
+       ("Letterboxing size: W × H") in chrome/app/davidium_ui_strings.grdp
+       (tor-browser-parity-14-letterboxing-ui.patch) is the English text of
+       letterboxing-size-status of toolkit/locales/en-US/toolkit/global/
+       base-browser.ftl, with Fluent's NUMBER() placeholders written as grit
+       placeholders. The header of the .grdp names the source. The code that
+       shows it (contents_web_view.cc) is davidium's own, written after
+       RFPHelper.sys.mjs.
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote

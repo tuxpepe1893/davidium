@@ -62,6 +62,19 @@ Environment:
                                 example: "--network host -e HTTPS_PROXY=http://127.0.0.1:3128
                                 -v /etc/ssl/my-ca.pem:/ca.pem:ro -e SSL_CERT_FILE=/ca.pem".
 
+Publish a release (the maintainer; no GitHub runner can build the browser):
+
+  Pushing a tag such as 159.0.8154.58-1 makes .github/workflows/release-on-tag.yml open a
+  DRAFT release (nothing is public). Build the browser and this bundle (no --stand-in),
+  then, in build/flatpak:
+
+    sha256sum -c davidium-[0-9]*-x86_64.flatpak.sha256
+    gh release upload <tag> davidium-[0-9]*-x86_64.flatpak davidium-[0-9]*-x86_64.flatpak.sha256
+    gh release edit <tag> --draft=false
+
+  Never upload a davidium-STANDIN-* bundle: it is a test bundle, not a browser.
+  docs/building.md, "Publish the Flatpak", has the details.
+
 Install and run the result:
 
   flatpak install --user build/flatpak/davidium-<version>-x86_64.flatpak

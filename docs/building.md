@@ -107,7 +107,7 @@ The Flatpak is built by `flatpak/build-flatpak.sh`, inside a Docker container. I
 ```sh
 docker compose --profile build run --rm build   # the browser, if you have not built it yet
 flatpak/build-flatpak.sh
-flatpak install --user build/flatpak/davidium-*-x86_64.flatpak
+flatpak install --user build/flatpak/davidium-[0-9]*-x86_64.flatpak
 flatpak run io.github.tuxpepe1893.Davidium
 ```
 
@@ -138,6 +138,21 @@ state/                                          flatpak-builder's cache, which m
 ```
 
 The workflow `.github/workflows/flatpak.yml` builds a stand-in bundle on pushes and pull requests that touch `flatpak/`. No workflow compiles the browser: a Chromium build needs hours and about 60 GB, which is more than a GitHub-hosted runner has.
+
+### Publish the Flatpak
+
+A release is made by the maintainer on a local machine, because no GitHub runner can build the browser. Pushing a tag named like the Chromium version, with an optional revision (`159.0.8154.58` or `159.0.8154.58-1`), runs `.github/workflows/release-on-tag.yml`. It checks the name and opens a **draft** release with notes that say what to attach. A draft is not public, so no empty release is ever visible. A tag with another name opens nothing. Then, from the checkout of the tagged commit:
+
+```sh
+docker compose --profile build run --rm build          # the browser, build/work/dist/davidium
+flatpak/build-flatpak.sh                               # build/flatpak/davidium-<chromium version>-x86_64.flatpak
+cd build/flatpak
+sha256sum -c davidium-[0-9]*-x86_64.flatpak.sha256     # every line must say OK
+gh release upload <tag> davidium-[0-9]*-x86_64.flatpak davidium-[0-9]*-x86_64.flatpak.sha256
+gh release edit <tag> --notes-file <your notes> --draft=false    # publish
+```
+
+Do not upload a `davidium-STANDIN-*` bundle (`--stand-in`): it is a test bundle and not a browser. The `.sha256` file holds the bundle's file name, so `sha256sum -c` works in the directory that holds both files. Users check the download the same way, install it with `flatpak install --user`, and run it as described above. Nothing in this repository is uploaded to Flathub.
 
 ## Build problems
 

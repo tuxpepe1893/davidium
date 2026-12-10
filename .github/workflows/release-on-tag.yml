@@ -1,21 +1,70 @@
-name: Create new empty release
+name: Draft release for new tag
+
+# GitHub-hosted runners cannot build Chromium (hours, about 60 GB), so no workflow can
+# make the browser or the Flatpak bundle. The maintainer builds them locally and attaches
+# them. This workflow only checks the tag name and opens a DRAFT release whose notes say
+# what to attach. A draft is not public: it is published by hand (gh release edit TAG
+# --draft=false) after the bundle and its SHA-256 sum are attached, so no empty release
+# is ever visible. The steps are in docs/building.md ("Publish the Flatpak").
 
 on:
   push:
     tags:
       - '*'
 
-# The token needs write access to create a release.
+# The token needs write access to create a (draft) release. Nothing else.
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Create Release
+  draft:
+    name: Draft release
     runs-on: ubuntu-latest
     steps:
+      - name: Check the tag name
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # <Chromium version>, optionally followed by -<revision>, like the tags of
+          # ungoogled-chromium (159.0.8154.58 or 159.0.8154.58-1).
+          if ! printf '%s\n' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$'; then
+            echo "::error::The tag '$TAG' is not a Chromium version with an optional -N revision; no release was drafted."
+            exit 1
+          fi
+
       # Not actions/create-release: that action is archived.
-      - name: Create Release
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The list includes drafts; `gh release view TAG` does not find a draft. It is read
+          # into a variable first so that a failing `gh` stops the step (bash -e) instead of
+          # looking like "no release".
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -Fxq -- "$TAG" <<<"$tags"; then
+            echo "A release for $TAG exists already; leaving it as it is."
+            exit 0
+          fi
+          cat >notes.md <<'NOTES'
+          **This is a draft, and it has no files yet.** davidium cannot be built on GitHub's
+          runners, so the maintainer builds the browser and the Flatpak bundle on a local
+          machine and attaches them before publishing:
+
+          ```sh
+          docker compose --profile build run --rm build     # the browser: build/work/dist/davidium
+          flatpak/build-flatpak.sh                          # build/flatpak/davidium-<chromium version>-x86_64.flatpak
+          cd build/flatpak
+          sha256sum -c davidium-[0-9]*-x86_64.flatpak.sha256    # must print OK
+          gh release upload @TAG@ davidium-[0-9]*-x86_64.flatpak davidium-[0-9]*-x86_64.flatpak.sha256
+          gh release edit @TAG@ --draft=false               # publish, after reading these notes again
+          ```
+
+          Do not attach a `davidium-STANDIN-*` bundle: it is a test bundle and not a browser.
+          Replace this text with the notes of the release before publishing it. See
+          docs/building.md, "Publish the Flatpak".
+          NOTES
+          # The tag name passed the check above (digits, dots and a dash), so it is safe here.
+          sed -i "s|@TAG@|$TAG|g" notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+            --draft --verify-tag --notes-file notes.md

@@ -146,4 +146,4 @@ Chromium has switches that have no entry in `chrome://flags`. ungoogled-chromium
 |--------|-------------|
 | `--incognito` | Starts in incognito mode. |
 | `--no-default-browser-check` | Disables the default browser check. |
-| `--start-maximized` | Starts the browser maximized, whatever the earlier settings were. |
+| `--start-maximized` | Starts the browser maximized, whatever the earlier settings were. In davidium a maximized first window does not get Tor Browser's new-window size (content area up to 1400x900); letterboxing still applies. The Docker image does not pass it. |
