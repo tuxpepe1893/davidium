@@ -1,8 +1,430 @@
-# No Incognito windows, as with Tor Browser's permanent private browsing (browser.privatebrowsing.autostart): the profile preference incognito.mode_availability defaults to disabled, and the IncognitoModeAvailability policy can still override it. The test harness (TestingBrowserProcess, InProcessBrowserTest) gives upstream tests the upstream default.
+# No Incognito windows, as with Tor Browser's permanent private browsing (browser.privatebrowsing.autostart): the profile preference incognito.mode_availability defaults to disabled, and the IncognitoModeAvailability policy can still override it. While it is at that default the Incognito entries of the menus, side panels and chrome://bookmarks are hidden rather than greyed out, and DevTools' Target.createBrowserContext is refused whenever Incognito is disabled. The test harness (TestingBrowserProcess, InProcessBrowserTest) gives upstream tests the upstream default.
+diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
+--- a/chrome/browser/davidium/BUILD.gn
++++ b/chrome/browser/davidium/BUILD.gn
+@@ -152,6 +152,17 @@ source_set("new_identity_confirm") {
+   public_deps = [ "//components/prefs" ]
+ }
+ 
++# Which Incognito menu entries are hidden and when DevTools browser contexts
++# are refused (no Incognito windows, like Tor Browser). Needs only
++# components/prefs.
++source_set("incognito_rules") {
++  sources = [
++    "incognito_rules.cc",
++    "incognito_rules.h",
++  ]
++  public_deps = [ "//components/prefs" ]
++}
++
+ # The Bech32 checksum (MIT, Pieter Wuille's reference implementation). Plain C++.
+ source_set("bech32_checksum") {
+   sources = [
+@@ -184,6 +195,7 @@ test("davidium_unittests") {
+     "connection_assist_unittest.cc",
+     "crypto_address_matcher_unittest.cc",
+     "exit_country_unittest.cc",
++    "incognito_rules_unittest.cc",
+     "moat_json_unittest.cc",
+     "moat_pt_parse_unittest.cc",
+     "new_identity_confirm_unittest.cc",
+@@ -202,6 +214,7 @@ test("davidium_unittests") {
+     ":connection_assist_regions",
+     ":crypto_address_matcher",
+     ":exit_country",
++    ":incognito_rules",
+     ":moat_json",
+     ":moat_pt_parse",
+     ":new_identity_confirm",
+diff --git a/chrome/browser/davidium/incognito_rules.cc b/chrome/browser/davidium/incognito_rules.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/incognito_rules.cc
+@@ -0,0 +1,25 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/incognito_rules.h"
++
++#include "components/prefs/pref_service.h"
++
++namespace davidium {
++
++bool IsIncognitoAvailabilityAtRegisteredDefault(const PrefService* prefs) {
++  if (!prefs) {
++    return false;
++  }
++  const PrefService::Preference* pref =
++      prefs->FindPreference(kIncognitoAvailabilityPref);
++  return pref && pref->IsDefaultValue();
++}
++
++bool ShouldHideIncognitoEntries(bool incognito_disabled,
++                                bool at_registered_default) {
++  return incognito_disabled && at_registered_default;
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/incognito_rules.h b/chrome/browser/davidium/incognito_rules.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/incognito_rules.h
+@@ -0,0 +1,45 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_INCOGNITO_RULES_H_
++#define CHROME_BROWSER_DAVIDIUM_INCOGNITO_RULES_H_
++
++class PrefService;
++
++namespace davidium {
++
++// The name of the profile preference that holds the Incognito availability
++// (policy::policy_prefs::kIncognitoModeAvailability; incognito_mode_prefs.cc
++// checks at compile time that the two are the same). Spelled out here so that
++// the rules can be tested without the policy code.
++inline constexpr char kIncognitoAvailabilityPref[] =
++    "incognito.mode_availability";
++
++// What a DevTools client is told when it asks for a browser context
++// (Target.createBrowserContext) while Incognito is off.
++inline constexpr char kDevToolsBrowserContextRefusedMessage[] =
++    "Browser contexts are not available: davidium has no off-the-record "
++    "windows, because the bundled NoScript does not run in them. Use the "
++    "default browser context (omit browserContextId). An administrator can "
++    "allow them with the IncognitoModeAvailability policy.";
++
++// True if nothing has set the Incognito availability: the preference has its
++// registered default (davidium registers kDisabled) and no user, policy or
++// supervised-user value. A null `prefs`, or a preference that is not
++// registered, is not at its default.
++bool IsIncognitoAvailabilityAtRegisteredDefault(const PrefService* prefs);
++
++// Whether the "New Incognito window" family of menu entries is left out of a
++// menu: Tor Browser hides "New Private Window", and a greyed-out entry would
++// only suggest that the browser has something to turn on. Hidden only when
++// Incognito is off (`incognito_disabled`) and that is the registered default,
++// so that nobody chose it. When a user or a policy set the value explicitly the
++// entries stay, greyed out, as Chromium shows them (crbug.com/40703208), and
++// the upstream tests that set kDisabled keep seeing that.
++bool ShouldHideIncognitoEntries(bool incognito_disabled,
++                                bool at_registered_default);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_INCOGNITO_RULES_H_
+diff --git a/chrome/browser/davidium/incognito_rules_unittest.cc b/chrome/browser/davidium/incognito_rules_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/incognito_rules_unittest.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/incognito_rules.h"
++
++#include <memory>
++#include <string>
++
++#include "base/memory/scoped_refptr.h"
++#include "components/prefs/in_memory_pref_store.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/pref_service_factory.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr int kEnabled = 0;
++constexpr int kDisabled = 1;
++
++// A PrefService on an in-memory store with the preference registered as
++// davidium registers it (default kDisabled). Not TestingPrefServiceSimple, for
++// the reason given in new_identity_confirm_unittest.cc.
++class IncognitoRulesTest : public testing::Test {
++ protected:
++  IncognitoRulesTest() {
++    auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++    registry->RegisterIntegerPref(kIncognitoAvailabilityPref, kDisabled);
++    PrefServiceFactory factory;
++    factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
++    prefs_ = factory.Create(registry);
++  }
++
++  std::unique_ptr<PrefService> prefs_;
++};
++
++TEST_F(IncognitoRulesTest, RegisteredDefaultIsRecognised) {
++  EXPECT_TRUE(IsIncognitoAvailabilityAtRegisteredDefault(prefs_.get()));
++}
++
++TEST_F(IncognitoRulesTest, AnExplicitValueIsNotTheDefault) {
++  // Also a value that equals the default: somebody chose it.
++  prefs_->SetInteger(kIncognitoAvailabilityPref, kDisabled);
++  EXPECT_FALSE(IsIncognitoAvailabilityAtRegisteredDefault(prefs_.get()));
++  prefs_->SetInteger(kIncognitoAvailabilityPref, kEnabled);
++  EXPECT_FALSE(IsIncognitoAvailabilityAtRegisteredDefault(prefs_.get()));
++  prefs_->ClearPref(kIncognitoAvailabilityPref);
++  EXPECT_TRUE(IsIncognitoAvailabilityAtRegisteredDefault(prefs_.get()));
++}
++
++TEST_F(IncognitoRulesTest, NoPrefServiceOrNoPreferenceIsNotTheDefault) {
++  EXPECT_FALSE(IsIncognitoAvailabilityAtRegisteredDefault(nullptr));
++  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
++  PrefServiceFactory factory;
++  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
++  std::unique_ptr<PrefService> empty = factory.Create(registry);
++  EXPECT_FALSE(IsIncognitoAvailabilityAtRegisteredDefault(empty.get()));
++}
++
++TEST(IncognitoRules, EntriesAreHiddenOnlyAtTheRegisteredDefault) {
++  // davidium's default: Incognito off, nobody set it.
++  EXPECT_TRUE(ShouldHideIncognitoEntries(/*incognito_disabled=*/true,
++                                         /*at_registered_default=*/true));
++  // A user or a policy chose "disabled": Chromium's greyed-out entries stay.
++  EXPECT_FALSE(ShouldHideIncognitoEntries(true, false));
++  // Incognito is on (a policy, or the upstream default of the test harness).
++  EXPECT_FALSE(ShouldHideIncognitoEntries(false, true));
++  EXPECT_FALSE(ShouldHideIncognitoEntries(false, false));
++}
++
++TEST(IncognitoRules, RefusalMessageNamesTheWayOut) {
++  const std::string message = kDevToolsBrowserContextRefusedMessage;
++  EXPECT_NE(std::string::npos, message.find("default browser context"));
++  EXPECT_NE(std::string::npos, message.find("IncognitoModeAvailability"));
++}
++
++}  // namespace
++
++}  // namespace davidium
+diff --git a/chrome/browser/devtools/BUILD.gn b/chrome/browser/devtools/BUILD.gn
+--- a/chrome/browser/devtools/BUILD.gn
++++ b/chrome/browser/devtools/BUILD.gn
+@@ -167,6 +167,7 @@ static_library("devtools") {
+     ":protocol_generated_sources",
+     "//chrome/browser/autofill",
+     "//chrome/browser/policy",
++    "//chrome/browser/prefs:prefs",
+     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/profiles/keep_alive",
+     "//chrome/browser/ui/navigator",
+@@ -744,6 +745,7 @@ if (enable_devtools_frontend) {
+       "//chrome/browser/data_saver",
+       "//chrome/browser/infobars",
+       "//chrome/browser/lifetime",
++      "//chrome/browser/prefs:prefs",
+       "//chrome/browser/prefs:util",
+       "//chrome/browser/preloading:prefs",
+       "//chrome/browser/preloading:test_support",
+diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+--- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
++++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+@@ -517,6 +517,13 @@ content::BrowserContext* ChromeDevToolsManagerDelegate::CreateBrowserContext() {
+   return DevToolsBrowserContextManager::GetInstance().CreateBrowserContext();
+ }
+ 
++content::BrowserContext*
++ChromeDevToolsManagerDelegate::CreateBrowserContextWithError(
++    std::string* error_message) {
++  return DevToolsBrowserContextManager::GetInstance().CreateBrowserContext(
++      error_message);
++}
++
+ void ChromeDevToolsManagerDelegate::DisposeBrowserContext(
+     content::BrowserContext* context,
+     DisposeCallback callback) {
+diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.h b/chrome/browser/devtools/chrome_devtools_manager_delegate.h
+--- a/chrome/browser/devtools/chrome_devtools_manager_delegate.h
++++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.h
+@@ -91,6 +91,8 @@ class ChromeDevToolsManagerDelegate : public content::DevToolsManagerDelegate,
+       content::WebContents* web_contents) override;
+ 
+   content::BrowserContext* CreateBrowserContext() override;
++  content::BrowserContext* CreateBrowserContextWithError(
++      std::string* error_message) override;
+   void DisposeBrowserContext(content::BrowserContext*,
+                              DisposeCallback callback) override;
+ 
+diff --git a/chrome/browser/devtools/devtools_browser_context_manager.cc b/chrome/browser/devtools/devtools_browser_context_manager.cc
+--- a/chrome/browser/devtools/devtools_browser_context_manager.cc
++++ b/chrome/browser/devtools/devtools_browser_context_manager.cc
+@@ -9,6 +9,7 @@
+ #include "base/no_destructor.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "build/build_config.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile_destroyer.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #if BUILDFLAG(IS_ANDROID)
+@@ -83,12 +84,21 @@ Profile* DevToolsBrowserContextManager::GetProfileById(
+   return it->second;
+ }
+ 
+-content::BrowserContext* DevToolsBrowserContextManager::CreateBrowserContext() {
++content::BrowserContext* DevToolsBrowserContextManager::CreateBrowserContext(
++    std::string* error_message) {
+   Profile* original_profile = GetDefaultProfile();
+   if (!original_profile) {
+     return nullptr;
+   }
+ 
++  // davidium: a window in this off-the-record profile would have no NoScript,
++  // which does not run in off-the-record profiles, and davidium has no
++  // Incognito windows. Follow the Incognito availability of the profile.
++  if (IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(original_profile,
++                                                             error_message)) {
++    return nullptr;
++  }
++
+   Profile* otr_profile = original_profile->GetOffTheRecordProfile(
+       Profile::OTRProfileID::CreateUniqueForDevTools(),
+       /*create_if_needed=*/true);
+diff --git a/chrome/browser/devtools/devtools_browser_context_manager.h b/chrome/browser/devtools/devtools_browser_context_manager.h
+--- a/chrome/browser/devtools/devtools_browser_context_manager.h
++++ b/chrome/browser/devtools/devtools_browser_context_manager.h
+@@ -31,7 +31,10 @@ class DevToolsBrowserContextManager : public BrowserCollectionObserver,
+   Profile* GetProfileById(const std::string& browser_context_id);
+   std::vector<base::WeakPtr<content::BrowserContext>> GetBrowserContexts();
+   content::BrowserContext* GetDefaultBrowserContext();
+-  content::BrowserContext* CreateBrowserContext();
++  // davidium: returns null, and sets `error_message` (if not null), when the
++  // original profile has Incognito off (no off-the-record windows).
++  content::BrowserContext* CreateBrowserContext(
++      std::string* error_message = nullptr);
+   void DisposeBrowserContext(
+       content::BrowserContext* context,
+       content::DevToolsManagerDelegate::DisposeCallback callback);
+diff --git a/chrome/browser/devtools/protocol/devtools_protocol_browsertest.cc b/chrome/browser/devtools/protocol/devtools_protocol_browsertest.cc
+--- a/chrome/browser/devtools/protocol/devtools_protocol_browsertest.cc
++++ b/chrome/browser/devtools/protocol/devtools_protocol_browsertest.cc
+@@ -35,6 +35,7 @@
+ #include "chrome/browser/data_saver/data_saver.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/devtools/protocol/devtools_protocol_test_support.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/preloading/preloading_prefs.h"
+ #include "chrome/browser/privacy_sandbox/privacy_sandbox_attestations/privacy_sandbox_attestations_mixin.h"
+ #include "chrome/browser/private_verification_tokens/private_verification_tokens_service.h"
+@@ -56,6 +57,7 @@
+ #include "components/infobars/core/infobar.h"
+ #include "components/infobars/core/infobar_delegate.h"
+ #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
++#include "components/policy/core/common/policy_pref_names.h"
+ #include "components/privacy_sandbox/privacy_sandbox_attestations/privacy_sandbox_attestations.h"
+ #include "components/private_verification_tokens/common/private_verification_tokens_token.h"
+ #include "components/search_engines/template_url.h"
+@@ -216,6 +218,65 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, CreateDeleteContext) {
+   }
+ }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++// davidium: no off-the-record windows, so no DevTools browser contexts while
++// Incognito is off, which is davidium's default (a window in such a context
++// would have no NoScript). The other tests in this file run with the upstream
++// default (Incognito allowed), which InProcessBrowserTest::SetUp() puts back.
++// This fixture runs with the default that davidium registers.
++class DevToolsProtocolNoIncognitoTest : public DevToolsProtocolTest {
++ public:
++  bool ShouldRestoreUpstreamIncognitoDefault() const override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(DevToolsProtocolNoIncognitoTest,
++                       CreateBrowserContextIsRefused) {
++  AttachToBrowserTarget();
++  SendCommandSync("Target.createBrowserContext");
++  ASSERT_TRUE(error());
++  const std::string* message = error()->FindString("message");
++  ASSERT_TRUE(message);
++  EXPECT_NE(std::string::npos, message->find("default browser context"));
++  EXPECT_NE(std::string::npos, message->find("IncognitoModeAvailability"));
++
++  // No context was created, and the default one still works.
++  const base::DictValue* result = SendCommandSync("Target.getBrowserContexts");
++  ASSERT_TRUE(result);
++  EXPECT_TRUE(result->FindList("browserContextIds")->empty());
++  SendCommandSync("Target.createTarget",
++                  base::DictValue().Set("url", "about:blank"));
++  EXPECT_FALSE(error());
++}
++
++IN_PROC_BROWSER_TEST_F(DevToolsProtocolNoIncognitoTest,
++                       ExplicitDisabledIsRefusedToo) {
++  // Chosen by somebody, as a policy would: Incognito stays off.
++  IncognitoModePrefs::SetAvailability(
++      chrome_test_utils::GetProfile(this)->GetPrefs(),
++      policy::IncognitoModeAvailability::kDisabled);
++  AttachToBrowserTarget();
++  SendCommandSync("Target.createBrowserContext");
++  EXPECT_TRUE(error());
++}
++
++IN_PROC_BROWSER_TEST_F(DevToolsProtocolNoIncognitoTest,
++                       CreateBrowserContextWorksWhenIncognitoIsAllowed) {
++  IncognitoModePrefs::SetAvailability(
++      chrome_test_utils::GetProfile(this)->GetPrefs(),
++      policy::IncognitoModeAvailability::kEnabled);
++  AttachToBrowserTarget();
++  const base::DictValue* result =
++      SendCommandSync("Target.createBrowserContext");
++  ASSERT_TRUE(result);
++  const std::string context_id = *result->FindString("browserContextId");
++  EXPECT_FALSE(context_id.empty());
++
++  base::DictValue params;
++  params.Set("browserContextId", context_id);
++  SendCommandSync("Target.disposeBrowserContext", std::move(params));
++}
++#endif  // !BUILDFLAG(IS_ANDROID)
++
+ IN_PROC_BROWSER_TEST_F(
+     DevToolsProtocolTest,
+     DownloadBehaviorOverridesRemainIndependentAcrossBrowserContexts) {
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -71,6 +71,7 @@ source_set("impl") {
+     "//chrome/browser/background/glic",
+     "//chrome/browser/component_updater",
+     "//chrome/browser/context_hub",
++    "//chrome/browser/davidium:incognito_rules",
+     "//chrome/browser/devtools",
+     "//chrome/browser/engagement",
+     "//chrome/browser/external_protocol",
 diff --git a/chrome/browser/prefs/incognito_mode_prefs.cc b/chrome/browser/prefs/incognito_mode_prefs.cc
 --- a/chrome/browser/prefs/incognito_mode_prefs.cc
 +++ b/chrome/browser/prefs/incognito_mode_prefs.cc
-@@ -33,6 +33,37 @@ using policy::IncognitoModeAvailability;
+@@ -6,10 +6,13 @@
+ 
+ #include <stdint.h>
+ 
++#include <string_view>
++
+ #include "base/command_line.h"
+ #include "base/logging.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/defaults.h"
++#include "chrome/browser/davidium/incognito_rules.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/channel_info.h"
+@@ -29,10 +32,48 @@
+ 
+ using policy::IncognitoModeAvailability;
+ 
++// davidium: the rules spell the preference name out, so that they can be tested
++// without the policy code. They must stay in step.
++static_assert(std::string_view(davidium::kIncognitoAvailabilityPref) ==
++                  std::string_view(
++                      policy::policy_prefs::kIncognitoModeAvailability),
++              "davidium::kIncognitoAvailabilityPref is out of date");
++
+ // static
  const IncognitoModeAvailability IncognitoModePrefs::kDefaultAvailability =
      policy::IncognitoModeAvailability::kEnabled;
  
@@ -40,7 +462,7 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs.cc b/chrome/browser/prefs
  // static
  bool IncognitoModePrefs::IntToAvailability(
      int in_value,
-@@ -63,9 +94,11 @@ void IncognitoModePrefs::SetAvailability(
+@@ -63,9 +104,11 @@ void IncognitoModePrefs::SetAvailability(
  // static
  void IncognitoModePrefs::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
@@ -53,7 +475,53 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs.cc b/chrome/browser/prefs
  #if BUILDFLAG(IS_ANDROID)
    registry->RegisterBooleanPref(prefs::kIncognitoReauthenticationForAndroid,
                                  false);
-@@ -176,6 +209,11 @@ IncognitoModeAvailability IncognitoModePrefs::GetAvailabilityInternal(
+@@ -93,8 +136,11 @@ bool IncognitoModePrefs::CanOpenBrowser(Profile* profile) {
+       return true;
+ 
+     case IncognitoModeAvailability::kDisabled:
++      // davidium: also not a DevTools browser context, an off-the-record
++      // profile of its own kind (IsIncognitoProfile() is false for it).
+       return !profile->IsIncognitoProfile() &&
+-             !profile->IsEnterpriseIsolatedModeProfile();
++             !profile->IsEnterpriseIsolatedModeProfile() &&
++             !profile->IsDevToolsOTRProfile();
+ 
+     case IncognitoModeAvailability::kForced:
+       return profile->IsIncognitoProfile();
+@@ -121,6 +167,32 @@ bool IncognitoModePrefs::IsIncognitoAllowed(Profile* profile) {
+   }
+ }
+ 
++// static
++bool IncognitoModePrefs::ShouldHideIncognitoEntries(const Profile* profile) {
++  return davidium::ShouldHideIncognitoEntries(
++      GetAvailability(profile) == IncognitoModeAvailability::kDisabled,
++      davidium::IsIncognitoAvailabilityAtRegisteredDefault(
++          profile->GetPrefs()));
++}
++
++// static
++bool IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++    const Profile* original_profile,
++    std::string* error_message) {
++  // DevTools browser contexts are off-the-record profiles of their own kind,
++  // in which the bundled NoScript does not run, so they follow the Incognito
++  // availability of the original profile: refused while it is kDisabled,
++  // whoever chose that. A policy that turns Incognito on allows them.
++  if (GetAvailability(original_profile) !=
++      IncognitoModeAvailability::kDisabled) {
++    return false;
++  }
++  if (error_message) {
++    *error_message = davidium::kDevToolsBrowserContextRefusedMessage;
++  }
++  return true;
++}
++
+ // static
+ bool IncognitoModePrefs::IsIncognitoTypeAllowed(
+     Profile* profile,
+@@ -176,6 +248,11 @@ IncognitoModeAvailability IncognitoModePrefs::GetAvailabilityInternal(
      int pref_value = pref_service->GetInteger(
          policy::policy_prefs::kIncognitoModeAvailability);
      bool valid = IntToAvailability(pref_value, &result);
@@ -68,7 +536,16 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs.cc b/chrome/browser/prefs
 diff --git a/chrome/browser/prefs/incognito_mode_prefs.h b/chrome/browser/prefs/incognito_mode_prefs.h
 --- a/chrome/browser/prefs/incognito_mode_prefs.h
 +++ b/chrome/browser/prefs/incognito_mode_prefs.h
-@@ -43,8 +43,43 @@ class IncognitoModePrefs {
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_PREFS_INCOGNITO_MODE_PREFS_H_
+ #define CHROME_BROWSER_PREFS_INCOGNITO_MODE_PREFS_H_
+ 
++#include <string>
++
+ class PrefService;
+ class Profile;
+ 
+@@ -43,8 +45,43 @@ class IncognitoModePrefs {
      kNumTypes,
    };
  
@@ -112,15 +589,44 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs.h b/chrome/browser/prefs/
    IncognitoModePrefs() = delete;
    IncognitoModePrefs(const IncognitoModePrefs&) = delete;
    IncognitoModePrefs& operator=(const IncognitoModePrefs&) = delete;
+@@ -89,6 +126,27 @@ class IncognitoModePrefs {
+   // Returns true if Incognito or Isolated Mode is allowed in |profile|.
+   [[nodiscard]] static bool IsIncognitoAllowed(Profile* profile);
+ 
++  // davidium: true if the menus of `profile` leave out their "New Incognito
++  // window", "Open link in Incognito window" and "Open in Incognito window"
++  // entries, as Tor Browser leaves out "New Private Window". That is the case
++  // while Incognito is off and nobody chose that: the preference has its
++  // registered default (kDisabled) and no policy or user value. When a user or
++  // a policy set kDisabled explicitly, Chromium's own behaviour stays: the
++  // entries are present and greyed out (crbug.com/40703208). With the upstream
++  // default of the tests the availability is kEnabled, so this is false.
++  // See davidium::ShouldHideIncognitoEntries().
++  [[nodiscard]] static bool ShouldHideIncognitoEntries(const Profile* profile);
++
++  // davidium: true if a DevTools client may not create a browser context
++  // (Target.createBrowserContext) for `original_profile`, an off-the-record
++  // profile in which the bundled NoScript does not run. That is the case while
++  // the Incognito availability of the profile is kDisabled, whoever chose
++  // that; a policy that turns Incognito on allows the contexts. Sets
++  // `error_message` (if not null) to the text for the DevTools client.
++  [[nodiscard]] static bool ShouldRefuseDevToolsBrowserContext(
++      const Profile* original_profile,
++      std::string* error_message);
++
+   // Returns true if the profile's Incognito mode type matches the specified
+   // `type`. Note that callers which only care whether Incognito or Isolated
+   // Mode is allowed should use `IsIncognitoAllowed(Profile*)` instead.
 diff --git a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc b/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
 --- a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
 +++ b/chrome/browser/prefs/incognito_mode_prefs_unittest.cc
-@@ -4,10 +4,14 @@
+@@ -4,10 +4,15 @@
  
  #include "chrome/browser/prefs/incognito_mode_prefs.h"
  
 +#include <memory>
  #include <optional>
++#include <string>
  
 +#include "base/command_line.h"
  #include "base/test/gtest_util.h"
@@ -130,7 +636,7 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc b/chrome/brow
  #include "chrome/test/base/testing_profile.h"
  #include "components/enterprise/isolated_mode/isolated_mode_features.h"
  #include "components/enterprise/isolated_mode/prefs.h"
-@@ -81,6 +85,120 @@ TEST_F(IncognitoModePrefsTest, IsolatedModeHasHigherPriority) {
+@@ -81,6 +86,226 @@ TEST_F(IncognitoModePrefsTest, IsolatedModeHasHigherPriority) {
              IncognitoModePrefs::GetAvailability(&profile_));
  }
  
@@ -248,13 +754,247 @@ diff --git a/chrome/browser/prefs/incognito_mode_prefs_unittest.cc b/chrome/brow
 +            IncognitoModePrefs::GetAvailability(&profile_));
 +}
 +
++// davidium: the Incognito menu entries are left out only while Incognito is off
++// by davidium's default. A value that a user or a policy set keeps Chromium's
++// greyed-out entries.
++TEST_F(IncognitoModePrefsTest, HidesIncognitoEntriesOnlyAtDavidiumDefault) {
++  {
++    IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++        /*use_upstream_default=*/false);
++    TestingProfile profile;
++    EXPECT_TRUE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile));
++
++    // "Disabled" chosen by somebody: present and greyed out.
++    profile.GetTestingPrefService()->SetUserPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(
++            static_cast<int>(policy::IncognitoModeAvailability::kDisabled)));
++    EXPECT_EQ(policy::IncognitoModeAvailability::kDisabled,
++              IncognitoModePrefs::GetAvailability(&profile));
++    EXPECT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile));
++
++    profile.GetTestingPrefService()->RemoveUserPref(
++        policy::policy_prefs::kIncognitoModeAvailability);
++    EXPECT_TRUE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile));
++
++    // The policy IncognitoModeAvailability: disabled (greyed out) and enabled.
++    profile.GetTestingPrefService()->SetManagedPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(
++            static_cast<int>(policy::IncognitoModeAvailability::kDisabled)));
++    EXPECT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile));
++    profile.GetTestingPrefService()->SetManagedPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(
++            static_cast<int>(policy::IncognitoModeAvailability::kEnabled)));
++    EXPECT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile));
++  }
++
++  // The upstream tests: Incognito is on, nothing is hidden, and a test that
++  // sets "disabled" itself (render_view_context_menu_unittest.cc) still sees
++  // the greyed-out entry.
++  EXPECT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile_));
++  IncognitoModePrefs::SetAvailability(
++      profile_.GetPrefs(), policy::IncognitoModeAvailability::kDisabled);
++  EXPECT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(&profile_));
++}
++
++// davidium: a DevTools client (Target.createBrowserContext) may not get an
++// off-the-record profile while Incognito is off, because no NoScript runs in it.
++TEST_F(IncognitoModePrefsTest,
++       RefusesDevToolsBrowserContextWhileIncognitoIsOff) {
++  {
++    IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++        /*use_upstream_default=*/false);
++    TestingProfile profile;
++    std::string error;
++    EXPECT_TRUE(IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++        &profile, &error));
++    EXPECT_FALSE(error.empty());
++    EXPECT_TRUE(IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++        &profile, nullptr));
++
++    // A policy that turns Incognito on turns the contexts on too.
++    profile.GetTestingPrefService()->SetManagedPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(
++            static_cast<int>(policy::IncognitoModeAvailability::kEnabled)));
++    error.clear();
++    EXPECT_FALSE(IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++        &profile, &error));
++    EXPECT_TRUE(error.empty());
++
++    // "Disabled" by a policy is refused too, not only the default.
++    profile.GetTestingPrefService()->SetManagedPref(
++        policy::policy_prefs::kIncognitoModeAvailability,
++        std::make_unique<base::Value>(
++            static_cast<int>(policy::IncognitoModeAvailability::kDisabled)));
++    EXPECT_TRUE(IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++        &profile, nullptr));
++  }
++
++  // The upstream tests (devtools_protocol_browsertest.cc) keep their contexts.
++  EXPECT_FALSE(IncognitoModePrefs::ShouldRefuseDevToolsBrowserContext(
++      &profile_, nullptr));
++}
++
++// davidium: a window in a DevTools browser context is refused as well, if such
++// a profile exists (for example because Incognito was turned off after it was
++// created); an Incognito profile is refused as before.
++TEST_F(IncognitoModePrefsTest, CanOpenBrowserRefusesDevToolsProfileWhileOff) {
++  IncognitoModePrefs::ScopedUseUpstreamDefaultForTesting davidium_default(
++      /*use_upstream_default=*/false);
++  TestingProfile regular_profile;
++  TestingProfile* devtools_profile =
++      TestingProfile::Builder().BuildOffTheRecord(
++          &regular_profile, Profile::OTRProfileID::CreateUniqueForDevTools());
++  ASSERT_TRUE(devtools_profile->IsDevToolsOTRProfile());
++
++  EXPECT_TRUE(IncognitoModePrefs::CanOpenBrowser(&regular_profile));
++  EXPECT_FALSE(IncognitoModePrefs::CanOpenBrowser(devtools_profile));
++
++  regular_profile.GetTestingPrefService()->SetManagedPref(
++      policy::policy_prefs::kIncognitoModeAvailability,
++      std::make_unique<base::Value>(
++          static_cast<int>(policy::IncognitoModeAvailability::kEnabled)));
++  EXPECT_TRUE(IncognitoModePrefs::CanOpenBrowser(devtools_profile));
++}
++
  struct TypeTestCase {
    const char* test_name;
    enterprise_isolated_mode::IsolatedModeSetting isolated_mode_setting;
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -1991,7 +1991,12 @@ void RenderViewContextMenu::AppendLinkItems() {
+ 
+     bool show_open_in_new_tab = true;
+     bool show_open_in_new_window = true;
+-    bool show_open_link_off_the_record = true;
++    // davidium: no "Open link in Incognito window" while Incognito is off by
++    // davidium's default, as Tor Browser has no private window to open it in.
++    // A user or policy that set kDisabled explicitly still gets the greyed-out
++    // entry.
++    bool show_open_link_off_the_record =
++        !IncognitoModePrefs::ShouldHideIncognitoEntries(GetProfile());
+ 
+     if (in_app) {
+       show_open_in_new_window = false;
+diff --git a/chrome/browser/resources/bookmarks/command_manager.ts b/chrome/browser/resources/bookmarks/command_manager.ts
+--- a/chrome/browser/resources/bookmarks/command_manager.ts
++++ b/chrome/browser/resources/bookmarks/command_manager.ts
+@@ -765,6 +765,18 @@ export class BookmarksCommandManagerElement extends
+   }
+ 
+   protected computeMenuCommands_(): Command[] {
++    const commands = this.computeAllMenuCommands_();
++    // davidium: no "Open in Incognito window" while Incognito is off by
++    // davidium's default, as Tor Browser has no private window to open it in.
++    // When a user or a policy set "disabled" the entry stays, greyed out.
++    if (loadTimeData.valueExists('hideIncognitoEntries') &&
++        loadTimeData.getBoolean('hideIncognitoEntries')) {
++      return commands.filter(command => command !== Command.OPEN_INCOGNITO);
++    }
++    return commands;
++  }
++
++  private computeAllMenuCommands_(): Command[] {
+     switch (this.menuSource_) {
+       case MenuSource.ITEM:
+       case MenuSource.TREE:
+diff --git a/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc b/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
+--- a/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
+@@ -248,6 +248,11 @@ size_t BookmarkContextMenuController::GetIndexForNewNodes() const {
+ void BookmarkContextMenuController::BuildMenu() {
+   bool isolated_mode_enabled =
+       enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile_);
++  // davidium: no Incognito entries while Incognito is off by davidium's
++  // default, as Tor Browser has no private window to open them in. A user or
++  // policy that set kDisabled explicitly still gets the greyed-out entries.
++  const bool hide_incognito =
++      IncognitoModePrefs::ShouldHideIncognitoEntries(profile_);
+ 
+   if (selection_.size() == 1 && selection_[0]->is_url()) {
+     AddItem(IDC_BOOKMARK_BAR_OPEN_ALL, IDS_BOOKMARK_BAR_OPEN_IN_NEW_TAB);
+@@ -255,8 +260,10 @@ void BookmarkContextMenuController::BuildMenu() {
+             IDS_BOOKMARK_BAR_OPEN_IN_NEW_WINDOW);
+     AddItem(IDC_BOOKMARK_BAR_OPEN_SPLIT_VIEW,
+             IDS_BOOKMARK_BAR_OPEN_IN_SPLIT_VIEW);
+-    AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
+-            IDS_BOOKMARK_BAR_OPEN_INCOGNITO);
++    if (!hide_incognito) {
++      AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
++              IDS_BOOKMARK_BAR_OPEN_INCOGNITO);
++    }
+ 
+     if (isolated_mode_enabled) {
+       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED,
+@@ -277,9 +284,12 @@ void BookmarkContextMenuController::BuildMenu() {
+                   IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_NEW_TAB_GROUP, count));
+ 
+       int incognito_count = bookmarks::OpenCount(selection_, profile_);
+-      AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
+-              l10n_util::GetPluralStringFUTF16(
+-                  IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO, incognito_count));
++      if (!hide_incognito) {
++        AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
++                l10n_util::GetPluralStringFUTF16(
++                    IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO,
++                    incognito_count));
++      }
+       if (isolated_mode_enabled) {
+         AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED,
+                 l10n_util::GetPluralStringFUTF16(
+@@ -287,9 +297,12 @@ void BookmarkContextMenuController::BuildMenu() {
+       }
+     } else {
+       int incognito_count = bookmarks::OpenCount(selection_, profile_);
+-      AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
+-              l10n_util::GetPluralStringFUTF16(
+-                  IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO, incognito_count));
++      if (!hide_incognito) {
++        AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
++                l10n_util::GetPluralStringFUTF16(
++                    IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO,
++                    incognito_count));
++      }
+       if (isolated_mode_enabled) {
+         AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED,
+                 l10n_util::GetPluralStringFUTF16(
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -1250,6 +1250,10 @@ void BrowserActions::InitializeChromeMenuActions() {
+                                             : kIncognitoRefreshMenuOldIcon)
+           .SetEnabled(IncognitoModePrefs::IsIncognitoTypeAllowed(
+               profile, IncognitoModePrefs::IncognitoModeType::kStandard))
++          // davidium: not shown in the app menu, the toolbar or the toolbar
++          // customization while Incognito is off by davidium's default (Tor
++          // Browser has no "New Private Window").
++          .SetVisible(!IncognitoModePrefs::ShouldHideIncognitoEntries(profile))
+           .SetProperty(actions::kShortTitleTextKey,
+                        new std::u16string(l10n_util::GetStringUTF16(
+                            IDS_APP_MENU_BLOCK_INCOGNITO)))
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -2227,6 +2227,11 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+     // Mode replaces Incognito, kActionNewIsolatedWindow is used instead.
+     incognito_action->SetEnabled(IncognitoModePrefs::IsIncognitoTypeAllowed(
+         profile(), IncognitoModePrefs::IncognitoModeType::kStandard));
++    // davidium: follows the preference too (browser_actions.cc sets it when the
++    // action is built), so a policy that turns Incognito on, or sets a value
++    // explicitly, shows the entry in a window that is already open.
++    incognito_action->SetVisible(
++        !IncognitoModePrefs::ShouldHideIncognitoEntries(profile()));
+   }
+   if (auto* const isolated_action =
+           FindAction(kActionNewIsolatedWindow, browser_)) {
 diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
 --- a/chrome/browser/ui/browser_command_controller_browsertest.cc
 +++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
-@@ -709,6 +709,56 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerSingleProfileBrowserTest,
+@@ -709,6 +709,68 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerSingleProfileBrowserTest,
  }
  #endif  // !BUILDFLAG(IS_CHROMEOS)
  
@@ -286,6 +1026,8 @@ diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrom
 +          BrowserActions::From(browser())->root_action_item());
 +  ASSERT_TRUE(incognito_action);
 +  EXPECT_FALSE(incognito_action->GetEnabled());
++  // Not offered at all while Incognito is off by davidium's default.
++  EXPECT_FALSE(incognito_action->GetVisible());
 +
 +  // Ctrl+Shift+N runs this command: nothing happens.
 +  EXPECT_FALSE(chrome::ExecuteCommand(browser(), IDC_NEW_INCOGNITO_WINDOW));
@@ -306,11 +1048,295 @@ diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrom
 +      browser()->GetProfile()->GetPrefs(),
 +      policy::IncognitoModeAvailability::kEnabled);
 +  EXPECT_TRUE(command_updater->IsCommandEnabled(IDC_NEW_INCOGNITO_WINDOW));
++
++  // The action of the new app menu, the toolbar and its customization becomes
++  // visible in the window that is already open, not only in the next one.
++  actions::ActionItem* const incognito_action =
++      actions::ActionManager::Get().FindAction(
++          kActionNewIncognitoWindow,
++          BrowserActions::From(browser())->root_action_item());
++  ASSERT_TRUE(incognito_action);
++  EXPECT_TRUE(incognito_action->GetEnabled());
++  EXPECT_TRUE(incognito_action->GetVisible());
 +}
 +
  #if !BUILDFLAG(IS_CHROMEOS)
  // TODO(crbug.com/549506876): Fix test on MacOS.
  #if BUILDFLAG(IS_MAC)
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -2033,13 +2033,19 @@ void AppMenuModel::Build() {
+   // This menu item is not visible in Guest Mode. If incognito mode is not
+   // available, it will be shown in disabled state. (crbug.com/40703208)
+   if (!browser_->GetProfile()->IsGuestSession()) {
+-    AddItemWithStringIdAndVectorIcon(
+-        this, IDC_NEW_INCOGNITO_WINDOW, IDS_NEW_INCOGNITO_WINDOW,
+-        features::IsRoundedIconsEnabled() ? kIncognitoIcon
+-                                          : kIncognitoRefreshMenuOldIcon);
+-    SetElementIdentifierAt(
+-        GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).value(),
+-        kIncognitoMenuItem);
++    // davidium: no item at all while Incognito is off by davidium's default, as
++    // Tor Browser has no "New Private Window". A user or policy that set
++    // kDisabled explicitly still gets the greyed-out item.
++    if (!IncognitoModePrefs::ShouldHideIncognitoEntries(
++            browser_->GetProfile())) {
++      AddItemWithStringIdAndVectorIcon(
++          this, IDC_NEW_INCOGNITO_WINDOW, IDS_NEW_INCOGNITO_WINDOW,
++          features::IsRoundedIconsEnabled() ? kIncognitoIcon
++                                            : kIncognitoRefreshMenuOldIcon);
++      SetElementIdentifierAt(
++          GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).value(),
++          kIncognitoMenuItem);
++    }
+ 
+     bool isolated_mode_enabled =
+         enterprise_isolated_mode::IsolatedModeReplacesIncognito(
+diff --git a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/glic/test_support/glic_test_environment.h"
+ #include "chrome/browser/password_manager/password_manager_test_util.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sharing_hub/sharing_hub_features.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
+@@ -60,6 +61,7 @@
+ #include "components/optimization_guide/core/feature_registry/feature_registration.h"
+ #include "components/password_manager/core/browser/password_store/test_password_store.h"
+ #include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
++#include "components/policy/core/common/policy_pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ #include "components/search/ntp_features.h"
+@@ -973,6 +975,60 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSingleProfileTest,
+   EXPECT_TRUE(AvatarToolbarButtonInterface::CanShowForProfile(profile()));
+ }
+ 
++// davidium: no Incognito windows by default, as in Tor Browser, and no
++// "New Incognito window" item in the menu (Tor Browser hides "New Private
++// Window"). The other tests in this file run with the upstream default, which
++// InProcessBrowserTest::SetUp() puts back. This fixture runs with the default
++// that davidium registers for the preference.
++class AppMenuModelNoIncognitoTest : public AppMenuModelTest {
++ public:
++  bool ShouldRestoreUpstreamIncognitoDefault() const override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(AppMenuModelNoIncognitoTest,
++                       NoIncognitoItemWhileIncognitoIsOffByDefault) {
++  ASSERT_TRUE(IncognitoModePrefs::ShouldHideIncognitoEntries(profile()));
++  AppMenuModel model(this, browser());
++  model.Init();
++  EXPECT_FALSE(model.GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).has_value());
++  // The other window items are there.
++  EXPECT_TRUE(model.GetIndexOfCommandId(IDC_NEW_WINDOW).has_value());
++
++  // The toolbar action behind the app menu with kAppMenuGlowUp, the toolbar
++  // and its customization is not visible either.
++  actions::ActionItem* const incognito_action =
++      actions::ActionManager::Get().FindAction(
++          kActionNewIncognitoWindow,
++          BrowserActions::From(browser())->root_action_item());
++  ASSERT_TRUE(incognito_action);
++  EXPECT_FALSE(incognito_action->GetVisible());
++}
++
++IN_PROC_BROWSER_TEST_F(AppMenuModelNoIncognitoTest,
++                       ExplicitDisabledKeepsTheGreyedOutItem) {
++  // A value that somebody set (a policy sets a managed one) is not the
++  // default: Chromium's own behaviour, the item is there and disabled.
++  IncognitoModePrefs::SetAvailability(
++      profile()->GetPrefs(), policy::IncognitoModeAvailability::kDisabled);
++  ASSERT_FALSE(IncognitoModePrefs::ShouldHideIncognitoEntries(profile()));
++  AppMenuModel model(this, browser());
++  model.Init();
++  ASSERT_TRUE(model.GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).has_value());
++  EXPECT_FALSE(model.IsEnabledAt(
++      model.GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).value()));
++}
++
++IN_PROC_BROWSER_TEST_F(AppMenuModelNoIncognitoTest,
++                       IncognitoAllowedByPolicyShowsTheItem) {
++  IncognitoModePrefs::SetAvailability(
++      profile()->GetPrefs(), policy::IncognitoModeAvailability::kEnabled);
++  AppMenuModel model(this, browser());
++  model.Init();
++  ASSERT_TRUE(model.GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).has_value());
++  EXPECT_TRUE(model.IsEnabledAt(
++      model.GetIndexOfCommandId(IDC_NEW_INCOGNITO_WINDOW).value()));
++}
++
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ bool DoesHelpMenuHaveCommand(const AppMenuModel& model, int command_id) {
+   const size_t help_menu_index =
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -2602,6 +2602,7 @@ if (is_linux) {
+         "//chrome/browser:browser_process",
+         "//chrome/browser/feedback:feedback_impl",
+         "//chrome/browser/history",
++        "//chrome/browser/prefs",
+         "//chrome/browser/profiles:profile",
+         "//chrome/browser/profiles:profile_manager",
+         "//chrome/browser/sessions",
+diff --git a/chrome/browser/ui/views/frame/dbus_appmenu.cc b/chrome/browser/ui/views/frame/dbus_appmenu.cc
+--- a/chrome/browser/ui/views/frame/dbus_appmenu.cc
++++ b/chrome/browser/ui/views/frame/dbus_appmenu.cc
+@@ -24,6 +24,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
+ #include "chrome/browser/history/top_sites_factory.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_metrics.h"
+@@ -316,6 +317,13 @@ ui::SimpleMenuModel* DbusAppmenu::BuildStaticMenu(
+       continue;
+     }
+ 
++    // davidium: no "New Incognito Window" in the global menu while Incognito
++    // is off by davidium's default, as in the other menus.
++    if (command_id == IDC_NEW_INCOGNITO_WINDOW &&
++        IncognitoModePrefs::ShouldHideIncognitoEntries(profile_)) {
++      continue;
++    }
++
+     if (command_id == IDC_SHOW_BOOKMARK_BAR) {
+       menu->AddCheckItemWithStringId(command_id, command.str_id);
+     } else {
+diff --git a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
+--- a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
++++ b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
+@@ -11,6 +11,7 @@
+ 
+ #include "base/feature_list.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/bookmarks/bookmarks_service_feature.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+@@ -155,6 +156,10 @@ content::WebUIDataSource* CreateAndAddBookmarksUIHTMLSource(Profile* profile) {
+   source->AddBoolean(
+       "isIsolatedModeEnabled",
+       enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile));
++  // davidium: the context menu leaves out "Open in Incognito window" while
++  // Incognito is off by davidium's default (see command_manager.ts).
++  source->AddBoolean("hideIncognitoEntries",
++                     IncognitoModePrefs::ShouldHideIncognitoEntries(profile));
+ 
+   source->AddResourcePath(
+       "images/batch_upload_bookmarks_promo.svg",
+diff --git a/chrome/browser/ui/webui/history_clusters/BUILD.gn b/chrome/browser/ui/webui/history_clusters/BUILD.gn
+--- a/chrome/browser/ui/webui/history_clusters/BUILD.gn
++++ b/chrome/browser/ui/webui/history_clusters/BUILD.gn
+@@ -20,6 +20,7 @@ source_set("history_clusters") {
+       "//base",
+       "//chrome/app:command_ids",
+       "//chrome/browser:primitives",
++      "//chrome/browser/prefs",
+       "//chrome/browser/search_engines",
+       "//chrome/browser/sync",
+       "//chrome/browser/ui:browser_actions",
+diff --git a/chrome/browser/ui/webui/history_clusters/history_clusters_handler.cc b/chrome/browser/ui/webui/history_clusters/history_clusters_handler.cc
+--- a/chrome/browser/ui/webui/history_clusters/history_clusters_handler.cc
++++ b/chrome/browser/ui/webui/history_clusters/history_clusters_handler.cc
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/history/history_utils.h"
+ #include "chrome/browser/history/web_history_service_factory.h"
+ #include "chrome/browser/history_clusters/history_clusters_metrics_logger.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/history_clusters/history_clusters_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+@@ -99,8 +100,13 @@ class HistoryClustersSidePanelContextMenu
+                         IDS_HISTORY_CLUSTERS_OPEN_IN_NEW_TAB);
+     AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
+                         IDS_HISTORY_CLUSTERS_OPEN_IN_NEW_WINDOW);
+-    AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
+-                        IDS_HISTORY_CLUSTERS_OPEN_INCOGNITO);
++    // davidium: no Incognito entry while Incognito is off by davidium's
++    // default (the same rule as the other menus).
++    if (!IncognitoModePrefs::ShouldHideIncognitoEntries(
++            GetBrowserWindowInterface(interface_)->GetProfile())) {
++      AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
++                          IDS_HISTORY_CLUSTERS_OPEN_INCOGNITO);
++    }
+     AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+     AddItemWithStringId(IDC_CONTENT_CONTEXT_COPYLINKLOCATION,
+diff --git a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
+--- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
++++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
+@@ -107,7 +107,12 @@ class BookmarksPageHandler::BookmarkContextMenu
+       CHECK(shopping_list_controller_, base::NotFatalUntil::M162);
+       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL);
+       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW);
+-      AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO);
++      // davidium: no Incognito entry while Incognito is off by davidium's
++      // default (the same rule as the other menus).
++      if (!IncognitoModePrefs::ShouldHideIncognitoEntries(
++              browser_window->GetProfile())) {
++        AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO);
++      }
+       if (enterprise_isolated_mode::IsolatedModeReplacesIncognito(
+               browser_window->GetProfile())) {
+         AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED);
+@@ -125,7 +130,11 @@ class BookmarksPageHandler::BookmarkContextMenu
+ 
+     AddItem(IDC_BOOKMARK_BAR_OPEN_ALL);
+     AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW);
+-    AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO);
++    // davidium: as above.
++    if (!IncognitoModePrefs::ShouldHideIncognitoEntries(
++            browser_window->GetProfile())) {
++      AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO);
++    }
+     if (enterprise_isolated_mode::IsolatedModeReplacesIncognito(
+             browser_window->GetProfile())) {
+       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED);
+diff --git a/chrome/browser/ui/webui/side_panel/reading_list/BUILD.gn b/chrome/browser/ui/webui/side_panel/reading_list/BUILD.gn
+--- a/chrome/browser/ui/webui/side_panel/reading_list/BUILD.gn
++++ b/chrome/browser/ui/webui/side_panel/reading_list/BUILD.gn
+@@ -46,6 +46,7 @@ source_set("impl") {
+     "//chrome/app:command_ids",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/feature_engagement",
++    "//chrome/browser/prefs",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/reading_list",
+     "//chrome/browser/resources/side_panel/reading_list:resources",
+diff --git a/chrome/browser/ui/webui/side_panel/reading_list/reading_list_page_handler.cc b/chrome/browser/ui/webui/side_panel/reading_list/reading_list_page_handler.cc
+--- a/chrome/browser/ui/webui/side_panel/reading_list/reading_list_page_handler.cc
++++ b/chrome/browser/ui/webui/side_panel/reading_list/reading_list_page_handler.cc
+@@ -19,6 +19,7 @@
+ #include "base/time/default_clock.h"
+ #include "base/time/time.h"
+ #include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/reading_list/reading_list_model_factory.h"
+ #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
+@@ -77,8 +78,13 @@ class ReadLaterItemContextMenu : public ui::SimpleMenuModel,
+                         IDS_BOOKMARK_BAR_OPEN_IN_NEW_TAB);
+     AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
+                         IDS_BOOKMARK_BAR_OPEN_IN_NEW_WINDOW);
+-    AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
+-                        IDS_BOOKMARK_BAR_OPEN_INCOGNITO);
++    // davidium: no Incognito entry while Incognito is off by davidium's
++    // default (the same rule as the other menus).
++    if (!IncognitoModePrefs::ShouldHideIncognitoEntries(
++            browser->GetProfile())) {
++      AddItemWithStringId(IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
++                          IDS_BOOKMARK_BAR_OPEN_INCOGNITO);
++    }
+     AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+     if (reading_list_model->GetEntryByURL(url)->IsRead()) {
 diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
 --- a/chrome/test/base/in_process_browser_test.cc
 +++ b/chrome/test/base/in_process_browser_test.cc
@@ -438,3 +1464,57 @@ diff --git a/chrome/test/base/testing_browser_process.h b/chrome/test/base/testi
  };
  
  // RAII (resource acquisition is initialization) for TestingBrowserProcess.
+diff --git a/content/browser/devtools/protocol/target_handler.cc b/content/browser/devtools/protocol/target_handler.cc
+--- a/content/browser/devtools/protocol/target_handler.cc
++++ b/content/browser/devtools/protocol/target_handler.cc
+@@ -1587,10 +1587,14 @@ void TargetHandler::CreateBrowserContext(
+     }
+   }
+ 
+-  BrowserContext* context = delegate->CreateBrowserContext();
++  // davidium: the embedder may say why it refuses.
++  std::string create_error;
++  BrowserContext* context =
++      delegate->CreateBrowserContextWithError(&create_error);
+   if (!context) {
+-    callback->sendFailure(
+-        Response::ServerError("Failed to create browser context."));
++    callback->sendFailure(Response::ServerError(
++        create_error.empty() ? "Failed to create browser context."
++                             : create_error));
+     pending_proxy_config_.reset();
+     return;
+   }
+diff --git a/content/public/browser/devtools_manager_delegate.cc b/content/public/browser/devtools_manager_delegate.cc
+--- a/content/public/browser/devtools_manager_delegate.cc
++++ b/content/public/browser/devtools_manager_delegate.cc
+@@ -96,6 +96,11 @@ BrowserContext* DevToolsManagerDelegate::CreateBrowserContext() {
+   return nullptr;
+ }
+ 
++BrowserContext* DevToolsManagerDelegate::CreateBrowserContextWithError(
++    std::string* error_message) {
++  return CreateBrowserContext();
++}
++
+ void DevToolsManagerDelegate::DisposeBrowserContext(BrowserContext*,
+                                                     DisposeCallback callback) {
+   std::move(callback).Run(false, "Browser Context disposal is not supported");
+diff --git a/content/public/browser/devtools_manager_delegate.h b/content/public/browser/devtools_manager_delegate.h
+--- a/content/public/browser/devtools_manager_delegate.h
++++ b/content/public/browser/devtools_manager_delegate.h
+@@ -146,6 +146,14 @@ class CONTENT_EXPORT DevToolsManagerDelegate {
+   // may destroy it at will.
+   virtual BrowserContext* CreateBrowserContext();
+ 
++  // davidium: what Target.createBrowserContext calls. Like
++  // CreateBrowserContext(), and when it returns null the embedder may set
++  // `error_message` to say why, so that the DevTools client gets a clear
++  // protocol error and not only "Failed to create browser context.". The
++  // default calls CreateBrowserContext().
++  virtual BrowserContext* CreateBrowserContextWithError(
++      std::string* error_message);
++
+   // Dispose browser context that was created with |CreateBrowserContext|
+   // method.
+   using DisposeCallback = base::OnceCallback<void(bool, const std::string&)>;

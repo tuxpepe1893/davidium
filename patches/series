@@ -200,3 +200,5 @@ davidium/tor-browser-parity-17-no-incognito.patch
 davidium/tor-browser-parity-18-tor-connect.patch
 davidium/tor-browser-parity-19-search-engines.patch
 davidium/tor-browser-parity-20-kept-across-restarts.patch
+davidium/tor-browser-parity-21-qwac-on-demand.patch
+davidium/tor-network-leaks-2.patch

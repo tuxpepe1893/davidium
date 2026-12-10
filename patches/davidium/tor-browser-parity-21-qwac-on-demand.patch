@@ -1,0 +1,566 @@
+# Fetch the 2-QWAC certificate binding (kVerifyQWACs, on by default in Chromium 159) only when the user opens the site information bubble, and again at each opening, as Tor Browser does from its identity panel, instead of at every HTTPS navigation. The traffic annotation names the new trigger. The test harness (InProcessBrowserTest) gives upstream tests the fetch at navigation.
+diff --git a/chrome/browser/net/qwac_web_contents_observer.cc b/chrome/browser/net/qwac_web_contents_observer.cc
+--- a/chrome/browser/net/qwac_web_contents_observer.cc
++++ b/chrome/browser/net/qwac_web_contents_observer.cc
+@@ -11,6 +11,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ #include "net/base/features.h"
+ #include "net/cert/cert_status_flags.h"
+@@ -39,8 +40,10 @@ const net::NetworkTrafficAnnotationTag kTrafficAnnotation =
+           "Authentication (QWAC) which is delivered separately from the "
+           "TLS connection certificate. See ETSI TS 119 411-5."
+         trigger:
+-          "User visits an HTTPS web page containing a link header with "
+-          "rel=\"tls-certificate-binding\"."
++          "User opens the site information bubble of an HTTPS web page "
++          "containing a link header with rel=\"tls-certificate-binding\". "
++          "Chromium requests it when the page loads; davidium waits for "
++          "the user, as Tor Browser does."
+         data: "None"
+         user_data {
+           type: NONE
+@@ -77,10 +80,44 @@ QwacWebContentsObserver::QwacStatus::QwacStatus(
+     mojo::Remote<network::mojom::URLLoaderFactory> url_loader_factory)
+     : content::PageUserData<QwacStatus>(page),
+       hostname_(std::move(hostname)),
+-      tls_cert_(std::move(tls_cert)) {
++      tls_cert_(std::move(tls_cert)),
++      qwac_url_(std::move(qwac_url)),
++      initiator_(initiator) {
++  // davidium: an unbound factory means that the request waits for
++  // StartFetchIfDeferred() (see QwacWebContentsObserver::FetchOnNavigation()).
++  if (url_loader_factory.is_bound()) {
++    StartFetch(url_loader_factory.get());
++  }
++}
++
++void QwacWebContentsObserver::QwacStatus::StartFetchIfDeferred() {
++  if (is_started_) {
++    // Tor Browser asks again each time the identity panel opens
++    // (QWACs.determineQWACStatus() has no cache), after a success as after a
++    // failure, and so does davidium. A request that is still running, and a
++    // fetch that upstream's behaviour started at navigation, are left alone.
++    if (!started_when_deferred_ || !is_finished_) {
++      return;
++    }
++    is_started_ = false;
++    is_finished_ = false;
++    verified_2qwac_ = nullptr;
++  }
++  started_when_deferred_ = true;
++  mojo::Remote<network::mojom::URLLoaderFactory> url_loader_factory;
++  page().GetMainDocument().CreateNetworkServiceDefaultFactory(
++      url_loader_factory.BindNewPipeAndPassReceiver());
++  StartFetch(url_loader_factory.get());
++}
++
++void QwacWebContentsObserver::QwacStatus::StartFetch(
++    network::mojom::URLLoaderFactory* url_loader_factory) {
++  CHECK(!is_started_);
++  is_started_ = true;
++
+   auto resource_request = std::make_unique<network::ResourceRequest>();
+-  resource_request->url = std::move(qwac_url);
+-  resource_request->request_initiator = initiator;
++  resource_request->url = qwac_url_;
++  resource_request->request_initiator = initiator_;
+ 
+   // Set referrer_policy to a safe default. (It shouldn't matter since we set
+   // mode to same-origin and we don't set `referrer` anyway.)
+@@ -109,14 +146,29 @@ QwacWebContentsObserver::QwacStatus::QwacStatus(
+   // If the loader is destroyed, the callback will be canceled, so using
+   // base::Unretained here is safe.
+   simple_url_loader_->DownloadToString(
+-      url_loader_factory.get(),
++      url_loader_factory,
+       base::BindOnce(&QwacStatus::On2QwacDownloadComplete,
+                      base::Unretained(this)),
+       k2QwacMaxSize);
+ }
+ 
++void QwacWebContentsObserver::QwacStatus::NotifyVisibleSecurityStateChanged() {
++  // Only for a fetch that davidium deferred: the site information bubble that
++  // asked for it is open and should show the result. A fetch at navigation
++  // finishes as upstream's does, without this call.
++  if (!started_when_deferred_ || !page().IsPrimary()) {
++    return;
++  }
++  if (content::WebContents* web_contents =
++          content::WebContents::FromRenderFrameHost(
++              &page().GetMainDocument())) {
++    web_contents->DidChangeVisibleSecurityState();
++  }
++}
++
+ QwacWebContentsObserver::QwacStatus::~QwacStatus() {
+-  if (!is_finished_) {
++  // davidium: a status whose request was never started did not "finish".
++  if (is_started_ && !is_finished_) {
+     RecordHistogram(QwacLinkProcessingResult::kDestroyedBeforeFinish);
+   }
+ }
+@@ -134,6 +186,7 @@ void QwacWebContentsObserver::QwacStatus::On2QwacDownloadComplete(
+     RecordHistogram(QwacLinkProcessingResult::kDownloadFailed);
+     is_finished_ = true;
+     callback_list_.Notify();
++    NotifyVisibleSecurityStateChanged();
+     return;
+   }
+ 
+@@ -156,6 +209,42 @@ void QwacWebContentsObserver::QwacStatus::On2QwacVerificationComplete(
+   is_finished_ = true;
+   verified_2qwac_ = verified_2qwac;
+   callback_list_.Notify();
++  NotifyVisibleSecurityStateChanged();
++}
++
++namespace {
++
++// davidium: see FetchOnNavigation().
++bool g_fetch_on_navigation = false;
++
++}  // namespace
++
++// static
++bool QwacWebContentsObserver::FetchOnNavigation() {
++  return g_fetch_on_navigation;
++}
++
++// static
++void QwacWebContentsObserver::StartFetchIfDeferred(
++    content::WebContents* web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  if (QwacStatus* status =
++          QwacStatus::GetForPage(web_contents->GetPrimaryPage())) {
++    status->StartFetchIfDeferred();
++  }
++}
++
++QwacWebContentsObserver::ScopedFetchOnNavigationForTesting::
++    ScopedFetchOnNavigationForTesting(bool fetch_on_navigation)
++    : previous_(g_fetch_on_navigation) {
++  g_fetch_on_navigation = fetch_on_navigation;
++}
++
++QwacWebContentsObserver::ScopedFetchOnNavigationForTesting::
++    ~ScopedFetchOnNavigationForTesting() {
++  g_fetch_on_navigation = previous_;
+ }
+ 
+ QwacWebContentsObserver::QwacWebContentsObserver(tabs::TabInterface& tab)
+@@ -304,9 +393,15 @@ void QwacWebContentsObserver::DidFinishNavigation(
+     return;
+   }
+ 
++  // davidium: the factory stays unbound, and so the request is not started,
++  // unless upstream's fetch at navigation is on (see FetchOnNavigation()). The
++  // status is still created, so that opening the site information bubble can
++  // start the request later.
+   mojo::Remote<network::mojom::URLLoaderFactory> url_loader_factory;
+-  render_frame_host->CreateNetworkServiceDefaultFactory(
+-      url_loader_factory.BindNewPipeAndPassReceiver());
++  if (FetchOnNavigation()) {
++    render_frame_host->CreateNetworkServiceDefaultFactory(
++        url_loader_factory.BindNewPipeAndPassReceiver());
++  }
+ 
+   QwacStatus::CreateForPage(
+       page, navigation_handle->GetURL().GetHost(),
+diff --git a/chrome/browser/net/qwac_web_contents_observer.h b/chrome/browser/net/qwac_web_contents_observer.h
+--- a/chrome/browser/net/qwac_web_contents_observer.h
++++ b/chrome/browser/net/qwac_web_contents_observer.h
+@@ -13,6 +13,8 @@
+ #include "mojo/public/cpp/bindings/remote.h"
+ #include "services/network/public/cpp/simple_url_loader.h"
+ #include "services/network/public/mojom/url_loader_factory.mojom.h"
++#include "url/gurl.h"
++#include "url/origin.h"
+ 
+ // QwacWebContentsObserver is responsible for observing 2-QWAC link headers
+ // on main frame navigations. It then creates the QwacStatus subclass which
+@@ -60,6 +62,21 @@ class QwacWebContentsObserver : public content::WebContentsObserver {
+ 
+     net::X509Certificate* tls_cert() const { return tls_cert_.get(); }
+ 
++    // davidium: true once the binding has been requested. davidium creates the
++    // status at navigation but starts the request only when the user opens the
++    // site information bubble (see QwacWebContentsObserver::
++    // FetchOnNavigation()).
++    bool is_started() const { return is_started_; }
++
++    // davidium: starts the request if it has not been started, or again once
++    // the last one has ended, whatever its result (Tor Browser asks again each
++    // time its identity panel opens). Does nothing while a request runs and
++    // for a request that upstream's behaviour started at navigation, so it is
++    // safe to call every time the bubble opens. When the check ends, the web
++    // contents is told that its visible security state changed, so an open
++    // site information bubble shows the result.
++    void StartFetchIfDeferred();
++
+     // Registers a callback to be run when processing the 2-QWAC has completed.
+     // Should only be called if `is_finished()` is false. If the QwacStatus is
+     // destroyed before the processing finishes, the callback will not be run.
+@@ -78,6 +95,13 @@ class QwacWebContentsObserver : public content::WebContentsObserver {
+     friend content::PageUserData<QwacStatus>;
+     PAGE_USER_DATA_KEY_DECL();
+ 
++    // Builds and starts the request. `url_loader_factory` is used only for
++    // this call.
++    void StartFetch(network::mojom::URLLoaderFactory* url_loader_factory);
++    // Tells the web contents of a status that StartFetchIfDeferred() started
++    // that its visible security state changed.
++    void NotifyVisibleSecurityStateChanged();
++
+     void On2QwacDownloadComplete(std::optional<std::string> response_body);
+     void On2QwacVerificationComplete(
+         const scoped_refptr<net::X509Certificate>& verified_2qwac);
+@@ -85,6 +109,12 @@ class QwacWebContentsObserver : public content::WebContentsObserver {
+     std::unique_ptr<network::SimpleURLLoader> simple_url_loader_;
+     std::string hostname_;
+     scoped_refptr<net::X509Certificate> tls_cert_;
++    GURL qwac_url_;
++    url::Origin initiator_;
++
++    // davidium: see is_started().
++    bool is_started_ = false;
++    bool started_when_deferred_ = false;
+ 
+     // True when fetching and verifying the binding is complete. If this is
+     // true, `verified_2qwac_` can be checked to see if verification
+@@ -101,6 +131,37 @@ class QwacWebContentsObserver : public content::WebContentsObserver {
+     base::WeakPtrFactory<QwacStatus> weak_ptr_factory_{this};
+   };
+ 
++  // davidium: whether the binding is requested when the page loads, as in
++  // upstream Chromium (true), or only when the user opens the site information
++  // bubble (false, davidium's default). Tor Browser fetches the binding only
++  // when the user opens its site identity panel
++  // (browser-siteIdentity.js _openPopup() -> QWACs.determineQWACStatus()), so
++  // a page that sends `Link: rel="tls-certificate-binding"` causes no request
++  // by itself. The 1-QWAC check needs no request and is not affected.
++  static bool FetchOnNavigation();
++
++  // davidium: asks the primary page of `web_contents` to fetch and verify its
++  // 2-QWAC binding now, if it has one and the fetch is still deferred. Called
++  // when the site information bubble is created.
++  static void StartFetchIfDeferred(content::WebContents* web_contents);
++
++  // Tests only. The upstream tests are written for a browser that requests the
++  // binding at navigation, so the test harness (InProcessBrowserTest) keeps
++  // one of these alive with `true` for the whole test. A test of davidium's own
++  // behaviour creates one with `false`.
++  class ScopedFetchOnNavigationForTesting {
++   public:
++    explicit ScopedFetchOnNavigationForTesting(bool fetch_on_navigation);
++    ScopedFetchOnNavigationForTesting(
++        const ScopedFetchOnNavigationForTesting&) = delete;
++    ScopedFetchOnNavigationForTesting& operator=(
++        const ScopedFetchOnNavigationForTesting&) = delete;
++    ~ScopedFetchOnNavigationForTesting();
++
++   private:
++    const bool previous_;
++  };
++
+   // Observes a Tab and will update which WebContents is being observed
+   // automatically when the WebContents in the tab changes.
+   explicit QwacWebContentsObserver(tabs::TabInterface& tab);
+diff --git a/chrome/browser/net/qwac_web_contents_observer_browsertest.cc b/chrome/browser/net/qwac_web_contents_observer_browsertest.cc
+--- a/chrome/browser/net/qwac_web_contents_observer_browsertest.cc
++++ b/chrome/browser/net/qwac_web_contents_observer_browsertest.cc
+@@ -11,16 +11,19 @@
+ #include "base/test/bind.h"
+ #include "base/test/metrics/histogram_tester.h"
+ #include "base/test/test_future.h"
++#include "build/build_config.h"
+ #include "chrome/browser/net/system_network_context_manager.h"
+ #include "chrome/browser/ssl/chrome_security_state_util.h"
+ #include "chrome/test/base/chrome_test_utils.h"
+ #include "chrome/test/base/platform_browser_test.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/network_service_instance.h"
++#include "content/public/browser/web_contents_observer.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/test/browser_test.h"
+ #include "content/public/test/browser_test_utils.h"
+ #include "content/public/test/test_navigation_observer.h"
++#include "content/public/test/test_utils.h"
+ #include "mojo/public/cpp/base/proto_wrapper.h"
+ #include "net/base/features.h"
+ #include "net/cert/internal/trust_store_chrome.h"
+@@ -890,4 +893,152 @@ IN_PROC_BROWSER_TEST_F(QwacWebContentsObserverBrowserTest, TestInvalidBinding) {
+ // through HTTPS error.
+ // TODO(crbug.com/436300891): Test that qwac requests shows up in netlog?
+ 
++#if !BUILDFLAG(IS_ANDROID)
++// davidium: counts DidChangeVisibleSecurityState() calls.
++class SecurityStateChangeCounter : public content::WebContentsObserver {
++ public:
++  explicit SecurityStateChangeCounter(content::WebContents* web_contents)
++      : content::WebContentsObserver(web_contents) {}
++
++  void DidChangeVisibleSecurityState() override { ++count_; }
++
++  int count() const { return count_; }
++
++ private:
++  int count_ = 0;
++};
++
++// davidium: the test of davidium's own behaviour. The binding is not fetched
++// when the page loads, as in Tor Browser, but only when the site information
++// bubble opens (the bubble's delegate calls StartFetchIfDeferred()).
++class QwacWebContentsObserverOnDemandBrowserTest
++    : public QwacWebContentsObserverBrowserTest {
++ public:
++  bool ShouldRestoreUpstreamQwacFetch() const override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(QwacWebContentsObserverOnDemandBrowserTest,
++                       FetchedOnlyWhenRequested) {
++  ASSERT_TRUE(embedded_https_test_server().InitializeAndListen());
++
++  net::TwoQwacCertBindingBuilder binding_builder;
++  auto tls_leaf = embedded_https_test_server().GetCertificate();
++  ASSERT_TRUE(tls_leaf);
++  binding_builder.SetBoundCerts(
++      {std::string(base::as_string_view(tls_leaf->cert_span()))});
++  ServeResponseHandler qwac_handler(embedded_https_test_server(), "/qwac",
++                                    binding_builder.GetJWS(),
++                                    "application/jose");
++  ServePageWithQwacHeaderHandler main_page_handler(embedded_https_test_server(),
++                                                   "/main", "/qwac");
++  auto test_server_handle =
++      embedded_https_test_server().StartAcceptingConnectionsAndReturnHandle();
++  ASSERT_TRUE(test_server_handle.is_valid());
++
++  InstallCRSUpdate(
++      /*root_cert=*/embedded_https_test_server().GetRoot().get(),
++      /*eutl_cert=*/
++      binding_builder.GetRootBuilder()->GetX509Certificate().get());
++
++  base::HistogramTester histograms;
++  EXPECT_TRUE(content::NavigateToURL(
++      web_contents(),
++      embedded_https_test_server().GetURL("www.example.com", "/main")));
++
++  // The link was seen, but nothing was requested.
++  auto* status = GetCurrentPageQwacStatus();
++  ASSERT_TRUE(status);
++  EXPECT_FALSE(status->is_started());
++  EXPECT_FALSE(status->is_finished());
++  EXPECT_EQ(1, main_page_handler.request_count());
++  EXPECT_EQ(0, qwac_handler.request_count());
++  EXPECT_FALSE(VisibleSecurityStateTwoQwac());
++  ExpectNoHistogramSample(histograms);
++
++  // Opening the bubble starts the request, and the result is announced.
++  SecurityStateChangeCounter counter(web_contents());
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  EXPECT_TRUE(status->is_started());
++  ASSERT_TRUE(WaitForStatusFinished(status));
++  ASSERT_TRUE(status->verified_2qwac_cert());
++  EXPECT_TRUE(status->verified_2qwac_cert()->EqualsIncludingChain(
++      binding_builder.GetLeafBuilder()->GetX509CertificateFullChain().get()));
++  EXPECT_EQ(1, qwac_handler.request_count());
++  EXPECT_TRUE(VisibleSecurityStateTwoQwac());
++  EXPECT_GE(counter.count(), 1);
++  ExpectHistogramSample(
++      histograms,
++      QwacWebContentsObserver::QwacLinkProcessingResult::kValid2Qwac);
++
++  // Opening the bubble again asks again, as Tor Browser does at every opening
++  // of its identity panel, and the result is the same.
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  EXPECT_TRUE(status->is_started());
++  EXPECT_FALSE(status->is_finished());
++  ASSERT_TRUE(WaitForStatusFinished(status));
++  EXPECT_EQ(2, qwac_handler.request_count());
++  ASSERT_TRUE(status->verified_2qwac_cert());
++  EXPECT_TRUE(VisibleSecurityStateTwoQwac());
++}
++
++IN_PROC_BROWSER_TEST_F(QwacWebContentsObserverOnDemandBrowserTest,
++                       NoRequestWithoutBubble) {
++  ServePageWithQwacHeaderHandler main_page_handler(embedded_https_test_server(),
++                                                   "/main", "/qwac");
++  embedded_https_test_server().RegisterRequestHandler(
++      base::BindRepeating(&FailTestIfPathRequested, "/qwac"));
++  auto test_server_handle = embedded_https_test_server().StartAndReturnHandle();
++  ASSERT_TRUE(test_server_handle.is_valid());
++
++  EXPECT_TRUE(content::NavigateToURL(
++      web_contents(), embedded_https_test_server().GetURL("/main")));
++  // Leave time for a request that should not happen.
++  content::RunAllTasksUntilIdle();
++
++  auto* status = GetCurrentPageQwacStatus();
++  ASSERT_TRUE(status);
++  EXPECT_FALSE(status->is_started());
++  EXPECT_FALSE(VisibleSecurityStateTwoQwac());
++}
++
++// davidium: Tor Browser fetches the binding each time the identity panel opens,
++// and so does davidium, also after a request that failed.
++IN_PROC_BROWSER_TEST_F(QwacWebContentsObserverOnDemandBrowserTest,
++                       AskedAgainAfterFailure) {
++  ServePageWithQwacHeaderHandler main_page_handler(embedded_https_test_server(),
++                                                   "/main", "/qwac");
++  ServeResponseHandler qwac_handler(embedded_https_test_server(), "/qwac",
++                                    "404 content", "text/html",
++                                    net::HTTP_NOT_FOUND);
++  auto test_server_handle = embedded_https_test_server().StartAndReturnHandle();
++  ASSERT_TRUE(test_server_handle.is_valid());
++
++  EXPECT_TRUE(content::NavigateToURL(
++      web_contents(),
++      embedded_https_test_server().GetURL("www.example.com", "/main")));
++  auto* status = GetCurrentPageQwacStatus();
++  ASSERT_TRUE(status);
++  EXPECT_EQ(0, qwac_handler.request_count());
++
++  // The first opening: the request fails.
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  ASSERT_TRUE(WaitForStatusFinished(status));
++  EXPECT_FALSE(status->verified_2qwac_cert());
++  EXPECT_EQ(1, qwac_handler.request_count());
++
++  // The next opening asks again.
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  EXPECT_TRUE(status->is_started());
++  EXPECT_FALSE(status->is_finished());
++  ASSERT_TRUE(WaitForStatusFinished(status));
++  EXPECT_EQ(2, qwac_handler.request_count());
++
++  // Opening it while a request runs does not start a second one.
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents());
++  ASSERT_TRUE(WaitForStatusFinished(status));
++  EXPECT_EQ(3, qwac_handler.request_count());
++}
++#endif  // !BUILDFLAG(IS_ANDROID)
++
+ }  // namespace
+diff --git a/chrome/browser/ui/page_info/BUILD.gn b/chrome/browser/ui/page_info/BUILD.gn
+--- a/chrome/browser/ui/page_info/BUILD.gn
++++ b/chrome/browser/ui/page_info/BUILD.gn
+@@ -104,6 +104,7 @@ source_set("impl") {
+     "//chrome/browser/content_settings:content_settings_factory",
+     "//chrome/browser/hid",
+     "//chrome/browser/lookalikes",
++    "//chrome/browser/net",
+     "//chrome/browser/page_info",
+     "//chrome/browser/permissions",
+     "//chrome/browser/permissions/system",
+diff --git a/chrome/browser/ui/page_info/chrome_page_info_delegate.cc b/chrome/browser/ui/page_info/chrome_page_info_delegate.cc
+--- a/chrome/browser/ui/page_info/chrome_page_info_delegate.cc
++++ b/chrome/browser/ui/page_info/chrome_page_info_delegate.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/browser/hid/hid_chooser_context_factory.h"
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
++#include "chrome/browser/net/qwac_web_contents_observer.h"
+ #include "chrome/browser/permissions/permission_actions_history_factory.h"
+ #include "chrome/browser/permissions/permission_decision_auto_blocker_factory.h"
+ #include "chrome/browser/permissions/permission_manager_factory.h"
+@@ -155,6 +156,12 @@ ChromePageInfoDelegate::ChromePageInfoDelegate(
+     : get_browser_callback_(std::move(get_browser_callback)),
+       web_contents_(web_contents) {
+   CHECK(get_browser_callback_);
++  // davidium: the 2-QWAC binding of the page is fetched only when the user
++  // opens the site information bubble, as in Tor Browser (see
++  // QwacWebContentsObserver::FetchOnNavigation()). A delegate is created for
++  // each opening. Nothing happens if the page sent no binding link, or if the
++  // fetch already started.
++  QwacWebContentsObserver::StartFetchIfDeferred(web_contents);
+ #if !BUILDFLAG(IS_ANDROID)
+   sentiment_service_ =
+       TrustSafetySentimentServiceFactory::GetForProfile(GetProfile());
+diff --git a/chrome/test/base/in_process_browser_test.cc b/chrome/test/base/in_process_browser_test.cc
+--- a/chrome/test/base/in_process_browser_test.cc
++++ b/chrome/test/base/in_process_browser_test.cc
+@@ -557,6 +557,11 @@ void InProcessBrowserTest::SetUp() {
+   upstream_connect_stage_.emplace(
+       /*disable=*/ShouldDisableUpstreamConnectStage());
+ 
++  // davidium: the 2-QWAC binding is requested at navigation, as upstream (see
++  // ShouldRestoreUpstreamQwacFetch()).
++  upstream_qwac_fetch_.emplace(
++      /*fetch_on_navigation=*/ShouldRestoreUpstreamQwacFetch());
++
+   ui_controls::ResetUIControlsIfEnabled();
+ 
+   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+@@ -750,6 +755,7 @@ void InProcessBrowserTest::TearDown() {
+   upstream_search_engine_list_.reset();
+   upstream_bookmark_directory_.reset();
+   upstream_connect_stage_.reset();
++  upstream_qwac_fetch_.reset();
+ 
+   StubResolverConfigReader::SetDnsOverriddenForTesting(false);
+ 
+@@ -871,6 +877,10 @@ bool InProcessBrowserTest::ShouldDisableUpstreamConnectStage() const {
+   return true;
+ }
+ 
++bool InProcessBrowserTest::ShouldRestoreUpstreamQwacFetch() const {
++  return true;
++}
++
+ Profile* InProcessBrowserTest::GetProfile() const {
+   return browser() ? browser()->GetProfile() : nullptr;
+ }
+diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_process_browser_test.h
+--- a/chrome/test/base/in_process_browser_test.h
++++ b/chrome/test/base/in_process_browser_test.h
+@@ -20,6 +20,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/davidium/persistent_data.h"
+ #include "chrome/browser/davidium/tor_connect.h"
++#include "chrome/browser/net/qwac_web_contents_observer.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "components/feature_engagement/test/scoped_iph_feature_list.h"
+@@ -266,6 +267,13 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   // Connect stage overrides this to return false.
+   virtual bool ShouldDisableUpstreamConnectStage() const;
+ 
++  // davidium: davidium fetches the 2-QWAC binding of a page only when the
++  // site information bubble opens (Tor Browser does the same), while the
++  // upstream tests expect the request at navigation. By default SetUp() makes
++  // the browser of the test request it at navigation again. A test of
++  // davidium's own behaviour overrides this to return false.
++  virtual bool ShouldRestoreUpstreamQwacFetch() const;
++
+   // Returns the profile. Prefer this method to browser()->GetProfile() for
+   // cross-platform compatibility.
+   Profile* GetProfile() const;
+@@ -536,6 +544,10 @@ class InProcessBrowserTest : public content::BrowserTestBase {
+   std::optional<davidium::ScopedDisableConnectStageForTesting>
+       upstream_connect_stage_;
+ 
++  // davidium: see ShouldRestoreUpstreamQwacFetch().
++  std::optional<QwacWebContentsObserver::ScopedFetchOnNavigationForTesting>
++      upstream_qwac_fetch_;
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS does not create a browser by default when the full restore feature
+   // is enabled. However almost all existing browser tests assume a browser is
+diff --git a/tools/traffic_annotation/summary/annotations.xml b/tools/traffic_annotation/summary/annotations.xml
+--- a/tools/traffic_annotation/summary/annotations.xml
++++ b/tools/traffic_annotation/summary/annotations.xml
+@@ -461,7 +461,7 @@ Refer to README.md for content description and update process.
+  <item id="gemini_user_status" added_in_milestone="137" content_hash_code="03367c07" os_list="linux,windows,android,chromeos" file_path="chrome/browser/glic/glic_user_status_fetcher.cc" />
+  <item id="corp_register_support_host_request" added_in_milestone="138" content_hash_code="0630b598" os_list="linux,windows,chromeos" file_path="remoting/host/corp_register_support_host_request.cc" />
+  <item id="zero_state_suggestions_model_execution" added_in_milestone="138" content_hash_code="04362741" os_list="linux,windows,chromeos,android" file_path="components/optimization_guide/core/model_execution/remote_model_execution_common.cc" />
+- <item id="certificate_verifier_2qwac_loader" added_in_milestone="138" content_hash_code="0267a266" os_list="linux,windows,android,chromeos" file_path="chrome/browser/net/qwac_web_contents_observer.cc" />
++ <item id="certificate_verifier_2qwac_loader" added_in_milestone="138" content_hash_code="041f1988" os_list="linux,windows,android,chromeos" file_path="chrome/browser/net/qwac_web_contents_observer.cc" />
+  <item id="trusted_vault_cert_request" added_in_milestone="139" content_hash_code="04b68d76" os_list="linux,windows,chromeos" file_path="components/trusted_vault/recovery_key_store_connection_impl.cc" />
+  <item id="keepalive_fetch_retry" added_in_milestone="138" content_hash_code="023a2a10" os_list="linux,windows,android,chromeos" file_path="content/browser/loader/keep_alive_url_loader.cc" />
+  <item id="iwa_dev_tools_installation_web_bundle" added_in_milestone="139" type="partial" second_id="iwa_bundle_downloader" content_hash_code="00669d7d" os_list="linux,windows,chromeos" semantics_fields="1,2,3" policy_fields="3,5" file_path="chrome/browser/web_applications/isolated_web_apps/install/isolated_web_app_dev_install_manager.cc" />

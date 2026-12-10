@@ -162,7 +162,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -152,6 +152,31 @@ source_set("new_identity_confirm") {
+@@ -163,6 +163,31 @@ source_set("incognito_rules") {
    public_deps = [ "//components/prefs" ]
  }
  
@@ -194,7 +194,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # The Bech32 checksum (MIT, Pieter Wuille's reference implementation). Plain C++.
  source_set("bech32_checksum") {
    sources = [
-@@ -193,8 +218,10 @@ test("davidium_unittests") {
+@@ -205,8 +230,10 @@ test("davidium_unittests") {
      "onion_location_unittest.cc",
      "security_level_unittest.cc",
      "tor_circuit_table_unittest.cc",
@@ -205,7 +205,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "tor_pt_config_unittest.cc",
    ]
    deps = [
-@@ -210,8 +237,10 @@ test("davidium_unittests") {
+@@ -223,8 +250,10 @@ test("davidium_unittests") {
      ":onion_location",
      ":security_level",
      ":tor_circuit_table",

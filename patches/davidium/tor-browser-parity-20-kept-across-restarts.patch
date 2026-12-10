@@ -1,4 +1,4 @@
-# Keep what Tor Browser keeps across a restart and New Identity: the bookmarks (<user data dir>/davidium/bookmarks, plain, EncryptBookmarks off) and an allowlist of the user's chrome://settings choices that hold no record of visited sites (mirrored to Local State, restored when the profile is created). Upstream tests keep the upstream bookmark place.
+# Keep what Tor Browser keeps across a restart and New Identity: the bookmarks (<user data dir>/davidium/bookmarks, plain, EncryptBookmarks off), the favicons of bookmarked pages only (BookmarkFavicons in the same directory, capped), and an allowlist of the user's chrome://settings choices that hold no record of visited sites (mirrored to Local State, restored when the profile is created). Upstream tests keep the upstream bookmark place.
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
@@ -14,14 +14,65 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/bookmarks/BUILD.gn b/chrome/browser/bookmarks/BUILD.gn
 --- a/chrome/browser/bookmarks/BUILD.gn
 +++ b/chrome/browser/bookmarks/BUILD.gn
-@@ -64,6 +64,7 @@ source_set("impl") {
+@@ -23,6 +23,8 @@ source_set("bookmarks") {
+     "bookmark_parent_folder_children.h",
+     "chrome_bookmark_client.h",
+     "combined_bookmarks_view.h",
++    "davidium_bookmark_favicon_service.h",
++    "davidium_bookmark_favicon_service_factory.h",
+     "managed_bookmark_service_factory.h",
+     "permanent_folder_ordering_tracker.h",
+     "url_and_id.h",
+@@ -32,8 +34,10 @@ source_set("bookmarks") {
+     ":types",
+     "//base",
+     "//chrome/browser/profiles",
++    "//chrome/browser/davidium:bookmark_favicon_store",
+     "//components/bookmarks/browser",
+     "//components/browser_apis/bookmarks",
++    "//components/favicon_base",
+     "//components/keyed_service/core",
+     "//components/offline_pages/buildflags",
+     "//components/os_crypt/common",
+@@ -56,6 +60,8 @@ source_set("impl") {
+     "bookmark_parent_folder_children.cc",
+     "chrome_bookmark_client.cc",
+     "combined_bookmarks_view.cc",
++    "davidium_bookmark_favicon_service.cc",
++    "davidium_bookmark_favicon_service_factory.cc",
+     "managed_bookmark_service_factory.cc",
+     "permanent_folder_ordering_tracker.cc",
+   ]
+@@ -64,6 +70,8 @@ source_set("impl") {
      ":bookmarks",
      "//chrome/browser:browser_process",
      "//chrome/browser/commerce",
++    "//chrome/browser/davidium:bookmark_favicon_store",
 +    "//chrome/browser/davidium:persistent_data",
      "//chrome/browser/enterprise/browser_management:management_identity",
      "//chrome/browser/favicon",
      "//chrome/browser/history",
+@@ -144,6 +152,7 @@ source_set("unit_tests") {
+       "bookmark_merged_surface_service_unittest.cc",
+       "bookmark_parent_folder_children_unittest.cc",
+       "bookmark_parent_folder_unittest.cc",
++      "davidium_bookmark_favicon_service_unittest.cc",
+       "permanent_folder_ordering_tracker_unittest.cc",
+     ]
+   }
+@@ -176,10 +185,12 @@ source_set("unit_tests") {
+ 
+   if (!is_android) {
+     deps += [
++      "//chrome/browser/davidium:bookmark_favicon_store",
+       "//chrome/browser/favicon",
+       "//chrome/browser/history",
+       "//chrome/common:constants",
+       "//components/favicon/core",
++      "//components/favicon/core/test:test_support",
+       "//components/favicon_base",
+       "//components/history/core/browser",
+       "//components/user_data_importer/content",
 diff --git a/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc b/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
 --- a/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
 +++ b/chrome/browser/bookmarks/bookmark_merged_surface_service_factory.cc
@@ -70,10 +121,939 @@ diff --git a/chrome/browser/bookmarks/bookmark_model_factory.cc b/chrome/browser
    BookmarkUndoServiceFactory::GetForProfile(profile)
        ->StartObservingBookmarkModel(bookmark_model.get());
    return bookmark_model;
+diff --git a/chrome/browser/bookmarks/davidium_bookmark_favicon_service.cc b/chrome/browser/bookmarks/davidium_bookmark_favicon_service.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/bookmarks/davidium_bookmark_favicon_service.cc
+@@ -0,0 +1,256 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/bookmarks/davidium_bookmark_favicon_service.h"
++
++#include <iterator>
++#include <string>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/strings/string_view_util.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/favicon/core/favicon_service.h"
++#include "components/favicon_base/favicon_types.h"
++#include "ui/gfx/geometry/size.h"
++
++namespace {
++
++// A change is written this long after the last one, so that a burst (an import,
++// a page that loads many bookmarked pages' icons) is one write.
++constexpr base::TimeDelta kWriteDelay = base::Seconds(2);
++
++// The sizes asked of the favicon service, in order: 0 is the largest bitmap
++// that it has, the others the nearest one to this size.
++constexpr int kCaptureSizes[] = {0, 32, 16};
++
++void WriteStore(const base::FilePath& path,
++                const davidium::BookmarkFaviconStore& store) {
++  if (!davidium::WriteBookmarkFaviconFile(path, store)) {
++    LOG(WARNING) << "davidium: cannot write the favicons of the bookmarks to "
++                 << path << ": they are lost when the browser exits";
++  }
++}
++
++}  // namespace
++
++DavidiumBookmarkFaviconService::DavidiumBookmarkFaviconService(
++    bookmarks::BookmarkModel* bookmark_model,
++    favicon::FaviconService* favicon_service,
++    const base::FilePath& bookmarks_directory)
++    : bookmark_model_(bookmark_model),
++      favicon_service_(favicon_service),
++      file_(davidium::GetBookmarkFaviconFilePath(bookmarks_directory)),
++      task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++           base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {
++  observation_.Observe(bookmark_model_);
++  if (bookmark_model_->loaded()) {
++    keeper_.OnModelLoaded();
++  }
++  // The file is read on the sequence that writes it, so that a write that
++  // follows cannot overtake the read.
++  task_runner_->PostTaskAndReplyWithResult(
++      FROM_HERE, base::BindOnce(&davidium::ReadBookmarkFaviconFile, file_),
++      base::BindOnce(&DavidiumBookmarkFaviconService::OnFileRead,
++                     weak_factory_.GetWeakPtr()));
++}
++
++DavidiumBookmarkFaviconService::~DavidiumBookmarkFaviconService() = default;
++
++void DavidiumBookmarkFaviconService::Shutdown() {
++  write_timer_.Stop();
++  // Written on the sequence that blocks shutdown until it is done.
++  WriteNow();
++  observation_.Reset();
++  tracker_.TryCancelAll();
++  weak_factory_.InvalidateWeakPtrs();
++  bookmark_model_ = nullptr;
++  favicon_service_ = nullptr;
++}
++
++void DavidiumBookmarkFaviconService::BookmarkModelLoaded(bool ids_reassigned) {
++  keeper_.OnModelLoaded();
++  MaybeRestore();
++}
++
++void DavidiumBookmarkFaviconService::BookmarkModelBeingDeleted() {
++  observation_.Reset();
++  bookmark_model_ = nullptr;
++}
++
++void DavidiumBookmarkFaviconService::BookmarkNodeAdded(
++    const bookmarks::BookmarkNode* parent,
++    size_t index,
++    bool added_by_user) {
++  // A bookmark whose page was open already has its icon in the favicon
++  // database; one whose page loads later gets it from
++  // BookmarkNodeFaviconChanged(). A folder (a paste, an import) brings its
++  // bookmarks.
++  CaptureSubtree(parent->children()[index].get());
++}
++
++void DavidiumBookmarkFaviconService::BookmarkNodeRemoved(
++    const bookmarks::BookmarkNode* parent,
++    size_t old_index,
++    const bookmarks::BookmarkNode* node,
++    const std::set<GURL>& no_longer_bookmarked,
++    const base::Location& location) {
++  Prune();
++}
++
++void DavidiumBookmarkFaviconService::BookmarkNodeChanged(
++    const bookmarks::BookmarkNode* node) {
++  // The address of a bookmark can change: the icon of the old address goes
++  // unless another bookmark has it, and the new address gets its own.
++  if (node->is_url()) {
++    Capture(node->url());
++  }
++  Prune();
++}
++
++void DavidiumBookmarkFaviconService::BookmarkNodeFaviconChanged(
++    const bookmarks::BookmarkNode* node) {
++  if (node->is_url()) {
++    Capture(node->url());
++  }
++}
++
++void DavidiumBookmarkFaviconService::BookmarkAllUserNodesRemoved(
++    const std::set<GURL>& removed_urls,
++    const base::Location& location) {
++  Prune();
++}
++
++void DavidiumBookmarkFaviconService::OnFileRead(
++    davidium::BookmarkFaviconStore from_file) {
++  keeper_.OnFileRead(from_file);
++  MaybeRestore();
++}
++
++void DavidiumBookmarkFaviconService::MaybeRestore() {
++  if (!bookmark_model_ || !favicon_service_) {
++    return;
++  }
++  const davidium::BookmarkFaviconStore* to_restore = keeper_.BeginRestore(
++      [this](const std::string& page_url) { return IsBookmarked(page_url); });
++  if (!to_restore) {
++    return;
++  }
++  for (const auto& [page_url, favicon] : to_restore->entries()) {
++    // A local write to the favicon database; nothing is requested.
++    favicon_service_->MergeFavicon(
++        GURL(favicon.page_url), GURL(favicon.icon_url),
++        favicon_base::IconType::kFavicon,
++        base::MakeRefCounted<base::RefCountedString>(favicon.png),
++        gfx::Size(favicon.width, favicon.height));
++  }
++  if (keeper_.WantsWrite()) {
++    ScheduleWrite();
++  }
++}
++
++void DavidiumBookmarkFaviconService::Capture(const GURL& page_url,
++                                             size_t size_index) {
++  if (!favicon_service_ || !bookmark_model_ ||
++      !davidium::IsStorableUrl(page_url.spec()) ||
++      !bookmark_model_->IsBookmarked(page_url)) {
++    return;
++  }
++  favicon_service_->GetRawFaviconForPageURL(
++      page_url, {favicon_base::IconType::kFavicon}, kCaptureSizes[size_index],
++      /*fallback_to_host=*/false,
++      base::BindOnce(&DavidiumBookmarkFaviconService::OnCaptured,
++                     weak_factory_.GetWeakPtr(), page_url, size_index),
++      &tracker_);
++}
++
++void DavidiumBookmarkFaviconService::CaptureSubtree(
++    const bookmarks::BookmarkNode* node) {
++  if (node->is_url()) {
++    Capture(node->url());
++    return;
++  }
++  for (const auto& child : node->children()) {
++    CaptureSubtree(child.get());
++  }
++}
++
++void DavidiumBookmarkFaviconService::OnCaptured(
++    const GURL& page_url,
++    size_t size_index,
++    const favicon_base::FaviconRawBitmapResult& result) {
++  // The bookmark can be gone by now.
++  if (!result.is_valid() || !bookmark_model_ ||
++      !bookmark_model_->IsBookmarked(page_url)) {
++    return;
++  }
++  davidium::BookmarkFavicon favicon;
++  favicon.page_url = page_url.spec();
++  favicon.icon_url = result.icon_url.spec();
++  favicon.png.assign(
++      base::as_string_view(base::span<const uint8_t>(*result.bitmap_data)));
++  favicon.width = result.pixel_size.width();
++  favicon.height = result.pixel_size.height();
++  // The largest bitmap can be too big to store (IsStorableFavicon()); a smaller
++  // size of the same page can still be stored.
++  if (!davidium::IsStorableFavicon(favicon) &&
++      size_index + 1 < std::size(kCaptureSizes)) {
++    Capture(page_url, size_index + 1);
++    return;
++  }
++  if (keeper_.Learn(std::move(favicon))) {
++    ScheduleWrite();
++  }
++}
++
++bool DavidiumBookmarkFaviconService::IsBookmarked(
++    const std::string& page_url) const {
++  return bookmark_model_ && bookmark_model_->IsBookmarked(GURL(page_url));
++}
++
++void DavidiumBookmarkFaviconService::Prune() {
++  // Before the model has loaded nothing is bookmarked yet (the keeper waits).
++  if (!bookmark_model_) {
++    return;
++  }
++  if (keeper_.Prune([this](const std::string& page_url) {
++        return IsBookmarked(page_url);
++      })) {
++    ScheduleWrite();
++  }
++}
++
++void DavidiumBookmarkFaviconService::ScheduleWrite() {
++  // Nothing is written before the file has been read and put back: the store
++  // would not be complete.
++  if (!keeper_.WantsWrite() || write_timer_.IsRunning()) {
++    return;
++  }
++  write_timer_.Start(FROM_HERE, kWriteDelay,
++                     base::BindOnce(&DavidiumBookmarkFaviconService::WriteNow,
++                                    weak_factory_.GetWeakPtr()));
++}
++
++void DavidiumBookmarkFaviconService::WriteNow() {
++  // The keeper prunes first (the last rule before anything reaches the disk),
++  // and returns nothing before the restore or when nothing changed.
++  // If the bookmark model is already gone (it is deleted before the service
++  // shuts down), nothing can be told to be unbookmarked: keep what there is.
++  const davidium::BookmarkFaviconStore* to_write =
++      keeper_.TakeWrite([this](const std::string& page_url) {
++        return !bookmark_model_ || IsBookmarked(page_url);
++      });
++  if (!to_write) {
++    return;
++  }
++  task_runner_->PostTask(FROM_HERE,
++                         base::BindOnce(&WriteStore, file_, *to_write));
++}
+diff --git a/chrome/browser/bookmarks/davidium_bookmark_favicon_service.h b/chrome/browser/bookmarks/davidium_bookmark_favicon_service.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/bookmarks/davidium_bookmark_favicon_service.h
+@@ -0,0 +1,141 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_H_
++#define CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_H_
++
++#include <set>
++#include <string>
++
++#include "base/files/file_path.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/task/cancelable_task_tracker.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/davidium/bookmark_favicon_store.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_model_observer.h"
++#include "components/favicon_base/favicon_types.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "url/gurl.h"
++
++namespace base {
++class SequencedTaskRunner;
++}
++
++namespace favicon {
++class FaviconService;
++}
++
++// Keeps the favicons of bookmarked pages across the reset on exit, as Tor
++// Browser keeps them in favicons.sqlite (for bookmarked pages only; see
++// chrome/browser/davidium/bookmark_favicon_store.h for the rules and the file).
++//
++// davidium deletes the profile, with Chromium's Favicons database, when the
++// browser exits. This service
++// - watches the bookmark model: when the favicon of a bookmarked page is known
++//   or changes, when a bookmark is added or its address changes, it reads the
++//   icon from the favicon service (the database in the profile, which the
++//   browser filled when the page was loaded; nothing is requested from the
++//   network) and puts it in the store;
++// - removes the icons of pages that are no longer bookmarked, whenever a
++//   bookmark goes and before every write;
++// - writes the store, a little after a change and at shutdown, to
++//   <user data dir>/davidium/bookmarks (the directory of the bookmarks);
++// - at start, after the bookmark model has loaded, gives the stored icons of
++//   the pages that are bookmarked to the favicon service (MergeFavicon(): a
++//   local write to the history database, with no request), so the bookmarks
++//   show their icons before the pages are opened.
++//
++// It never stores an icon for a page that is not bookmarked, and it only exists
++// for the profile whose bookmarks are kept (the factory).
++class DavidiumBookmarkFaviconService : public KeyedService,
++                                       public bookmarks::BookmarkModelObserver {
++ public:
++  // `bookmarks_directory` is where the bookmark files of the profile are
++  // (davidium::GetBookmarkStorageDirectoryForProfile()).
++  DavidiumBookmarkFaviconService(bookmarks::BookmarkModel* bookmark_model,
++                                 favicon::FaviconService* favicon_service,
++                                 const base::FilePath& bookmarks_directory);
++  DavidiumBookmarkFaviconService(const DavidiumBookmarkFaviconService&) =
++      delete;
++  DavidiumBookmarkFaviconService& operator=(
++      const DavidiumBookmarkFaviconService&) = delete;
++  ~DavidiumBookmarkFaviconService() override;
++
++  // KeyedService:
++  void Shutdown() override;
++
++  // True once the file has been read and the bookmark model has loaded, and the
++  // stored icons have been given to the favicon service.
++  bool restored() const { return keeper_.restored(); }
++
++  const davidium::BookmarkFaviconStore& store() const {
++    return keeper_.store();
++  }
++
++ private:
++  // bookmarks::BookmarkModelObserver:
++  void BookmarkModelLoaded(bool ids_reassigned) override;
++  void BookmarkModelBeingDeleted() override;
++  void BookmarkNodeMoved(const bookmarks::BookmarkNode* old_parent,
++                         size_t old_index,
++                         const bookmarks::BookmarkNode* new_parent,
++                         size_t new_index) override {}
++  void BookmarkNodeAdded(const bookmarks::BookmarkNode* parent,
++                         size_t index,
++                         bool added_by_user) override;
++  void BookmarkNodeRemoved(const bookmarks::BookmarkNode* parent,
++                           size_t old_index,
++                           const bookmarks::BookmarkNode* node,
++                           const std::set<GURL>& no_longer_bookmarked,
++                           const base::Location& location) override;
++  void BookmarkNodeChanged(const bookmarks::BookmarkNode* node) override;
++  void BookmarkNodeFaviconChanged(const bookmarks::BookmarkNode* node) override;
++  void BookmarkNodeChildrenReordered(
++      const bookmarks::BookmarkNode* node) override {}
++  void BookmarkAllUserNodesRemoved(const std::set<GURL>& removed_urls,
++                                   const base::Location& location) override;
++
++  void OnFileRead(davidium::BookmarkFaviconStore from_file);
++  // Once the file is read and the model has loaded: drops the icons of pages
++  // that are not bookmarked and gives the others to the favicon service.
++  void MaybeRestore();
++
++  // Reads the icon of `page_url` from the favicon service, if the page is
++  // bookmarked, and stores it. It asks for the largest bitmap first; if that
++  // one is not storable (too big) it asks for the one nearest to 32 and then
++  // to 16 pixels, which the favicon service scales from what it has.
++  void Capture(const GURL& page_url, size_t size_index = 0);
++  void CaptureSubtree(const bookmarks::BookmarkNode* node);
++  void OnCaptured(const GURL& page_url,
++                  size_t size_index,
++                  const favicon_base::FaviconRawBitmapResult& result);
++
++  bool IsBookmarked(const std::string& page_url) const;
++  // Removes the icons of pages that are no longer bookmarked.
++  void Prune();
++  void ScheduleWrite();
++  // Prunes, then writes the store on the background sequence.
++  void WriteNow();
++
++  raw_ptr<bookmarks::BookmarkModel> bookmark_model_;
++  raw_ptr<favicon::FaviconService> favicon_service_;
++  const base::FilePath file_;
++  scoped_refptr<base::SequencedTaskRunner> task_runner_;
++  base::ScopedObservation<bookmarks::BookmarkModel,
++                          bookmarks::BookmarkModelObserver>
++      observation_{this};
++
++  // The rules: when to restore, when to write, what to prune.
++  davidium::BookmarkFaviconKeeper keeper_;
++
++  base::OneShotTimer write_timer_;
++  base::CancelableTaskTracker tracker_;
++  base::WeakPtrFactory<DavidiumBookmarkFaviconService> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_H_
+diff --git a/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.cc b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.h"
++
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/bookmarks/davidium_bookmark_favicon_service.h"
++#include "chrome/browser/davidium/persistent_data.h"
++#include "chrome/browser/favicon/favicon_service_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_selections.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/favicon/core/favicon_service.h"
++
++// static
++DavidiumBookmarkFaviconService*
++DavidiumBookmarkFaviconServiceFactory::GetForProfile(Profile* profile) {
++  return static_cast<DavidiumBookmarkFaviconService*>(
++      GetInstance()->GetServiceForBrowserContext(profile, /*create=*/true));
++}
++
++// static
++DavidiumBookmarkFaviconServiceFactory*
++DavidiumBookmarkFaviconServiceFactory::GetInstance() {
++  static base::NoDestructor<DavidiumBookmarkFaviconServiceFactory> instance;
++  return instance.get();
++}
++
++DavidiumBookmarkFaviconServiceFactory::DavidiumBookmarkFaviconServiceFactory()
++    : ProfileKeyedServiceFactory(
++          "DavidiumBookmarkFaviconService",
++          // The regular profile only: davidium is a single-profile browser with
++          // no Guest windows, and an Incognito profile (a policy can allow one)
++          // has no bookmarks of its own.
++          ProfileSelections::Builder()
++              .WithRegular(ProfileSelection::kOriginalOnly)
++              .WithGuest(ProfileSelection::kNone)
++              .WithSystem(ProfileSelection::kNone)
++              .WithAshInternals(ProfileSelection::kNone)
++              .Build()) {
++  DependsOn(BookmarkModelFactory::GetInstance());
++  DependsOn(FaviconServiceFactory::GetInstance());
++}
++
++DavidiumBookmarkFaviconServiceFactory::
++    ~DavidiumBookmarkFaviconServiceFactory() = default;
++
++std::unique_ptr<KeyedService>
++DavidiumBookmarkFaviconServiceFactory::BuildServiceInstanceForBrowserContext(
++    content::BrowserContext* context) const {
++  Profile* profile = Profile::FromBrowserContext(context);
++  // Only the profile whose bookmarks are kept, and only if the directory for
++  // them could be made: any other profile and every test profile keeps its
++  // bookmark files (and its icons) in its own directory, as upstream, which is
++  // what GetBookmarkStorageDirectoryForProfile() returns for them.
++  if (!davidium::ShouldKeepProfileData(profile->GetPath())) {
++    return nullptr;
++  }
++  const base::FilePath directory =
++      davidium::GetBookmarkStorageDirectoryForProfile(profile->GetPath());
++  if (directory == profile->GetPath()) {
++    return nullptr;
++  }
++  bookmarks::BookmarkModel* bookmark_model =
++      BookmarkModelFactory::GetForBrowserContext(profile);
++  favicon::FaviconService* favicon_service =
++      FaviconServiceFactory::GetForProfile(profile,
++                                           ServiceAccessType::EXPLICIT_ACCESS);
++  if (!bookmark_model || !favicon_service) {
++    return nullptr;
++  }
++  return std::make_unique<DavidiumBookmarkFaviconService>(
++      bookmark_model, favicon_service, directory);
++}
++
++bool DavidiumBookmarkFaviconServiceFactory::ServiceIsCreatedWithBrowserContext()
++    const {
++  return true;
++}
++
++bool DavidiumBookmarkFaviconServiceFactory::ServiceIsNULLWhileTesting() const {
++  return true;
++}
+diff --git a/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.h b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.h
+@@ -0,0 +1,42 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_FACTORY_H_
++#define CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_FACTORY_H_
++
++#include <memory>
++
++#include "base/no_destructor.h"
++#include "chrome/browser/profiles/profile_keyed_service_factory.h"
++
++class DavidiumBookmarkFaviconService;
++class Profile;
++
++namespace content {
++class BrowserContext;
++}
++
++// Creates the DavidiumBookmarkFaviconService of the browser's one profile (the
++// one whose bookmarks are kept in <user data dir>/davidium/bookmarks, see
++// chrome/browser/davidium/persistent_data.h), together with the profile. There
++// is none for any other profile and none in a test, so the upstream tests see
++// the favicon service as upstream has it.
++class DavidiumBookmarkFaviconServiceFactory : public ProfileKeyedServiceFactory {
++ public:
++  static DavidiumBookmarkFaviconService* GetForProfile(Profile* profile);
++  static DavidiumBookmarkFaviconServiceFactory* GetInstance();
++
++ private:
++  friend base::NoDestructor<DavidiumBookmarkFaviconServiceFactory>;
++  DavidiumBookmarkFaviconServiceFactory();
++  ~DavidiumBookmarkFaviconServiceFactory() override;
++
++  // BrowserContextKeyedServiceFactory:
++  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
++      content::BrowserContext* context) const override;
++  bool ServiceIsCreatedWithBrowserContext() const override;
++  bool ServiceIsNULLWhileTesting() const override;
++};
++
++#endif  // CHROME_BROWSER_BOOKMARKS_DAVIDIUM_BOOKMARK_FAVICON_SERVICE_FACTORY_H_
+diff --git a/chrome/browser/bookmarks/davidium_bookmark_favicon_service_unittest.cc b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/bookmarks/davidium_bookmark_favicon_service_unittest.cc
+@@ -0,0 +1,381 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/bookmarks/davidium_bookmark_favicon_service.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_temp_dir.h"
++#include "base/functional/callback.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/time/time.h"
++#include "chrome/browser/davidium/bookmark_favicon_store.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/common/bookmark_metrics.h"
++#include "components/bookmarks/test/test_bookmark_client.h"
++#include "components/favicon/core/test/mock_favicon_service.h"
++#include "components/favicon_base/favicon_types.h"
++#include "content/public/test/browser_task_environment.h"
++#include "testing/gmock/include/gmock/gmock.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/gfx/geometry/size.h"
++#include "url/gurl.h"
++
++namespace {
++
++using ::testing::_;
++using ::testing::Invoke;
++using ::testing::NiceMock;
++
++constexpr char kPageA[] = "https://example.com/a";
++constexpr char kPageB[] = "https://example.com/b";
++constexpr char kIconUrl[] = "https://example.com/favicon.ico";
++
++void AppendBigEndian32(std::string* out, uint32_t value) {
++  for (int shift = 24; shift >= 0; shift -= 8) {
++    out->push_back(static_cast<char>((value >> shift) & 0xff));
++  }
++}
++
++// A PNG header of the given size and some bytes after it: the store reads the
++// header only.
++std::string MakePng(uint32_t size, char fill) {
++  std::string png("\x89PNG\r\n\x1a\n", 8);
++  AppendBigEndian32(&png, 13);
++  png += "IHDR";
++  AppendBigEndian32(&png, size);
++  AppendBigEndian32(&png, size);
++  png += std::string("\x08\x06\x00\x00\x00", 5);
++  png.append(30, fill);
++  return png;
++}
++
++davidium::BookmarkFavicon MakeFavicon(const std::string& page,
++                                      char fill = 'x',
++                                      uint32_t size = 16) {
++  davidium::BookmarkFavicon favicon;
++  favicon.page_url = page;
++  favicon.icon_url = kIconUrl;
++  favicon.png = MakePng(size, fill);
++  favicon.width = favicon.height = static_cast<int>(size);
++  return favicon;
++}
++
++class DavidiumBookmarkFaviconServiceTest : public testing::Test {
++ protected:
++  void SetUp() override {
++    ASSERT_TRUE(dir_.CreateUniqueTempDir());
++    model_ = bookmarks::TestBookmarkClient::CreateModel();
++  }
++
++  base::FilePath file() const {
++    return davidium::GetBookmarkFaviconFilePath(dir_.GetPath());
++  }
++
++  void WriteFile(const davidium::BookmarkFaviconStore& store) {
++    ASSERT_TRUE(davidium::WriteBookmarkFaviconFile(file(), store));
++  }
++
++  std::unique_ptr<DavidiumBookmarkFaviconService> CreateService() {
++    auto service = std::make_unique<DavidiumBookmarkFaviconService>(
++        model_.get(), &favicon_service_, dir_.GetPath());
++    task_environment_.RunUntilIdle();
++    return service;
++  }
++
++  const bookmarks::BookmarkNode* AddBookmark(const std::string& url) {
++    return model_->AddURL(model_->bookmark_bar_node(), 0, u"A", GURL(url));
++  }
++
++  // Makes the favicon service answer GetRawFaviconForPageURL() with `png` for
++  // every page.
++  void AnswerWith(const std::string& png, uint32_t size = 16) {
++    ON_CALL(favicon_service_, GetRawFaviconForPageURL(_, _, _, _, _, _))
++        .WillByDefault(
++            Invoke([png, size](const GURL& page_url,
++                               const favicon_base::IconTypeSet& icon_types,
++                               int desired_size_in_pixel, bool fallback_to_host,
++                               favicon_base::FaviconRawBitmapCallback callback,
++                               base::CancelableTaskTracker* tracker) {
++              favicon_base::FaviconRawBitmapResult result;
++              result.bitmap_data = base::MakeRefCounted<base::RefCountedString>(
++                  std::string(png));
++              result.pixel_size = gfx::Size(size, size);
++              result.icon_url = GURL(kIconUrl);
++              result.icon_type = favicon_base::IconType::kFavicon;
++              std::move(callback).Run(result);
++              return base::CancelableTaskTracker::TaskId(1);
++            }));
++  }
++
++  // Makes the favicon service answer the largest bitmap (size 0) with an icon
++  // that is too big to store, and a request for `small_size` with `small_png`.
++  void AnswerWithBigIconAndSmallOne(const std::string& small_png,
++                                    int small_size) {
++    ON_CALL(favicon_service_, GetRawFaviconForPageURL(_, _, _, _, _, _))
++        .WillByDefault(
++            Invoke([small_png, small_size](
++                       const GURL& page_url,
++                       const favicon_base::IconTypeSet& icon_types,
++                       int desired_size_in_pixel, bool fallback_to_host,
++                       favicon_base::FaviconRawBitmapCallback callback,
++                       base::CancelableTaskTracker* tracker) {
++              favicon_base::FaviconRawBitmapResult result;
++              result.icon_url = GURL(kIconUrl);
++              result.icon_type = favicon_base::IconType::kFavicon;
++              if (desired_size_in_pixel == 0) {
++                result.bitmap_data =
++                    base::MakeRefCounted<base::RefCountedString>(
++                        MakePng(512, 'b'));
++                result.pixel_size = gfx::Size(512, 512);
++              } else if (desired_size_in_pixel == small_size) {
++                result.bitmap_data =
++                    base::MakeRefCounted<base::RefCountedString>(
++                        std::string(small_png));
++                result.pixel_size = gfx::Size(small_size, small_size);
++              }
++              std::move(callback).Run(result);
++              return base::CancelableTaskTracker::TaskId(1);
++            }));
++  }
++
++  // Lets the delayed write happen and reads the file.
++  davidium::BookmarkFaviconStore WrittenStore() {
++    task_environment_.FastForwardBy(base::Seconds(5));
++    task_environment_.RunUntilIdle();
++    return davidium::ReadBookmarkFaviconFile(file());
++  }
++
++  content::BrowserTaskEnvironment task_environment_{
++      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
++  base::ScopedTempDir dir_;
++  std::unique_ptr<bookmarks::BookmarkModel> model_;
++  NiceMock<favicon::MockFaviconService> favicon_service_;
++};
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, PutsTheIconsOfBookmarkedPagesBack) {
++  AddBookmark(kPageA);
++  davidium::BookmarkFaviconStore stored;
++  stored.Set(MakeFavicon(kPageA));
++  WriteFile(stored);
++
++  // No network request: a local write to the favicon database, once, for the
++  // page that is bookmarked.
++  EXPECT_CALL(favicon_service_, MergeFavicon(GURL(kPageA), GURL(kIconUrl),
++                                             favicon_base::IconType::kFavicon,
++                                             _, gfx::Size(16, 16)))
++      .Times(1);
++  EXPECT_CALL(favicon_service_, GetFavicon(_, _, _, _, _)).Times(0);
++  EXPECT_CALL(favicon_service_, GetRawFavicon(_, _, _, _, _)).Times(0);
++
++  auto service = CreateService();
++  EXPECT_TRUE(service->restored());
++  EXPECT_EQ(service->store().size(), 1u);
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, DropsTheIconsOfPagesThatAreGone) {
++  AddBookmark(kPageA);
++  davidium::BookmarkFaviconStore stored;
++  stored.Set(MakeFavicon(kPageA));
++  stored.Set(MakeFavicon(kPageB));
++  WriteFile(stored);
++
++  EXPECT_CALL(favicon_service_, MergeFavicon(GURL(kPageB), _, _, _, _))
++      .Times(0);
++  EXPECT_CALL(favicon_service_, MergeFavicon(GURL(kPageA), _, _, _, _))
++      .Times(1);
++
++  auto service = CreateService();
++  EXPECT_EQ(service->store().size(), 1u);
++  EXPECT_TRUE(service->store().Find(kPageA));
++  EXPECT_FALSE(service->store().Find(kPageB));
++  // And the file loses it too.
++  davidium::BookmarkFaviconStore written = WrittenStore();
++  EXPECT_EQ(written.size(), 1u);
++  EXPECT_TRUE(written.Find(kPageA));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, NothingBookmarkedLeavesNoFile) {
++  davidium::BookmarkFaviconStore stored;
++  stored.Set(MakeFavicon(kPageA));
++  WriteFile(stored);
++  EXPECT_CALL(favicon_service_, MergeFavicon(_, _, _, _, _)).Times(0);
++
++  auto service = CreateService();
++  EXPECT_TRUE(service->store().empty());
++  WrittenStore();
++  EXPECT_FALSE(base::PathExists(file()));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, AskedNothingWithoutBookmarks) {
++  EXPECT_CALL(favicon_service_, GetRawFaviconForPageURL(_, _, _, _, _, _))
++      .Times(0);
++  auto service = CreateService();
++  EXPECT_TRUE(service->restored());
++  EXPECT_TRUE(service->store().empty());
++  EXPECT_FALSE(base::PathExists(file()));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, KeepsTheIconOfANewBookmark) {
++  AnswerWith(MakePng(16, 'n'));
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  ASSERT_TRUE(service->store().Find(kPageA));
++  EXPECT_EQ(service->store().Find(kPageA)->png, MakePng(16, 'n'));
++  EXPECT_EQ(service->store().Find(kPageA)->icon_url, kIconUrl);
++
++  davidium::BookmarkFaviconStore written = WrittenStore();
++  ASSERT_TRUE(written.Find(kPageA));
++  EXPECT_EQ(written.Find(kPageA)->png, MakePng(16, 'n'));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, FollowsAChangeOfTheIcon) {
++  AnswerWith(MakePng(16, '1'));
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  ASSERT_TRUE(service->store().Find(kPageA));
++
++  AnswerWith(MakePng(32, '2'), 32);
++  // The history service tells the bookmark model that the icon of the page
++  // changed (a visit with a new icon).
++  model_->OnFaviconsChanged({GURL(kPageA)}, GURL());
++  EXPECT_EQ(service->store().Find(kPageA)->png, MakePng(32, '2'));
++  EXPECT_EQ(WrittenStore().Find(kPageA)->width, 32);
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, IgnoresAFaviconWithNoBitmap) {
++  ON_CALL(favicon_service_, GetRawFaviconForPageURL(_, _, _, _, _, _))
++      .WillByDefault(
++          Invoke([](const GURL&, const favicon_base::IconTypeSet&, int, bool,
++                    favicon_base::FaviconRawBitmapCallback callback,
++                    base::CancelableTaskTracker*) {
++            std::move(callback).Run(favicon_base::FaviconRawBitmapResult());
++            return base::CancelableTaskTracker::TaskId(1);
++          }));
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  EXPECT_TRUE(service->store().empty());
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, RemovingTheBookmarkRemovesTheIcon) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  const bookmarks::BookmarkNode* a = AddBookmark(kPageA);
++  AddBookmark(kPageB);
++  ASSERT_EQ(service->store().size(), 2u);
++  EXPECT_EQ(WrittenStore().size(), 2u);
++
++  model_->Remove(a, bookmarks::metrics::BookmarkEditSource::kOther, FROM_HERE);
++  EXPECT_FALSE(service->store().Find(kPageA));
++  EXPECT_TRUE(service->store().Find(kPageB));
++  davidium::BookmarkFaviconStore written = WrittenStore();
++  EXPECT_EQ(written.size(), 1u);
++  EXPECT_TRUE(written.Find(kPageB));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest,
++       AnIconStaysWhileAnotherBookmarkHasThePage) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  const bookmarks::BookmarkNode* first = AddBookmark(kPageA);
++  AddBookmark(kPageA);
++  model_->Remove(first, bookmarks::metrics::BookmarkEditSource::kOther,
++                 FROM_HERE);
++  EXPECT_TRUE(service->store().Find(kPageA));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest,
++       RemovingAllBookmarksRemovesAllIcons) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  AddBookmark(kPageB);
++  ASSERT_EQ(service->store().size(), 2u);
++  model_->RemoveAllUserBookmarks(FROM_HERE);
++  EXPECT_TRUE(service->store().empty());
++  WrittenStore();
++  EXPECT_FALSE(base::PathExists(file()));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, ANewAddressTakesTheOldIconsPlace) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  const bookmarks::BookmarkNode* a = AddBookmark(kPageA);
++  ASSERT_TRUE(service->store().Find(kPageA));
++  model_->SetURL(a, GURL(kPageB),
++                 bookmarks::metrics::BookmarkEditSource::kOther);
++  EXPECT_FALSE(service->store().Find(kPageA));
++  EXPECT_TRUE(service->store().Find(kPageB));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, IconsOfAFolderOfBookmarksAreKept) {
++  AnswerWith(MakePng(16, 'f'));
++  auto service = CreateService();
++  const bookmarks::BookmarkNode* folder =
++      model_->AddFolder(model_->bookmark_bar_node(), 0, u"Folder");
++  model_->AddURL(folder, 0, u"A", GURL(kPageA));
++  model_->AddURL(folder, 1, u"B", GURL(kPageB));
++  EXPECT_EQ(service->store().size(), 2u);
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest,
++       NeverStoresAPageThatIsNotAWebAddress) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  AddBookmark("chrome://settings/");
++  AddBookmark("file:///etc/passwd");
++  AddBookmark("javascript:alert(1)");
++  AddBookmark("https://user:secret@example.com/");
++  EXPECT_TRUE(service->store().empty());
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest,
++       AnIconThatIsTooBigGivesWayToASmallerSize) {
++  AnswerWithBigIconAndSmallOne(MakePng(32, 's'), 32);
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  ASSERT_TRUE(service->store().Find(kPageA));
++  EXPECT_EQ(service->store().Find(kPageA)->width, 32);
++  EXPECT_EQ(service->store().Find(kPageA)->png, MakePng(32, 's'));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest,
++       AnIconThatIsTooBigAtEverySizeIsNotStored) {
++  AnswerWithBigIconAndSmallOne(MakePng(32, 's'), 7);
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  EXPECT_TRUE(service->store().empty());
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, ShutdownWritesWhatIsPending) {
++  AnswerWith(MakePng(16, 'a'));
++  auto service = CreateService();
++  AddBookmark(kPageA);
++  // No time has passed: the delayed write has not happened.
++  EXPECT_FALSE(base::PathExists(file()));
++  service->Shutdown();
++  task_environment_.RunUntilIdle();
++  EXPECT_TRUE(davidium::ReadBookmarkFaviconFile(file()).Find(kPageA));
++}
++
++TEST_F(DavidiumBookmarkFaviconServiceTest, AFileOfAnEarlierRunAndNewIconsMeet) {
++  AddBookmark(kPageA);
++  davidium::BookmarkFaviconStore stored;
++  stored.Set(MakeFavicon(kPageA, 'o'));
++  WriteFile(stored);
++
++  AnswerWith(MakePng(16, 'n'));
++  auto service = CreateService();
++  // A change of the icon after the restore replaces the stored one.
++  model_->OnFaviconsChanged({GURL(kPageA)}, GURL());
++  ASSERT_TRUE(service->store().Find(kPageA));
++  EXPECT_EQ(service->store().Find(kPageA)->png, MakePng(16, 'n'));
++  EXPECT_EQ(WrittenStore().Find(kPageA)->png, MakePng(16, 'n'));
++}
++
++}  // namespace
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -219,6 +219,36 @@ source_set("security_level") {
+@@ -230,10 +230,52 @@ source_set("security_level") {
    sources = [ "security_level.h" ]
  }
  
@@ -107,10 +1087,26 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +  ]
 +}
 +
++# The favicons of bookmarked pages, kept across the reset on exit: the store, its
++# limits and the file. Plain C++ on base and GURL.
++source_set("bookmark_favicon_store") {
++  sources = [
++    "bookmark_favicon_store.cc",
++    "bookmark_favicon_store.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [ "//url" ]
++}
++
  # Small, fast tests for davidium code that has no browser dependencies:
  #   ninja -C out/Default davidium_unittests && out/Default/davidium_unittests
  test("davidium_unittests") {
-@@ -235,6 +265,8 @@ test("davidium_unittests") {
+   sources = [
++    "bookmark_favicon_store_unittest.cc",
+     "clipboard_exit_policy_unittest.cc",
+     "connection_assist_regions_unittest.cc",
+     "connection_assist_unittest.cc",
+@@ -247,6 +289,8 @@ test("davidium_unittests") {
      "onion_alias_unittest.cc",
      "onion_auth_temporary_keys_unittest.cc",
      "onion_location_unittest.cc",
@@ -119,7 +1115,15 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "search_engine_list_unittest.cc",
      "search_engine_persistence_unittest.cc",
      "security_level_unittest.cc",
-@@ -256,6 +288,8 @@ test("davidium_unittests") {
+@@ -258,6 +302,7 @@ test("davidium_unittests") {
+     "tor_pt_config_unittest.cc",
+   ]
+   deps = [
++    ":bookmark_favicon_store",
+     ":connection_assist",
+     ":connection_assist_regions",
+     ":crypto_address_matcher",
+@@ -269,6 +314,8 @@ test("davidium_unittests") {
      ":onion_alias_rules",
      ":onion_auth_temporary_keys",
      ":onion_location",
@@ -128,6 +1132,1288 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      ":search_engine_persistence",
      ":security_level",
      ":tor_circuit_table",
+diff --git a/chrome/browser/davidium/bookmark_favicon_store.cc b/chrome/browser/davidium/bookmark_favicon_store.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bookmark_favicon_store.cc
+@@ -0,0 +1,326 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/bookmark_favicon_store.h"
++
++#include <algorithm>
++#include <array>
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/files/file_util.h"
++#include "base/files/important_file_writer.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/values.h"
++#include "url/gurl.h"
++
++namespace davidium {
++
++namespace {
++
++constexpr char kVersionKey[] = "version";
++constexpr char kIconsKey[] = "icons";
++constexpr char kPageKey[] = "page";
++constexpr char kIconKey[] = "icon";
++constexpr char kPngKey[] = "png";
++constexpr int kFileVersion = 1;
++
++// The eight bytes that every PNG file begins with.
++constexpr std::array<unsigned char, 8> kPngSignature = {0x89, 'P',  'N',  'G',
++                                                        0x0d, 0x0a, 0x1a, 0x0a};
++// The signature, the length and type of the IHDR chunk (13 bytes of data), and
++// its width and height.
++constexpr size_t kPngHeaderBytes = 8 + 4 + 4 + 4 + 4;
++
++uint32_t ReadBigEndian32(std::string_view bytes, size_t offset) {
++  uint32_t value = 0;
++  for (size_t i = 0; i < 4; ++i) {
++    value = (value << 8) | static_cast<unsigned char>(bytes[offset + i]);
++  }
++  return value;
++}
++
++}  // namespace
++
++bool IsStorableUrl(std::string_view spec) {
++  if (spec.empty() || spec.size() > kMaxFaviconUrlLength) {
++    return false;
++  }
++  const GURL url{std::string(spec)};
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && url.has_host() &&
++         !url.has_username() && !url.has_password() && url.spec() == spec;
++}
++
++bool ReadPngSize(std::string_view png, int* width, int* height) {
++  if (png.size() < kPngHeaderBytes) {
++    return false;
++  }
++  for (size_t i = 0; i < kPngSignature.size(); ++i) {
++    if (static_cast<unsigned char>(png[i]) != kPngSignature[i]) {
++      return false;
++    }
++  }
++  // The first chunk is IHDR, with 13 bytes of data.
++  if (ReadBigEndian32(png, 8) != 13 || png.substr(12, 4) != "IHDR") {
++    return false;
++  }
++  const uint32_t w = ReadBigEndian32(png, 16);
++  const uint32_t h = ReadBigEndian32(png, 20);
++  if (w == 0 || h == 0 || w > static_cast<uint32_t>(kMaxFaviconPixelsPerSide) ||
++      h > static_cast<uint32_t>(kMaxFaviconPixelsPerSide)) {
++    return false;
++  }
++  *width = static_cast<int>(w);
++  *height = static_cast<int>(h);
++  return true;
++}
++
++bool IsStorableFavicon(const BookmarkFavicon& favicon) {
++  if (!IsStorableUrl(favicon.page_url) || !IsStorableUrl(favicon.icon_url)) {
++    return false;
++  }
++  if (favicon.png.empty() || favicon.png.size() > kMaxFaviconPngBytes) {
++    return false;
++  }
++  int width = 0;
++  int height = 0;
++  return ReadPngSize(favicon.png, &width, &height) && width == favicon.width &&
++         height == favicon.height;
++}
++
++BookmarkFaviconStore::BookmarkFaviconStore() = default;
++BookmarkFaviconStore::BookmarkFaviconStore(const BookmarkFaviconStore&) =
++    default;
++BookmarkFaviconStore& BookmarkFaviconStore::operator=(
++    const BookmarkFaviconStore&) = default;
++BookmarkFaviconStore::BookmarkFaviconStore(BookmarkFaviconStore&&) = default;
++BookmarkFaviconStore& BookmarkFaviconStore::operator=(BookmarkFaviconStore&&) =
++    default;
++BookmarkFaviconStore::~BookmarkFaviconStore() = default;
++
++BookmarkFaviconStore::SetResult BookmarkFaviconStore::Set(
++    BookmarkFavicon favicon) {
++  if (!IsStorableFavicon(favicon)) {
++    return SetResult::kRejected;
++  }
++  auto it = entries_.find(favicon.page_url);
++  if (it != entries_.end() && it->second == favicon) {
++    return SetResult::kUnchanged;
++  }
++  const size_t old_bytes = it != entries_.end() ? it->second.png.size() : 0;
++  const size_t new_count = entries_.size() + (it == entries_.end() ? 1 : 0);
++  const size_t new_total = total_png_bytes_ - old_bytes + favicon.png.size();
++  const size_t old_url_bytes =
++      it != entries_.end()
++          ? it->second.page_url.size() + it->second.icon_url.size()
++          : 0;
++  const size_t new_url_total = total_url_bytes_ - old_url_bytes +
++                               favicon.page_url.size() +
++                               favicon.icon_url.size();
++  if (new_count > kMaxBookmarkFavicons ||
++      new_total > kMaxTotalFaviconPngBytes ||
++      new_url_total > kMaxTotalFaviconUrlBytes) {
++    return SetResult::kFull;
++  }
++  total_png_bytes_ = new_total;
++  total_url_bytes_ = new_url_total;
++  if (it != entries_.end()) {
++    it->second = std::move(favicon);
++  } else {
++    std::string key = favicon.page_url;
++    entries_.emplace(std::move(key), std::move(favicon));
++  }
++  return SetResult::kStored;
++}
++
++const BookmarkFavicon* BookmarkFaviconStore::Find(
++    std::string_view page_url) const {
++  auto it = entries_.find(page_url);
++  return it == entries_.end() ? nullptr : &it->second;
++}
++
++bool BookmarkFaviconStore::Remove(std::string_view page_url) {
++  auto it = entries_.find(page_url);
++  if (it == entries_.end()) {
++    return false;
++  }
++  total_png_bytes_ -= it->second.png.size();
++  total_url_bytes_ -= it->second.page_url.size() + it->second.icon_url.size();
++  entries_.erase(it);
++  return true;
++}
++
++size_t BookmarkFaviconStore::PruneTo(
++    base::FunctionRef<bool(const std::string&)> is_bookmarked) {
++  size_t removed = 0;
++  for (auto it = entries_.begin(); it != entries_.end();) {
++    if (is_bookmarked(it->first)) {
++      ++it;
++    } else {
++      total_png_bytes_ -= it->second.png.size();
++      total_url_bytes_ -=
++          it->second.page_url.size() + it->second.icon_url.size();
++      it = entries_.erase(it);
++      ++removed;
++    }
++  }
++  return removed;
++}
++
++void BookmarkFaviconStore::MergeMissingFrom(const BookmarkFaviconStore& other) {
++  for (const auto& [page_url, favicon] : other.entries_) {
++    if (entries_.find(page_url) == entries_.end()) {
++      Set(favicon);
++    }
++  }
++}
++
++BookmarkFaviconKeeper::BookmarkFaviconKeeper() = default;
++BookmarkFaviconKeeper::~BookmarkFaviconKeeper() = default;
++
++void BookmarkFaviconKeeper::OnModelLoaded() {
++  model_loaded_ = true;
++}
++
++void BookmarkFaviconKeeper::OnFileRead(const BookmarkFaviconStore& from_file) {
++  file_read_ = true;
++  // What was learned before the file came back is newer.
++  store_.MergeMissingFrom(from_file);
++}
++
++const BookmarkFaviconStore* BookmarkFaviconKeeper::BeginRestore(
++    IsBookmarked is_bookmarked) {
++  if (restored_ || !model_loaded_ || !file_read_) {
++    return nullptr;
++  }
++  restored_ = true;
++  // The rule: no icon for a page that is not bookmarked, also not one that the
++  // file of an earlier run has for a bookmark that is gone.
++  Prune(is_bookmarked);
++  return &store_;
++}
++
++bool BookmarkFaviconKeeper::Learn(BookmarkFavicon favicon) {
++  if (store_.Set(std::move(favicon)) !=
++      BookmarkFaviconStore::SetResult::kStored) {
++    return false;
++  }
++  dirty_ = true;
++  return true;
++}
++
++bool BookmarkFaviconKeeper::Prune(IsBookmarked is_bookmarked) {
++  // Before the model has loaded nothing is bookmarked yet.
++  if (!model_loaded_ || store_.PruneTo(is_bookmarked) == 0) {
++    return false;
++  }
++  dirty_ = true;
++  return true;
++}
++
++const BookmarkFaviconStore* BookmarkFaviconKeeper::TakeWrite(
++    IsBookmarked is_bookmarked) {
++  if (!restored_) {
++    return nullptr;
++  }
++  Prune(is_bookmarked);
++  if (!dirty_) {
++    return nullptr;
++  }
++  dirty_ = false;
++  return &store_;
++}
++
++std::string SerializeBookmarkFavicons(const BookmarkFaviconStore& store) {
++  base::ListValue icons;
++  for (const auto& [page_url, favicon] : store.entries()) {
++    icons.Append(base::DictValue()
++                     .Set(kPageKey, favicon.page_url)
++                     .Set(kIconKey, favicon.icon_url)
++                     .Set(kPngKey, base::Base64Encode(favicon.png)));
++  }
++  base::DictValue root;
++  root.Set(kVersionKey, kFileVersion);
++  root.Set(kIconsKey, std::move(icons));
++  return base::WriteJson(root).value_or(std::string());
++}
++
++BookmarkFaviconStore ParseBookmarkFavicons(std::string_view contents) {
++  BookmarkFaviconStore store;
++  if (contents.empty() || contents.size() > kMaxBookmarkFaviconFileBytes) {
++    return store;
++  }
++  std::optional<base::DictValue> root =
++      base::JSONReader::ReadDict(contents, base::JSON_PARSE_RFC);
++  if (!root || root->FindInt(kVersionKey) != kFileVersion) {
++    return store;
++  }
++  const base::ListValue* icons = root->FindList(kIconsKey);
++  if (!icons) {
++    return store;
++  }
++  for (const base::Value& item : *icons) {
++    const base::DictValue* dict = item.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* page = dict->FindString(kPageKey);
++    const std::string* icon = dict->FindString(kIconKey);
++    const std::string* png_base64 = dict->FindString(kPngKey);
++    if (!page || !icon || !png_base64) {
++      continue;
++    }
++    BookmarkFavicon favicon;
++    favicon.page_url = *page;
++    favicon.icon_url = *icon;
++    if (!base::Base64Decode(*png_base64, &favicon.png) ||
++        !ReadPngSize(favicon.png, &favicon.width, &favicon.height)) {
++      continue;
++    }
++    // The first of two entries for one page wins; what is over the limits is
++    // left out.
++    if (store.Find(favicon.page_url)) {
++      continue;
++    }
++    store.Set(std::move(favicon));
++  }
++  return store;
++}
++
++base::FilePath GetBookmarkFaviconFilePath(
++    const base::FilePath& bookmarks_directory) {
++  return bookmarks_directory.AppendASCII(kBookmarkFaviconFileName);
++}
++
++BookmarkFaviconStore ReadBookmarkFaviconFile(const base::FilePath& path) {
++  std::string contents;
++  if (path.empty() || !base::ReadFileToStringWithMaxSize(
++                          path, &contents, kMaxBookmarkFaviconFileBytes)) {
++    return BookmarkFaviconStore();
++  }
++  return ParseBookmarkFavicons(contents);
++}
++
++bool WriteBookmarkFaviconFile(const base::FilePath& path,
++                              const BookmarkFaviconStore& store) {
++  if (path.empty()) {
++    return false;
++  }
++  if (store.empty()) {
++    // Nothing is bookmarked with an icon: leave no file behind.
++    return base::DeleteFile(path) || !base::PathExists(path);
++  }
++  std::string contents = SerializeBookmarkFavicons(store);
++  // A file that ReadBookmarkFaviconFile() would refuse is not written (it
++  // cannot happen within the limits of Set(); this keeps it so).
++  if (contents.empty() || contents.size() > kMaxBookmarkFaviconFileBytes) {
++    return false;
++  }
++  return base::ImportantFileWriter::WriteFileAtomically(
++      path, contents, "DavidiumBookmarkFavicons");
++}
++
++}  // namespace davidium
+diff --git a/chrome/browser/davidium/bookmark_favicon_store.h b/chrome/browser/davidium/bookmark_favicon_store.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bookmark_favicon_store.h
+@@ -0,0 +1,233 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_DAVIDIUM_BOOKMARK_FAVICON_STORE_H_
++#define CHROME_BROWSER_DAVIDIUM_BOOKMARK_FAVICON_STORE_H_
++
++#include <stddef.h>
++
++#include <map>
++#include <string>
++#include <string_view>
++
++#include "base/files/file_path.h"
++#include "base/functional/function_ref.h"
++
++// The favicons of bookmarked pages, kept across the reset on exit.
++//
++// Tor Browser keeps favicons.sqlite in its profile, but in permanent private
++// browsing it stores an icon only for a page that is bookmarked
++// (toolkit/components/places/FaviconHelpers.cpp, "if (!_page.canAddToHistory)
++// ... updating the icon with a disabled history would be a privacy leak"; tag
++// tor-browser-153.9.0esr-16.0-1). davidium deletes Chromium's Favicons
++// database with the profile, and that database holds the icons of every page
++// that was visited, so it cannot be kept. This is a separate, small store of
++// the icons of the pages that are bookmarked and of nothing else: one PNG per
++// page URL, with the URL of the icon (a key for Chromium's favicon service,
++// never requested here).
++//
++// Plain C++ on //base and //url, so the rules are tested without the browser
++// (davidium_unittests). The browser side is
++// chrome/browser/bookmarks/davidium_bookmark_favicon_service.h.
++namespace davidium {
++
++// The file in the persistent bookmarks directory
++// (<user data dir>/davidium/bookmarks, persistent_data.h).
++inline constexpr char kBookmarkFaviconFileName[] = "BookmarkFavicons";
++
++// Limits. A 16 or 32 pixel PNG is a few hundred bytes to a few kilobytes.
++// Larger images are not stored, and the whole store is bounded, so it can
++// neither grow without limit nor be made to by a page that serves a huge icon.
++inline constexpr size_t kMaxBookmarkFavicons = 5000;
++inline constexpr size_t kMaxFaviconPngBytes = 64 * 1024;
++inline constexpr size_t kMaxTotalFaviconPngBytes = 8 * 1024 * 1024;
++inline constexpr int kMaxFaviconPixelsPerSide = 256;
++inline constexpr size_t kMaxFaviconUrlLength = 2048;
++// The sum of the lengths of the page and icon addresses of all icons. Without
++// it 5000 icons could carry 2 x 2048 characters each, 20 MB of addresses.
++inline constexpr size_t kMaxTotalFaviconUrlBytes = 2 * 1024 * 1024;
++// A file bigger than this is not read, and the store is not written bigger.
++// The largest store that Set() allows is 8 MiB of PNG (10.7 MiB as base64),
++// 2 MiB of addresses and about 100 bytes of JSON per icon (0.5 MB): under
++// 14 MiB, so a store that was written can always be read back.
++inline constexpr size_t kMaxBookmarkFaviconFileBytes = 16 * 1024 * 1024;
++
++struct BookmarkFavicon {
++  // The canonical spec (GURL::spec()) of the bookmarked page. http or https.
++  std::string page_url;
++  // The canonical spec of the icon's address. http or https. It names the icon
++  // in Chromium's favicon database; the browser does not request it when the
++  // icon is put back.
++  std::string icon_url;
++  // The PNG file, as Chromium's favicon service returned it.
++  std::string png;
++  // The size in pixels, as the PNG header says.
++  int width = 0;
++  int height = 0;
++
++  bool operator==(const BookmarkFavicon&) const = default;
++};
++
++// ---- The rules ----
++
++// True for a canonical http or https address of at most
++// kMaxFaviconUrlLength characters, with a host, without a user name or a
++// password. (A page whose address has credentials is not stored: the icon would
++// carry them.)
++bool IsStorableUrl(std::string_view spec);
++
++// Reads the size from the IHDR chunk of a PNG. False if `png` does not begin
++// with the PNG signature and a well-formed IHDR chunk, or a side is 0.
++bool ReadPngSize(std::string_view png, int* width, int* height);
++
++// True if the page and icon address are storable, the PNG is a PNG of at most
++// kMaxFaviconPngBytes bytes and kMaxFaviconPixelsPerSide pixels per side, and
++// `width` and `height` are what its header says.
++bool IsStorableFavicon(const BookmarkFavicon& favicon);
++
++// ---- The store ----
++
++class BookmarkFaviconStore {
++ public:
++  enum class SetResult {
++    kStored,     // New, or different from what was there.
++    kUnchanged,  // The same as what was there.
++    kRejected,   // Not storable (IsStorableFavicon()).
++    kFull,       // Would exceed the limits of the store.
++  };
++
++  BookmarkFaviconStore();
++  BookmarkFaviconStore(const BookmarkFaviconStore&);
++  BookmarkFaviconStore& operator=(const BookmarkFaviconStore&);
++  BookmarkFaviconStore(BookmarkFaviconStore&&);
++  BookmarkFaviconStore& operator=(BookmarkFaviconStore&&);
++  ~BookmarkFaviconStore();
++
++  // Adds or replaces the icon of `favicon.page_url`. A replacement is checked
++  // against the limits as the store would be after it, so the icon of a page
++  // that is already there can always be updated unless it grows past them.
++  SetResult Set(BookmarkFavicon favicon);
++
++  // The icon of `page_url`, or null.
++  const BookmarkFavicon* Find(std::string_view page_url) const;
++
++  // Removes the icon of `page_url`. True if there was one.
++  bool Remove(std::string_view page_url);
++
++  // Removes every icon whose page is not bookmarked, as `is_bookmarked` (given
++  // the page URL) says. Returns how many were removed. This is the rule that no
++  // icon outlives its bookmark.
++  size_t PruneTo(base::FunctionRef<bool(const std::string&)> is_bookmarked);
++
++  // Adds the icons of `other` for the pages that this store has none for, in
++  // order of page URL, as far as the limits allow. The icons that were
++  // learned in this session win over the ones read from the file.
++  void MergeMissingFrom(const BookmarkFaviconStore& other);
++
++  const std::map<std::string, BookmarkFavicon, std::less<>>& entries() const {
++    return entries_;
++  }
++  size_t size() const { return entries_.size(); }
++  bool empty() const { return entries_.empty(); }
++  // The sum of the sizes of the PNG files.
++  size_t total_png_bytes() const { return total_png_bytes_; }
++  // The sum of the lengths of the page and icon addresses.
++  size_t total_url_bytes() const { return total_url_bytes_; }
++
++  bool operator==(const BookmarkFaviconStore& other) const {
++    return entries_ == other.entries_;
++  }
++
++ private:
++  std::map<std::string, BookmarkFavicon, std::less<>> entries_;
++  size_t total_png_bytes_ = 0;
++  size_t total_url_bytes_ = 0;
++};
++
++// ---- The state of the service ----
++
++// The decisions of DavidiumBookmarkFaviconService, without the browser: when
++// the stored icons are put back, when the store may be written, and what is
++// pruned. The service only moves data between this, the bookmark model, the
++// favicon service and the disk, so the rules run in davidium_unittests.
++//
++// - The file is read and the bookmark model loads in either order. The icons
++//   are put back once, when both have happened.
++// - Nothing is written before that: the store would be incomplete, and writing
++//   it would delete the icons of the file that were not read yet.
++// - Pages are pruned only after the model has loaded (before it nothing is
++//   bookmarked yet).
++// - Icons learned before the file came back win over the file's.
++class BookmarkFaviconKeeper {
++ public:
++  using IsBookmarked = base::FunctionRef<bool(const std::string&)>;
++
++  BookmarkFaviconKeeper();
++  ~BookmarkFaviconKeeper();
++
++  void OnModelLoaded();
++  // The contents of the file, once it has been read.
++  void OnFileRead(const BookmarkFaviconStore& from_file);
++
++  // Once, when the file has been read and the model has loaded: prunes the
++  // icons whose page is not bookmarked and returns the icons to give to the
++  // favicon service. Null before that and after the first time.
++  const BookmarkFaviconStore* BeginRestore(IsBookmarked is_bookmarked);
++
++  // An icon that the favicon service has for a page; true if the store
++  // changed.
++  bool Learn(BookmarkFavicon favicon);
++
++  // Removes the icons of pages that are not bookmarked (once the model has
++  // loaded). True if the store changed.
++  bool Prune(IsBookmarked is_bookmarked);
++
++  // True if the store differs from the file and it may be written.
++  bool WantsWrite() const { return restored_ && dirty_; }
++
++  // The store to write, or null if there is nothing to write (before the
++  // restore, or no change since the last write). Prunes first: the last rule
++  // before anything reaches the disk. Marks the store as written.
++  const BookmarkFaviconStore* TakeWrite(IsBookmarked is_bookmarked);
++
++  bool restored() const { return restored_; }
++  const BookmarkFaviconStore& store() const { return store_; }
++
++ private:
++  BookmarkFaviconStore store_;
++  bool model_loaded_ = false;
++  bool file_read_ = false;
++  bool restored_ = false;
++  bool dirty_ = false;
++};
++
++// ---- The file ----
++
++// JSON: {"version": 1, "icons": [{"page": "...", "icon": "...", "png":
++// "<base64>"}, ...]}, in order of page URL. The size is read from the PNG when
++// the file is parsed, not stored.
++std::string SerializeBookmarkFavicons(const BookmarkFaviconStore& store);
++
++// The store that `contents` holds. Anything that is not storable is left out
++// (a wrong type, a bad URL or PNG, a duplicate page, what is over the limits),
++// and `contents` that is not the JSON above gives an empty store. Never fails.
++BookmarkFaviconStore ParseBookmarkFavicons(std::string_view contents);
++
++// <bookmarks directory>/BookmarkFavicons.
++base::FilePath GetBookmarkFaviconFilePath(
++    const base::FilePath& bookmarks_directory);
++
++// Blocking. The store in `path`; empty if the file does not exist, is bigger
++// than kMaxBookmarkFaviconFileBytes or is not readable.
++BookmarkFaviconStore ReadBookmarkFaviconFile(const base::FilePath& path);
++
++// Blocking. Replaces `path` atomically (a temporary file, then a rename, so
++// that a crash leaves the old or the new file). An empty store removes the
++// file. False if it failed.
++bool WriteBookmarkFaviconFile(const base::FilePath& path,
++                              const BookmarkFaviconStore& store);
++
++}  // namespace davidium
++
++#endif  // CHROME_BROWSER_DAVIDIUM_BOOKMARK_FAVICON_STORE_H_
+diff --git a/chrome/browser/davidium/bookmark_favicon_store_unittest.cc b/chrome/browser/davidium/bookmark_favicon_store_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/davidium/bookmark_favicon_store_unittest.cc
+@@ -0,0 +1,708 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/davidium/bookmark_favicon_store.h"
++
++#include <set>
++#include <string>
++
++#include "base/base64.h"
++#include "base/files/file_enumerator.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_temp_dir.h"
++#include "base/json/json_writer.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace davidium {
++namespace {
++
++void AppendBigEndian32(std::string* out, uint32_t value) {
++  for (int shift = 24; shift >= 0; shift -= 8) {
++    out->push_back(static_cast<char>((value >> shift) & 0xff));
++  }
++}
++
++// The header of a PNG file with the given size, then `extra` bytes of "image
++// data". It is not a decodable image: the store reads the header only (the
++// browser's favicon service made the file).
++std::string MakePng(uint32_t width, uint32_t height, size_t extra = 20) {
++  std::string png("\x89PNG\r\n\x1a\n", 8);
++  AppendBigEndian32(&png, 13);
++  png += "IHDR";
++  AppendBigEndian32(&png, width);
++  AppendBigEndian32(&png, height);
++  png += std::string("\x08\x06\x00\x00\x00", 5);
++  png.append(extra, 'x');
++  return png;
++}
++
++BookmarkFavicon MakeFavicon(const std::string& page = "https://example.com/a",
++                            uint32_t size = 16,
++                            size_t extra = 20) {
++  BookmarkFavicon favicon;
++  favicon.page_url = page;
++  favicon.icon_url = "https://example.com/favicon.ico";
++  favicon.png = MakePng(size, size, extra);
++  favicon.width = static_cast<int>(size);
++  favicon.height = static_cast<int>(size);
++  return favicon;
++}
++
++// ---- URLs ----
++
++TEST(BookmarkFaviconStoreTest, StorableUrlsAreCanonicalHttpAndHttps) {
++  EXPECT_TRUE(IsStorableUrl("https://example.com/"));
++  EXPECT_TRUE(IsStorableUrl("http://example.com/a?b=c#d"));
++  EXPECT_TRUE(
++      IsStorableUrl("http://"
++                    "startpagel6srwcjlue4zgq3zevrujfaow726kjytqbbjyrswwmjzcqd."
++                    "onion/sp/search"));
++  // Not canonical: the host is lower-cased and a path is added.
++  EXPECT_FALSE(IsStorableUrl("https://EXAMPLE.com"));
++  EXPECT_FALSE(IsStorableUrl("https://example.com"));
++}
++
++TEST(BookmarkFaviconStoreTest, OtherSchemesAndOddUrlsAreNotStorable) {
++  EXPECT_FALSE(IsStorableUrl(""));
++  EXPECT_FALSE(IsStorableUrl("not a url"));
++  EXPECT_FALSE(IsStorableUrl("javascript:alert(1)"));
++  EXPECT_FALSE(IsStorableUrl("data:image/png;base64,AAAA"));
++  EXPECT_FALSE(IsStorableUrl("file:///etc/passwd"));
++  EXPECT_FALSE(IsStorableUrl("chrome://settings/"));
++  EXPECT_FALSE(IsStorableUrl("ftp://example.com/"));
++  EXPECT_FALSE(IsStorableUrl("https://user:secret@example.com/"));
++  EXPECT_FALSE(IsStorableUrl("https://user@example.com/"));
++  EXPECT_FALSE(IsStorableUrl("https:///"));
++}
++
++TEST(BookmarkFaviconStoreTest, LongUrlsAreNotStorable) {
++  const std::string ok =
++      "https://example.com/" + std::string(kMaxFaviconUrlLength - 20, 'a');
++  ASSERT_EQ(ok.size(), kMaxFaviconUrlLength);
++  EXPECT_TRUE(IsStorableUrl(ok));
++  EXPECT_FALSE(IsStorableUrl(ok + "a"));
++}
++
++// ---- PNG ----
++
++TEST(BookmarkFaviconStoreTest, ReadsTheSizeFromThePngHeader) {
++  int width = 0;
++  int height = 0;
++  ASSERT_TRUE(ReadPngSize(MakePng(16, 16), &width, &height));
++  EXPECT_EQ(width, 16);
++  EXPECT_EQ(height, 16);
++  ASSERT_TRUE(ReadPngSize(MakePng(32, 48), &width, &height));
++  EXPECT_EQ(width, 32);
++  EXPECT_EQ(height, 48);
++  ASSERT_TRUE(ReadPngSize(MakePng(256, 1), &width, &height));
++  EXPECT_EQ(width, 256);
++  EXPECT_EQ(height, 1);
++}
++
++TEST(BookmarkFaviconStoreTest, RefusesWhatIsNotAPngOrIsTooBig) {
++  int width = 0;
++  int height = 0;
++  EXPECT_FALSE(ReadPngSize("", &width, &height));
++  EXPECT_FALSE(ReadPngSize("GIF89a", &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(16, 16).substr(0, 20), &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(0, 16), &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(16, 0), &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(257, 16), &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(16, 257), &width, &height));
++  EXPECT_FALSE(ReadPngSize(MakePng(0xffffffffu, 16), &width, &height));
++  // A wrong signature, a wrong first chunk.
++  std::string bad_signature = MakePng(16, 16);
++  bad_signature[1] = 'X';
++  EXPECT_FALSE(ReadPngSize(bad_signature, &width, &height));
++  std::string bad_chunk = MakePng(16, 16);
++  bad_chunk[12] = 'X';
++  EXPECT_FALSE(ReadPngSize(bad_chunk, &width, &height));
++  std::string bad_length = MakePng(16, 16);
++  bad_length[11] = 12;
++  EXPECT_FALSE(ReadPngSize(bad_length, &width, &height));
++}
++
++TEST(BookmarkFaviconStoreTest, FaviconRulesCheckEveryField) {
++  EXPECT_TRUE(IsStorableFavicon(MakeFavicon()));
++
++  BookmarkFavicon wrong_size = MakeFavicon();
++  wrong_size.width = 32;
++  EXPECT_FALSE(IsStorableFavicon(wrong_size));
++
++  BookmarkFavicon bad_page = MakeFavicon("javascript:1");
++  EXPECT_FALSE(IsStorableFavicon(bad_page));
++
++  BookmarkFavicon bad_icon = MakeFavicon();
++  bad_icon.icon_url = "data:image/png;base64,AAAA";
++  EXPECT_FALSE(IsStorableFavicon(bad_icon));
++
++  BookmarkFavicon empty = MakeFavicon();
++  empty.png.clear();
++  EXPECT_FALSE(IsStorableFavicon(empty));
++
++  // Exactly at the limit, and one byte over it.
++  BookmarkFavicon at_limit =
++      MakeFavicon("https://example.com/a", 16,
++                  kMaxFaviconPngBytes - MakePng(16, 16, 0).size());
++  ASSERT_EQ(at_limit.png.size(), kMaxFaviconPngBytes);
++  EXPECT_TRUE(IsStorableFavicon(at_limit));
++  at_limit.png += "x";
++  EXPECT_FALSE(IsStorableFavicon(at_limit));
++}
++
++// ---- The store ----
++
++TEST(BookmarkFaviconStoreTest, StoresFindsAndRemoves) {
++  BookmarkFaviconStore store;
++  EXPECT_TRUE(store.empty());
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/a")),
++            BookmarkFaviconStore::SetResult::kStored);
++  EXPECT_EQ(store.size(), 1u);
++  ASSERT_TRUE(store.Find("https://example.com/a"));
++  EXPECT_EQ(store.Find("https://example.com/a")->icon_url,
++            "https://example.com/favicon.ico");
++  EXPECT_EQ(store.Find("https://example.com/b"), nullptr);
++  EXPECT_EQ(store.total_png_bytes(), MakePng(16, 16).size());
++
++  EXPECT_TRUE(store.Remove("https://example.com/a"));
++  EXPECT_FALSE(store.Remove("https://example.com/a"));
++  EXPECT_TRUE(store.empty());
++  EXPECT_EQ(store.total_png_bytes(), 0u);
++}
++
++TEST(BookmarkFaviconStoreTest, TellsAnUnchangedIconFromAChangedOne) {
++  BookmarkFaviconStore store;
++  EXPECT_EQ(store.Set(MakeFavicon()), BookmarkFaviconStore::SetResult::kStored);
++  EXPECT_EQ(store.Set(MakeFavicon()),
++            BookmarkFaviconStore::SetResult::kUnchanged);
++  // A new image for the same page replaces the old one.
++  BookmarkFavicon changed = MakeFavicon("https://example.com/a", 32, 100);
++  EXPECT_EQ(store.Set(changed), BookmarkFaviconStore::SetResult::kStored);
++  EXPECT_EQ(store.size(), 1u);
++  EXPECT_EQ(*store.Find("https://example.com/a"), changed);
++  EXPECT_EQ(store.total_png_bytes(), changed.png.size());
++  // A new icon address alone is a change too.
++  changed.icon_url = "https://cdn.example.com/icon.png";
++  EXPECT_EQ(store.Set(changed), BookmarkFaviconStore::SetResult::kStored);
++}
++
++TEST(BookmarkFaviconStoreTest, RejectsWhatIsNotStorable) {
++  BookmarkFaviconStore store;
++  EXPECT_EQ(store.Set(MakeFavicon("chrome://settings/")),
++            BookmarkFaviconStore::SetResult::kRejected);
++  BookmarkFavicon wrong_size = MakeFavicon();
++  wrong_size.height = 99;
++  EXPECT_EQ(store.Set(wrong_size), BookmarkFaviconStore::SetResult::kRejected);
++  EXPECT_TRUE(store.empty());
++}
++
++TEST(BookmarkFaviconStoreTest, TheNumberOfIconsIsLimited) {
++  BookmarkFaviconStore store;
++  for (size_t i = 0; i < kMaxBookmarkFavicons; ++i) {
++    ASSERT_EQ(store.Set(MakeFavicon("https://example.com/" + std::to_string(i),
++                                    16, 0)),
++              BookmarkFaviconStore::SetResult::kStored)
++        << i;
++  }
++  EXPECT_EQ(store.size(), kMaxBookmarkFavicons);
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/new", 16, 0)),
++            BookmarkFaviconStore::SetResult::kFull);
++  EXPECT_EQ(store.size(), kMaxBookmarkFavicons);
++  // The icon of a page that is there can still be changed.
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/0", 32, 0)),
++            BookmarkFaviconStore::SetResult::kStored);
++  // And room is made by removing one.
++  EXPECT_TRUE(store.Remove("https://example.com/1"));
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/new", 16, 0)),
++            BookmarkFaviconStore::SetResult::kStored);
++}
++
++TEST(BookmarkFaviconStoreTest, TheTotalSizeIsLimited) {
++  BookmarkFaviconStore store;
++  // Icons of the largest allowed size until the total is used up.
++  const size_t extra = kMaxFaviconPngBytes - MakePng(16, 16, 0).size();
++  const size_t fit = kMaxTotalFaviconPngBytes / kMaxFaviconPngBytes;
++  for (size_t i = 0; i < fit; ++i) {
++    ASSERT_EQ(store.Set(MakeFavicon("https://example.com/" + std::to_string(i),
++                                    16, extra)),
++              BookmarkFaviconStore::SetResult::kStored);
++  }
++  EXPECT_EQ(store.total_png_bytes(), fit * kMaxFaviconPngBytes);
++  EXPECT_LE(store.total_png_bytes(), kMaxTotalFaviconPngBytes);
++  // Nothing more of that size fits ...
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/over", 16, extra)),
++            BookmarkFaviconStore::SetResult::kFull);
++  // ... and an existing icon cannot be replaced by one that would be too much.
++  BookmarkFaviconStore tight;
++  for (size_t i = 0; i + 1 < fit; ++i) {
++    ASSERT_EQ(tight.Set(MakeFavicon("https://example.com/b" + std::to_string(i),
++                                    16, extra)),
++              BookmarkFaviconStore::SetResult::kStored);
++  }
++  ASSERT_EQ(tight.Set(MakeFavicon("https://example.com/a", 16, 0)),
++            BookmarkFaviconStore::SetResult::kStored);
++  ASSERT_EQ(tight.Set(MakeFavicon("https://example.com/d", 16, 40000)),
++            BookmarkFaviconStore::SetResult::kStored);
++  EXPECT_EQ(tight.Set(MakeFavicon("https://example.com/a", 16, extra)),
++            BookmarkFaviconStore::SetResult::kFull);
++  EXPECT_EQ(*tight.Find("https://example.com/a"),
++            MakeFavicon("https://example.com/a", 16, 0));
++}
++
++TEST(BookmarkFaviconStoreTest, PruneKeepsTheBookmarkedPagesOnly) {
++  BookmarkFaviconStore store;
++  store.Set(MakeFavicon("https://example.com/a"));
++  store.Set(MakeFavicon("https://example.com/b"));
++  store.Set(MakeFavicon("https://example.com/c"));
++  const std::set<std::string> bookmarked = {"https://example.com/b",
++                                            "https://other.example/"};
++  EXPECT_EQ(store.PruneTo([&](const std::string& page_url) {
++    return bookmarked.count(page_url) > 0;
++  }),
++            2u);
++  EXPECT_EQ(store.size(), 1u);
++  EXPECT_TRUE(store.Find("https://example.com/b"));
++  EXPECT_EQ(store.total_png_bytes(), MakePng(16, 16).size());
++  // Nothing bookmarked: nothing stays.
++  EXPECT_EQ(store.PruneTo([](const std::string&) { return false; }), 1u);
++  EXPECT_TRUE(store.empty());
++  EXPECT_EQ(store.total_png_bytes(), 0u);
++  // Nothing to prune.
++  EXPECT_EQ(store.PruneTo([](const std::string&) { return true; }), 0u);
++}
++
++TEST(BookmarkFaviconStoreTest, MergeKeepsWhatWasLearnedInThisSession) {
++  BookmarkFaviconStore session;
++  session.Set(MakeFavicon("https://example.com/a", 32, 50));
++  BookmarkFaviconStore from_file;
++  from_file.Set(MakeFavicon("https://example.com/a", 16, 0));
++  from_file.Set(MakeFavicon("https://example.com/b", 16, 0));
++  session.MergeMissingFrom(from_file);
++  EXPECT_EQ(session.size(), 2u);
++  EXPECT_EQ(session.Find("https://example.com/a")->width, 32);
++  EXPECT_EQ(session.Find("https://example.com/b")->width, 16);
++}
++
++// ---- The file ----
++
++TEST(BookmarkFaviconStoreTest, SerializesAndParsesBack) {
++  BookmarkFaviconStore store;
++  store.Set(MakeFavicon("https://example.com/b", 32, 40));
++  store.Set(MakeFavicon("https://example.com/a", 16, 0));
++  BookmarkFavicon onion = MakeFavicon(
++      "http://startpagel6srwcjlue4zgq3zevrujfaow726kjytqbbjyrswwmjzcqd.onion/",
++      16, 5);
++  onion.icon_url =
++      "http://startpagel6srwcjlue4zgq3zevrujfaow726kjytqbbjyrswwmjzcqd.onion/"
++      "favicon.ico";
++  store.Set(onion);
++
++  const std::string json = SerializeBookmarkFavicons(store);
++  EXPECT_FALSE(json.empty());
++  const BookmarkFaviconStore parsed = ParseBookmarkFavicons(json);
++  EXPECT_EQ(parsed, store);
++  EXPECT_EQ(parsed.total_png_bytes(), store.total_png_bytes());
++  // In order of page URL: the same bytes again.
++  EXPECT_EQ(SerializeBookmarkFavicons(parsed), json);
++}
++
++TEST(BookmarkFaviconStoreTest, TheFileHasNoSizeAndNoOtherPages) {
++  BookmarkFaviconStore store;
++  store.Set(MakeFavicon("https://example.com/a"));
++  const std::string json = SerializeBookmarkFavicons(store);
++  EXPECT_NE(json.find("https://example.com/a"), std::string::npos);
++  // The size comes from the PNG, so it cannot disagree with it.
++  EXPECT_EQ(json.find("width"), std::string::npos);
++  EXPECT_EQ(json.find("height"), std::string::npos);
++}
++
++TEST(BookmarkFaviconStoreTest, GarbageGivesAnEmptyStore) {
++  EXPECT_TRUE(ParseBookmarkFavicons("").empty());
++  EXPECT_TRUE(ParseBookmarkFavicons("not json").empty());
++  EXPECT_TRUE(ParseBookmarkFavicons("[]").empty());
++  EXPECT_TRUE(ParseBookmarkFavicons("{}").empty());
++  EXPECT_TRUE(ParseBookmarkFavicons("{\"version\": 1}").empty());
++  EXPECT_TRUE(ParseBookmarkFavicons("{\"version\": 1, \"icons\": 3}").empty());
++  // Another version is not read.
++  BookmarkFaviconStore store;
++  store.Set(MakeFavicon());
++  std::string json = SerializeBookmarkFavicons(store);
++  const size_t at = json.find("\"version\":1");
++  ASSERT_NE(at, std::string::npos);
++  json.replace(at, 11, "\"version\":2");
++  EXPECT_TRUE(ParseBookmarkFavicons(json).empty());
++  // And a file that is too big is not parsed.
++  EXPECT_TRUE(
++      ParseBookmarkFavicons(std::string(kMaxBookmarkFaviconFileBytes + 1, ' '))
++          .empty());
++}
++
++std::string FileWith(const base::ListValue& icons) {
++  base::DictValue root;
++  root.Set("version", 1);
++  root.Set("icons", icons.Clone());
++  return base::WriteJson(root).value();
++}
++
++base::DictValue Entry(const std::string& page,
++                      const std::string& icon,
++                      const std::string& png) {
++  return base::DictValue()
++      .Set("page", page)
++      .Set("icon", icon)
++      .Set("png", base::Base64Encode(png));
++}
++
++TEST(BookmarkFaviconStoreTest, ParseLeavesOutWhatIsNotStorable) {
++  const std::string png = MakePng(16, 16);
++  base::ListValue icons;
++  icons.Append(
++      Entry("https://example.com/ok", "https://example.com/i.ico", png));
++  // A page that is not http(s), an icon that is a data URL, a page with a
++  // password, a non-canonical address.
++  icons.Append(Entry("chrome://settings/", "https://example.com/i.ico", png));
++  icons.Append(Entry("https://example.com/x", "data:image/png;base64,AA", png));
++  icons.Append(
++      Entry("https://u:p@example.com/", "https://example.com/i.ico", png));
++  icons.Append(
++      Entry("https://EXAMPLE.com/y", "https://example.com/i.ico", png));
++  // Not a PNG; bad base64; missing fields; not a dictionary.
++  icons.Append(
++      Entry("https://example.com/z", "https://example.com/i.ico", "GIF89a"));
++  icons.Append(base::DictValue()
++                   .Set("page", "https://example.com/w")
++                   .Set("icon", "https://example.com/i.ico")
++                   .Set("png", "***not base64***"));
++  icons.Append(base::DictValue().Set("page", "https://example.com/v"));
++  icons.Append(5);
++  // A second entry for a page: the first stays.
++  icons.Append(Entry("https://example.com/ok", "https://example.com/other.ico",
++                     MakePng(32, 32)));
++
++  const BookmarkFaviconStore parsed = ParseBookmarkFavicons(FileWith(icons));
++  EXPECT_EQ(parsed.size(), 1u);
++  ASSERT_TRUE(parsed.Find("https://example.com/ok"));
++  EXPECT_EQ(parsed.Find("https://example.com/ok")->icon_url,
++            "https://example.com/i.ico");
++  EXPECT_EQ(parsed.Find("https://example.com/ok")->width, 16);
++}
++
++TEST(BookmarkFaviconStoreTest, ParseKeepsTheLimits) {
++  base::ListValue icons;
++  const std::string png = MakePng(16, 16, 0);
++  for (size_t i = 0; i < kMaxBookmarkFavicons + 10; ++i) {
++    icons.Append(Entry("https://example.com/" + std::to_string(i),
++                       "https://example.com/i.ico", png));
++  }
++  const std::string json = FileWith(icons);
++  ASSERT_LT(json.size(), kMaxBookmarkFaviconFileBytes);
++  EXPECT_EQ(ParseBookmarkFavicons(json).size(), kMaxBookmarkFavicons);
++
++  // One PNG over the size limit is left out.
++  base::ListValue big;
++  big.Append(Entry("https://example.com/big", "https://example.com/i.ico",
++                   MakePng(16, 16, kMaxFaviconPngBytes)));
++  big.Append(
++      Entry("https://example.com/small", "https://example.com/i.ico", png));
++  const BookmarkFaviconStore parsed = ParseBookmarkFavicons(FileWith(big));
++  EXPECT_EQ(parsed.size(), 1u);
++  EXPECT_TRUE(parsed.Find("https://example.com/small"));
++}
++
++TEST(BookmarkFaviconStoreTest, FilePathIsInTheBookmarksDirectory) {
++  EXPECT_EQ(
++      GetBookmarkFaviconFilePath(base::FilePath("/data/davidium/bookmarks"))
++          .value(),
++      "/data/davidium/bookmarks/BookmarkFavicons");
++}
++
++TEST(BookmarkFaviconStoreTest, WritesAndReadsTheFile) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath path = GetBookmarkFaviconFilePath(dir.GetPath());
++
++  // No file: an empty store.
++  EXPECT_TRUE(ReadBookmarkFaviconFile(path).empty());
++
++  BookmarkFaviconStore store;
++  store.Set(MakeFavicon("https://example.com/a"));
++  store.Set(MakeFavicon("https://example.com/b", 32, 10));
++  ASSERT_TRUE(WriteBookmarkFaviconFile(path, store));
++  EXPECT_TRUE(base::PathExists(path));
++  EXPECT_EQ(ReadBookmarkFaviconFile(path), store);
++
++  // A smaller store replaces it; no temporary file stays.
++  store.Remove("https://example.com/a");
++  ASSERT_TRUE(WriteBookmarkFaviconFile(path, store));
++  EXPECT_EQ(ReadBookmarkFaviconFile(path), store);
++  base::FileEnumerator files(dir.GetPath(), false, base::FileEnumerator::FILES);
++  int count = 0;
++  for (base::FilePath file = files.Next(); !file.empty(); file = files.Next()) {
++    ++count;
++  }
++  EXPECT_EQ(count, 1);
++
++  // An empty store leaves no file, and removing it twice is fine.
++  ASSERT_TRUE(WriteBookmarkFaviconFile(path, BookmarkFaviconStore()));
++  EXPECT_FALSE(base::PathExists(path));
++  EXPECT_TRUE(WriteBookmarkFaviconFile(path, BookmarkFaviconStore()));
++}
++
++TEST(BookmarkFaviconStoreTest, ReadIgnoresAHugeOrBrokenFile) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath path = GetBookmarkFaviconFilePath(dir.GetPath());
++  ASSERT_TRUE(base::WriteFile(path, "garbage"));
++  EXPECT_TRUE(ReadBookmarkFaviconFile(path).empty());
++  ASSERT_TRUE(base::WriteFile(
++      path, std::string(kMaxBookmarkFaviconFileBytes + 1, 'x')));
++  EXPECT_TRUE(ReadBookmarkFaviconFile(path).empty());
++  EXPECT_TRUE(ReadBookmarkFaviconFile(base::FilePath()).empty());
++  EXPECT_TRUE(
++      ReadBookmarkFaviconFile(dir.GetPath().AppendASCII("none")).empty());
++  EXPECT_FALSE(
++      WriteBookmarkFaviconFile(base::FilePath(), BookmarkFaviconStore()));
++}
++
++// A page address of exactly `length` characters (canonical: letters only).
++std::string PageOfLength(size_t index, size_t length) {
++  std::string url = "https://example.com/" + std::to_string(index) + "-";
++  EXPECT_LE(url.size(), length);
++  url.append(length - url.size(), 'a');
++  return url;
++}
++
++BookmarkFavicon MakeFaviconWithUrls(size_t index,
++                                    size_t page_length,
++                                    size_t icon_length,
++                                    size_t png_extra) {
++  BookmarkFavicon favicon =
++      MakeFavicon(PageOfLength(index, page_length), 16, png_extra);
++  favicon.icon_url = PageOfLength(index, icon_length);
++  return favicon;
++}
++
++TEST(BookmarkFaviconStoreTest, TheAddressesOfTheIconsAreBoundedToo) {
++  BookmarkFaviconStore store;
++  size_t stored = 0;
++  // Pages and icons with the longest addresses allowed: 4096 characters each.
++  for (size_t i = 0; i < 1000; ++i) {
++    const auto result = store.Set(
++        MakeFaviconWithUrls(i, kMaxFaviconUrlLength, kMaxFaviconUrlLength, 20));
++    if (result == BookmarkFaviconStore::SetResult::kFull) {
++      break;
++    }
++    ASSERT_EQ(result, BookmarkFaviconStore::SetResult::kStored);
++    ++stored;
++  }
++  EXPECT_EQ(stored, kMaxTotalFaviconUrlBytes / (2 * kMaxFaviconUrlLength));
++  EXPECT_LE(store.total_url_bytes(), kMaxTotalFaviconUrlBytes);
++  EXPECT_EQ(store.size(), stored);
++
++  // The store is full: removing one makes room for shorter addresses only.
++  const size_t before = store.total_url_bytes();
++  EXPECT_TRUE(store.Remove(PageOfLength(0, kMaxFaviconUrlLength)));
++  EXPECT_EQ(store.total_url_bytes(), before - 2 * kMaxFaviconUrlLength);
++  EXPECT_EQ(store.Set(MakeFavicon("https://example.com/short")),
++            BookmarkFaviconStore::SetResult::kStored);
++  EXPECT_EQ(store.Set(MakeFaviconWithUrls(5000, kMaxFaviconUrlLength,
++                                          kMaxFaviconUrlLength, 20)),
++            BookmarkFaviconStore::SetResult::kFull);
++
++  // PruneTo() gives the bytes back as well.
++  store.PruneTo([](const std::string&) { return false; });
++  EXPECT_EQ(store.total_url_bytes(), 0u);
++  EXPECT_EQ(store.total_png_bytes(), 0u);
++}
++
++TEST(BookmarkFaviconStoreTest, AFullStoreWritesAFileThatIsReadBack) {
++  // As many icons as the limits allow, with the longest addresses and the
++  // biggest PNG files that still let all of them in: the file must stay under
++  // the size that is read, or every icon would be lost at the next start.
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath path = GetBookmarkFaviconFilePath(dir.GetPath());
++
++  // Count limit: 5000 icons, 8 MiB of PNG files, 2 MiB of addresses.
++  const size_t address_length =
++      kMaxTotalFaviconUrlBytes / kMaxBookmarkFavicons / 2;
++  const size_t png_extra = kMaxTotalFaviconPngBytes / kMaxBookmarkFavicons - 40;
++  BookmarkFaviconStore store;
++  for (size_t i = 0; i < kMaxBookmarkFavicons; ++i) {
++    ASSERT_EQ(store.Set(MakeFaviconWithUrls(i, address_length, address_length,
++                                            png_extra)),
++              BookmarkFaviconStore::SetResult::kStored)
++        << i;
++  }
++  ASSERT_EQ(store.size(), kMaxBookmarkFavicons);
++  const std::string contents = SerializeBookmarkFavicons(store);
++  EXPECT_LT(contents.size(), kMaxBookmarkFaviconFileBytes);
++  ASSERT_TRUE(WriteBookmarkFaviconFile(path, store));
++  EXPECT_EQ(ReadBookmarkFaviconFile(path), store);
++
++  // Size limit: icons of the biggest PNG size, as many as fit in 8 MiB.
++  BookmarkFaviconStore big;
++  size_t i = 0;
++  while (
++      big.Set(MakeFaviconWithUrls(i++, 100, 100, kMaxFaviconPngBytes - 40)) ==
++      BookmarkFaviconStore::SetResult::kStored) {
++  }
++  EXPECT_LE(big.total_png_bytes(), kMaxTotalFaviconPngBytes);
++  EXPECT_LT(SerializeBookmarkFavicons(big).size(),
++            kMaxBookmarkFaviconFileBytes);
++  ASSERT_TRUE(WriteBookmarkFaviconFile(path, big));
++  EXPECT_EQ(ReadBookmarkFaviconFile(path), big);
++}
++
++// ---- The keeper ----
++
++bool Bookmarked(const std::set<std::string>& pages, const std::string& page) {
++  return pages.count(page) > 0;
++}
++
++TEST(BookmarkFaviconKeeperTest, RestoresOnceWhenFileAndModelAreThere) {
++  const std::set<std::string> pages = {"https://example.com/a"};
++  auto is_bookmarked = [&](const std::string& p) {
++    return Bookmarked(pages, p);
++  };
++  BookmarkFaviconStore file;
++  file.Set(MakeFavicon("https://example.com/a"));
++
++  // The file first, then the model.
++  BookmarkFaviconKeeper keeper;
++  keeper.OnFileRead(file);
++  EXPECT_FALSE(keeper.BeginRestore(is_bookmarked));
++  EXPECT_FALSE(keeper.restored());
++  keeper.OnModelLoaded();
++  const BookmarkFaviconStore* restore = keeper.BeginRestore(is_bookmarked);
++  ASSERT_TRUE(restore);
++  EXPECT_EQ(restore->size(), 1u);
++  EXPECT_TRUE(keeper.restored());
++  EXPECT_FALSE(keeper.BeginRestore(is_bookmarked));
++
++  // The model first, then the file.
++  BookmarkFaviconKeeper other;
++  other.OnModelLoaded();
++  EXPECT_FALSE(other.BeginRestore(is_bookmarked));
++  other.OnFileRead(file);
++  ASSERT_TRUE(other.BeginRestore(is_bookmarked));
++  EXPECT_EQ(other.store().size(), 1u);
++  // An unchanged file needs no write.
++  EXPECT_FALSE(other.WantsWrite());
++}
++
++TEST(BookmarkFaviconKeeperTest, NothingIsWrittenBeforeTheRestore) {
++  const std::set<std::string> pages = {"https://example.com/a",
++                                       "https://example.com/b"};
++  auto is_bookmarked = [&](const std::string& p) {
++    return Bookmarked(pages, p);
++  };
++  BookmarkFaviconKeeper keeper;
++  keeper.OnModelLoaded();
++  EXPECT_TRUE(keeper.Learn(MakeFavicon("https://example.com/b")));
++  // The file has not been read: writing now would delete its icons.
++  EXPECT_FALSE(keeper.WantsWrite());
++  EXPECT_FALSE(keeper.TakeWrite(is_bookmarked));
++
++  BookmarkFaviconStore file;
++  file.Set(MakeFavicon("https://example.com/a"));
++  keeper.OnFileRead(file);
++  ASSERT_TRUE(keeper.BeginRestore(is_bookmarked));
++  // The icon learned before the restore is written with the file's.
++  EXPECT_TRUE(keeper.WantsWrite());
++  const BookmarkFaviconStore* write = keeper.TakeWrite(is_bookmarked);
++  ASSERT_TRUE(write);
++  EXPECT_EQ(write->size(), 2u);
++  EXPECT_FALSE(keeper.WantsWrite());
++  EXPECT_FALSE(keeper.TakeWrite(is_bookmarked));
++}
++
++TEST(BookmarkFaviconKeeperTest, WhatWasLearnedBeforeTheFileWins) {
++  BookmarkFaviconKeeper keeper;
++  keeper.OnModelLoaded();
++  keeper.Learn(MakeFavicon("https://example.com/a", 32));
++  BookmarkFaviconStore file;
++  file.Set(MakeFavicon("https://example.com/a", 16));
++  file.Set(MakeFavicon("https://example.com/b", 16));
++  keeper.OnFileRead(file);
++  ASSERT_TRUE(keeper.store().Find("https://example.com/a"));
++  EXPECT_EQ(keeper.store().Find("https://example.com/a")->width, 32);
++  EXPECT_TRUE(keeper.store().Find("https://example.com/b"));
++}
++
++TEST(BookmarkFaviconKeeperTest, TheRestoreDropsIconsOfPagesThatAreGone) {
++  const std::set<std::string> pages = {"https://example.com/a"};
++  auto is_bookmarked = [&](const std::string& p) {
++    return Bookmarked(pages, p);
++  };
++  BookmarkFaviconStore file;
++  file.Set(MakeFavicon("https://example.com/a"));
++  file.Set(MakeFavicon("https://example.com/gone"));
++  BookmarkFaviconKeeper keeper;
++  keeper.OnFileRead(file);
++  keeper.OnModelLoaded();
++  const BookmarkFaviconStore* restore = keeper.BeginRestore(is_bookmarked);
++  ASSERT_TRUE(restore);
++  // Only the bookmarked page's icon is given to the favicon service.
++  EXPECT_EQ(restore->size(), 1u);
++  EXPECT_TRUE(restore->Find("https://example.com/a"));
++  // The file still has the other one: it has to be written.
++  EXPECT_TRUE(keeper.WantsWrite());
++  const BookmarkFaviconStore* write = keeper.TakeWrite(is_bookmarked);
++  ASSERT_TRUE(write);
++  EXPECT_EQ(write->size(), 1u);
++}
++
++TEST(BookmarkFaviconKeeperTest, NothingIsPrunedBeforeTheModelHasLoaded) {
++  BookmarkFaviconKeeper keeper;
++  keeper.Learn(MakeFavicon("https://example.com/a"));
++  // Nothing is bookmarked yet, as far as the model says.
++  EXPECT_FALSE(keeper.Prune([](const std::string&) { return false; }));
++  EXPECT_EQ(keeper.store().size(), 1u);
++  keeper.OnModelLoaded();
++  EXPECT_TRUE(keeper.Prune([](const std::string&) { return false; }));
++  EXPECT_TRUE(keeper.store().empty());
++}
++
++TEST(BookmarkFaviconKeeperTest, TakeWritePrunesAndWritesOnce) {
++  std::set<std::string> pages = {"https://example.com/a",
++                                 "https://example.com/b"};
++  auto is_bookmarked = [&](const std::string& p) {
++    return Bookmarked(pages, p);
++  };
++  BookmarkFaviconKeeper keeper;
++  keeper.OnModelLoaded();
++  keeper.OnFileRead(BookmarkFaviconStore());
++  ASSERT_TRUE(keeper.BeginRestore(is_bookmarked));
++  EXPECT_FALSE(keeper.WantsWrite());
++
++  EXPECT_TRUE(keeper.Learn(MakeFavicon("https://example.com/a")));
++  EXPECT_TRUE(keeper.Learn(MakeFavicon("https://example.com/b")));
++  // The same icon again is no change.
++  EXPECT_FALSE(keeper.Learn(MakeFavicon("https://example.com/b")));
++  // Not storable: no change.
++  BookmarkFavicon bad = MakeFavicon("https://example.com/c");
++  bad.png = "not a png";
++  EXPECT_FALSE(keeper.Learn(bad));
++
++  // One bookmark goes before the write: its icon is not written.
++  pages.erase("https://example.com/b");
++  const BookmarkFaviconStore* write = keeper.TakeWrite(is_bookmarked);
++  ASSERT_TRUE(write);
++  EXPECT_EQ(write->size(), 1u);
++  EXPECT_TRUE(write->Find("https://example.com/a"));
++  EXPECT_FALSE(keeper.TakeWrite(is_bookmarked));
++
++  // Removing the last bookmark empties the store, and that is written.
++  pages.clear();
++  EXPECT_TRUE(keeper.Prune(is_bookmarked));
++  EXPECT_TRUE(keeper.WantsWrite());
++  write = keeper.TakeWrite(is_bookmarked);
++  ASSERT_TRUE(write);
++  EXPECT_TRUE(write->empty());
++}
++
++}  // namespace
++}  // namespace davidium
 diff --git a/chrome/browser/davidium/davidium.cc b/chrome/browser/davidium/davidium.cc
 --- a/chrome/browser/davidium/davidium.cc
 +++ b/chrome/browser/davidium/davidium.cc
@@ -616,13 +2902,14 @@ diff --git a/chrome/browser/davidium/persistent_settings.cc b/chrome/browser/dav
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings.cc
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,410 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/davidium/persistent_settings.h"
 +
++#include <climits>
 +#include <cmath>
 +#include <optional>
 +#include <string>
@@ -658,6 +2945,9 @@ new file mode 100644
 +constexpr size_t kMaxPathBytes = 4096;
 +constexpr size_t kMaxUrlBytes = 2048;
 +constexpr size_t kMaxStartupUrls = 100;
++constexpr size_t kMaxPinnedEntries = 100;
++constexpr size_t kMaxActionNameBytes = 64;
++constexpr size_t kExtensionIdLength = 32;
 +
 +// The preferences behind chrome://settings that hold no record of a site and
 +// that davidium does not set for privacy. Sorted by name (a test checks it).
@@ -668,8 +2958,11 @@ new file mode 100644
 +// chrome/common/pref_names.h and the components that register them; one that
 +// does not exist on a platform is skipped there (FindPreference()).
 +constexpr PersistedSetting kSettings[] = {
++    // Tabs: new saved tab groups are pinned (the choice on the tab group menu).
++    {"auto_pin_new_tab_groups", SettingKind::kBool, 0, 0},
 +    // Appearance: the bookmarks bar.
 +    {"bookmark_bar.show_on_all_tabs", SettingKind::kBool, 0, 0},
++    {"bookmark_bar.show_tab_groups", SettingKind::kBool, 0, 0},
 +    // bookmarks::BookmarkBarVisibilityState: kAlwaysShow, kOnlyShowOnNtp,
 +    // kAlwaysHide.
 +    {"bookmark_bar.visibility_state", SettingKind::kInt, 0, 2},
@@ -678,7 +2971,34 @@ new file mode 100644
 +    {"browser.custom_chrome_frame", SettingKind::kBool, 0, 0},
 +    // Languages: spell checking on or off (the dictionary is always en-US).
 +    {"browser.enable_spellchecking", SettingKind::kBool, 0, 0},
++    {"browser.pin_split_tab_button", SettingKind::kBool, 0, 0},
++    {"browser.show_forward_button", SettingKind::kBool, 0, 0},
 +    {"browser.show_home_button", SettingKind::kBool, 0, 0},
++    {"browser.split_view_drag_and_drop_enabled", SettingKind::kBool, 0, 0},
++    // Appearance: the mode (ThemeService::BrowserColorScheme: system, light,
++    // dark), the colour of the browser and its variant (ui::mojom::
++    // BrowserColorVariant: system, tonal spot, neutral, vibrant, expressive),
++    // grey instead of a colour, and following the system's colours. They
++    // colour the browser's own windows. What a page can read does not follow
++    // them: davidium gives pages the light colour scheme whatever the browser
++    // is (fingerprinting-renderer-2.patch, as Tor Browser's
++    // RFPTarget::CSSPrefersColorScheme), and the colours of form controls and
++    // the CSS system colours are fixed values. Not everything that web
++    // content shows is fixed: the renderer's colour map
++    // (WebContentsImpl::GetColorProviderColorMaps()) is built from the
++    // window's colour provider, so the tint of menus (select popups) and of
++    // overlay scrollbars follows the browser colour. Those are painted pixels
++    // that no script can read (no web API returns them), which is why this
++    // is safe. The colour itself is any SkColor, so any 32-bit integer (0
++    // means "not set"). Not kept: the theme from the Web Store
++    // (extensions.theme.id, an extension that is not kept) and
++    // extensions.theme.system_theme (GTK or Classic), which changes the
++    // native theme that serves web content on Linux.
++    {"browser.theme.color_scheme2", SettingKind::kInt, 0, 2},
++    {"browser.theme.color_variant2", SettingKind::kInt, 0, 4},
++    {"browser.theme.follows_system_colors", SettingKind::kBool, 0, 0},
++    {"browser.theme.is_grayscale2", SettingKind::kBool, 0, 0},
++    {"browser.theme.user_color2", SettingKind::kInt, INT_MIN, INT_MAX},
 +    // Downloads. davidium asks where to save by default
 +    // (download.prompt_for_download is true); Tor Browser's
 +    // browser.download.useDownloadDir is false and its folder choice stays.
@@ -686,13 +3006,28 @@ new file mode 100644
 +    {"download.prompt_for_download", SettingKind::kBool, 0, 0},
 +    {"download_bubble.partial_view_enabled", SettingKind::kBool, 0, 0},
 +    {"everything_menu.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
++    // The extensions that the user pinned to the toolbar (the ids only; the
++    // extensions are not kept, the bundled ones are installed at every start
++    // under the same id). Tor Browser keeps the toolbar layout in prefs.js
++    // (browser.uiCustomization.state).
++    {"extensions.pinned_extensions", SettingKind::kExtensionIdList, 0, 0},
 +    // On startup and the home page (Tor Browser: browser.startup.homepage and
 +    // the "Home" settings). The home page is the address the user typed, not a
 +    // visit.
 +    {"homepage", SettingKind::kUrl, 0, 0},
 +    {"homepage_is_newtabpage", SettingKind::kBool, 0, 0},
++    // The address bar: "Always show full URLs" (the full address with its
++    // scheme and "www." instead of the elided form; davidium's default is on,
++    // as ungoogled-chromium's, and a choice of the user is kept either way) and
++    // whether a keyword and a space start a search of that engine.
++    {"omnibox.keyword_space_triggering_enabled", SettingKind::kBool, 0, 0},
++    {"omnibox.prevent_url_elisions", SettingKind::kBool, 0, 0},
 +    // Page zoom: the default for every site. Never the per-site levels.
 +    {"partition.default_zoom_level", SettingKind::kDefaultZoom, 0, 0},
++    // "Download PDFs instead of opening them in the browser". The name says
++    // "externally"; it only makes the browser save the file (where the
++    // download settings say, asking first by default). Nothing opens it.
++    {"plugins.always_open_pdf_externally", SettingKind::kBool, 0, 0},
 +    // SessionStartupPref: 5 opens the new tab page (davidium's home page), 4
 +    // opens the pages of session.startup_urls. 1 ("continue where you left
 +    // off") and 6 are not kept: the session is deleted with the profile, and
@@ -708,6 +3043,8 @@ new file mode 100644
 +    {"side_panel.is_right_aligned", SettingKind::kBool, 0, 0},
 +    {"tab_scroll_buttons.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
 +    {"tab_search.pinned_to_tabstrip", SettingKind::kBool, 0, 0},
++    // The toolbar buttons that the user pinned (names of Chromium's actions).
++    {"toolbar.pinned_actions", SettingKind::kActionNameList, 0, 0},
 +    {"vertical_tabs.enabled", SettingKind::kBool, 0, 0},
 +    {"vertical_tabs.expand_on_hover", SettingKind::kBool, 0, 0},
 +    // Appearance: fonts and sizes. Only the families and sizes that the Fonts
@@ -732,6 +3069,44 @@ new file mode 100644
 +    }
 +  }
 +  return false;
++}
++
++// The name of a Chromium action id ("kActionHome"): letters, digits, "_".
++bool IsActionName(const std::string& text) {
++  if (text.empty() || text.size() > kMaxActionNameBytes) {
++    return false;
++  }
++  for (char c : text) {
++    if (!base::IsAsciiAlphaNumeric(c) && c != '_') {
++      return false;
++    }
++  }
++  return true;
++}
++
++// An extension id: 32 characters from "a" to "p".
++bool IsExtensionId(const std::string& text) {
++  if (text.size() != kExtensionIdLength) {
++    return false;
++  }
++  for (char c : text) {
++    if (c < 'a' || c > 'p') {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool IsAcceptableList(const base::Value& value, bool (*is_entry)(const std::string&)) {
++  if (!value.is_list() || value.GetList().size() > kMaxPinnedEntries) {
++    return false;
++  }
++  for (const base::Value& entry : value.GetList()) {
++    if (!entry.is_string() || !is_entry(entry.GetString())) {
++      return false;
++    }
++  }
++  return true;
 +}
 +
 +bool IsAcceptableUrl(const std::string& text) {
@@ -839,6 +3214,16 @@ new file mode 100644
 +    }
 +    case SettingKind::kDefaultZoom:
 +      return SanitizeDefaultZoom(value);
++    case SettingKind::kActionNameList:
++      if (IsAcceptableList(value, &IsActionName)) {
++        return value.Clone();
++      }
++      return std::nullopt;
++    case SettingKind::kExtensionIdList:
++      if (IsAcceptableList(value, &IsExtensionId)) {
++        return value.Clone();
++      }
++      return std::nullopt;
 +  }
 +  return std::nullopt;
 +}
@@ -932,7 +3317,7 @@ diff --git a/chrome/browser/davidium/persistent_settings.h b/chrome/browser/davi
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,142 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1007,6 +3392,13 @@ new file mode 100644
 +  // {"x": level}: the default zoom level of the default storage partition,
 +  // nothing else (a host key would be per-site data).
 +  kDefaultZoom,
++  // A list of at most 100 toolbar action names (toolbar.pinned_actions: the
++  // names of Chromium's action ids, such as "kActionHome"): 1 to 64 characters
++  // of A-Z, a-z, 0-9 and "_".
++  kActionNameList,
++  // A list of at most 100 extension ids (extensions.pinned_extensions): 32
++  // characters from "a" to "p".
++  kExtensionIdList,
 +};
 +
 +struct PersistedSetting {
@@ -1072,7 +3464,7 @@ diff --git a/chrome/browser/davidium/persistent_settings_unittest.cc b/chrome/br
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/persistent_settings_unittest.cc
-@@ -0,0 +1,586 @@
+@@ -0,0 +1,700 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1080,6 +3472,7 @@ new file mode 100644
 +#include "chrome/browser/davidium/persistent_settings.h"
 +
 +#include <algorithm>
++#include <climits>
 +#include <memory>
 +#include <optional>
 +#include <string>
@@ -1132,6 +3525,8 @@ new file mode 100644
 +        registry->RegisterStringPref(setting.name, std::string());
 +        break;
 +      case SettingKind::kUrlList:
++      case SettingKind::kActionNameList:
++      case SettingKind::kExtensionIdList:
 +        registry->RegisterListPref(setting.name);
 +        break;
 +      case SettingKind::kDefaultZoom:
@@ -1245,6 +3640,29 @@ new file mode 100644
 +      "davidium.history_recording_disabled",
 +      "download.directory_upgrade",
 +      "profile.exit_type",
++      // Left out on purpose (docs/design.md, "Kept across restarts"): the
++      // Linux system theme (it changes the native theme that serves web
++      // content), a theme from the Web Store (an extension, which is not
++      // kept), what opens downloaded files by itself (an external program can
++      // reach the network outside Tor), the caption styles (they reach the
++      // renderer's web preferences, which davidium's fingerprinting rules do
++      // not cover), page colours (they change what pages see), and the options
++      // that send data to a service.
++      "extensions.theme.system_theme",
++      "extensions.theme.id",
++      "download.extensions_to_open",
++      "download.open_pdf_in_system_reader",
++      "accessibility.captions.text_size",
++      "accessibility.captions.text_font",
++      "accessibility.captions.text_color",
++      "accessibility.captions.text_opacity",
++      "accessibility.captions.background_color",
++      "accessibility.captions.text_shadow",
++      "accessibility.captions.background_opacity",
++      "settings.a11y.requested_page_colors",
++      "settings.a11y.enable_accessibility_image_labels",
++      "accessibility.captions.live_caption_enabled",
++      "intl.charset_default",
 +  };
 +  for (std::string_view name : never) {
 +    EXPECT_EQ(nullptr, FindPersistedSetting(name)) << name;
@@ -1267,6 +3685,21 @@ new file mode 100644
 +        "webkit.webprefs.default_font_size", "webkit.webprefs.fonts.standard.Zyyy",
 +        "bookmark_bar.show_on_all_tabs", "browser.show_home_button",
 +        "session.restore_on_startup", "session.startup_urls"}) {
++    EXPECT_TRUE(FindPersistedSetting(name)) << name;
++  }
++}
++
++TEST(PersistedSettingsListTest, KeepsTheAppearanceAndToolbarChoices) {
++  for (const char* name :
++       {"browser.theme.color_scheme2", "browser.theme.user_color2",
++        "browser.theme.color_variant2", "browser.theme.is_grayscale2",
++        "browser.theme.follows_system_colors", "omnibox.prevent_url_elisions",
++        "omnibox.keyword_space_triggering_enabled",
++        "plugins.always_open_pdf_externally", "browser.show_forward_button",
++        "toolbar.pinned_actions", "extensions.pinned_extensions",
++        "bookmark_bar.show_tab_groups", "auto_pin_new_tab_groups",
++        "browser.pin_split_tab_button",
++        "browser.split_view_drag_and_drop_enabled"}) {
 +    EXPECT_TRUE(FindPersistedSetting(name)) << name;
 +  }
 +}
@@ -1384,6 +3817,79 @@ new file mode 100644
 +  mixed.Append(1);
 +  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::move(mixed))));
 +  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("https://a.example/")));
++}
++
++TEST(PersistedSettingsValueTest, ThemeChoices) {
++  const PersistedSetting& scheme = *FindPersistedSetting("browser.theme.color_scheme2");
++  EXPECT_TRUE(IsAcceptableSettingValue(scheme, base::Value(0)));
++  EXPECT_TRUE(IsAcceptableSettingValue(scheme, base::Value(2)));
++  EXPECT_FALSE(IsAcceptableSettingValue(scheme, base::Value(3)));
++  EXPECT_FALSE(IsAcceptableSettingValue(scheme, base::Value(-1)));
++  const PersistedSetting& variant = *FindPersistedSetting("browser.theme.color_variant2");
++  EXPECT_TRUE(IsAcceptableSettingValue(variant, base::Value(4)));
++  EXPECT_FALSE(IsAcceptableSettingValue(variant, base::Value(5)));
++  // The colour is an SkColor: ARGB, so a negative integer is a valid colour.
++  const PersistedSetting& color = *FindPersistedSetting("browser.theme.user_color2");
++  EXPECT_TRUE(IsAcceptableSettingValue(color, base::Value(0)));
++  EXPECT_TRUE(IsAcceptableSettingValue(color, base::Value(-16711936)));
++  EXPECT_TRUE(IsAcceptableSettingValue(color, base::Value(INT_MAX)));
++  EXPECT_TRUE(IsAcceptableSettingValue(color, base::Value(INT_MIN)));
++  EXPECT_FALSE(IsAcceptableSettingValue(color, base::Value(1.5)));
++  EXPECT_FALSE(IsAcceptableSettingValue(color, base::Value("red")));
++}
++
++TEST(PersistedSettingsValueTest, PinnedActionNames) {
++  const PersistedSetting& s = *FindPersistedSetting("toolbar.pinned_actions");
++  EXPECT_EQ(SettingKind::kActionNameList, s.kind);
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(base::ListValue())));
++  EXPECT_TRUE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({"kActionHome", "kActionShowChromeLabs"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(UrlList({""}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(UrlList({"https://a.example/"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(UrlList({"a b"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({"kAction\n"}))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(65, 'a')))));
++  EXPECT_TRUE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(64, 'a')))));
++  base::ListValue many;
++  for (int i = 0; i < 101; ++i) {
++    many.Append("kActionHome");
++  }
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::move(many))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value("kActionHome")));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(1))));
++}
++
++TEST(PersistedSettingsValueTest, PinnedExtensionIds) {
++  const PersistedSetting& s = *FindPersistedSetting("extensions.pinned_extensions");
++  EXPECT_EQ(SettingKind::kExtensionIdList, s.kind);
++  const std::string id(32, 'a');
++  EXPECT_TRUE(IsAcceptableSettingValue(s, base::Value(base::ListValue())));
++  EXPECT_TRUE(IsAcceptableSettingValue(
++      s, base::Value(UrlList({id.c_str(), "abcdefghijklmnopabcdefghijklmnop"}))));
++  // 31 and 33 characters, a letter after "p", an upper-case letter, a digit,
++  // a URL.
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(31, 'a')))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(33, 'a')))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(32, 'q')))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(32, 'A')))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append(std::string(32, '1')))));
++  EXPECT_FALSE(IsAcceptableSettingValue(
++      s, base::Value(base::ListValue().Append("https://a.example/"))));
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(id)));
++  base::ListValue many;
++  for (int i = 0; i < 101; ++i) {
++    many.Append(id);
++  }
++  EXPECT_FALSE(IsAcceptableSettingValue(s, base::Value(std::move(many))));
 +}
 +
 +TEST(PersistedSettingsValueTest, DefaultZoomKeepsOnlyTheDefaultPartition) {
@@ -1659,6 +4165,26 @@ new file mode 100644
 +}  // namespace
 +
 +}  // namespace davidium
+diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -50,6 +50,7 @@
+ #include "chrome/browser/bitmap_fetcher/bitmap_fetcher_service_factory.h"
+ #include "chrome/browser/bluetooth/bluetooth_chooser_context_factory.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/bookmarks/davidium_bookmark_favicon_service_factory.h"
+ #include "chrome/browser/breadcrumbs/breadcrumb_manager_keyed_service_factory.h"
+ #include "chrome/browser/browser_actuator/browser_actuator_service_factory.h"
+ #include "chrome/browser/browser_actuator/transport/transport_service_factory.h"
+@@ -834,6 +835,8 @@ void ChromeBrowserMainExtraPartsProfiles::
+   BookmarkMergedSurfaceServiceFactory::GetInstance();
+ #endif
+   BookmarkModelFactory::GetInstance();
++  // davidium: keeps the favicons of bookmarked pages across the reset on exit.
++  DavidiumBookmarkFaviconServiceFactory::GetInstance();
+   BookmarkUndoServiceFactory::GetInstance();
+   if (breadcrumbs::IsEnabled(
+           g_browser_process ? g_browser_process->local_state() : nullptr)) {
 diff --git a/chrome/browser/profiles/profile_impl.cc b/chrome/browser/profiles/profile_impl.cc
 --- a/chrome/browser/profiles/profile_impl.cc
 +++ b/chrome/browser/profiles/profile_impl.cc

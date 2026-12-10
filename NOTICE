@@ -971,8 +971,11 @@ bundled components is added by patches/davidium/credits.patch
        source): the name, the search address and its parameter, the order,
        the default ("ddg") and the identifiers ("ddg", "ddg-noai",
        "ddg-onion", "startpage", "startpage-onion", "wikipedia", used in the
-       header and in the Local State preference). The first alias of each
-       engine is its keyword. These names, addresses and onion addresses are
+       header and in the Local State preference). The keyword of each engine
+       is "@" and its first alias, as toolkit/components/search/
+       ConfigSearchEngine.sys.mjs makes keywords of the aliases (the "@"
+       prefix and the use of the first alias are conventions of that file;
+       no code is copied). These names, addresses and onion addresses are
        facts and values of that file, and stay under MPL-2.0
        (LICENSES/MPL-2.0.txt) with their source at the branch above; the
        rest of the files (the list code, the keyed service, the rules of
@@ -992,6 +995,21 @@ bundled components is added by patches/davidium/credits.patch
        docs/design.md, "Search engines"). Chromium's entries for these
        engines in the same JSON file (BSD-3-Clause, The Chromium Authors)
        are not changed.
+    u. What is kept across a restart (chrome/browser/davidium/
+       bookmark_favicon_store.{h,cc}, persistent_settings.cc, persistent_data.
+       {h,cc}, chrome/browser/bookmarks/davidium_bookmark_favicon_service.
+       {h,cc}). davidium's own code. Followed from Tor Browser 16.0 (tag
+       tor-browser-153.9.0esr-16.0-1; MPL-2.0; read, not copied) is the
+       rule of toolkit/components/places/FaviconHelpers.cpp that, with
+       history disabled or in a private load, the icon of a page is stored
+       only if the page is bookmarked, the value of browser.urlbar.trimURLs
+       and browser.download.always_ask_before_handling_new_types of
+       browser/app/profile/001-base-profile.js, the pref
+       layout.css.prefers-color-scheme.content-override of
+       browser/components/preferences/config/appearance.mjs, and the fact
+       that prefs.js of the profile survives. The names of the Chromium
+       preferences on the allowlist are Chromium's (BSD-3-Clause).
+
    Everything else cited here is behaviour and values (constants, default
    preference values, the names of preferences, the ".onion" suffix test,
    the rules for when a value is hidden or replaced) that davidium wrote

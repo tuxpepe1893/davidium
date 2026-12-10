@@ -1,0 +1,196 @@
+# Give the standalone resolver that NetworkContext::CreateHostResolver() builds for DNS config overrides (the error-page DNS probe) the host-mapping rules of its context, so --host-resolver-rules (MAP * ~NOTFOUND in Tor mode, the DAVIDIUM_ALLOW_HOSTS allowlist in direct mode) also applies to it.
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -2816,7 +2816,10 @@ void NetworkContext::CreateHostResolver(
+     private_internal_resolver =
+         network_service_->host_resolver_factory()->CreateStandaloneResolver(
+             url_request_context_->net_log(), std::move(options),
+-            /* host_mapping_rules */ "", /* enable_caching */ false,
++            // davidium: the rules of this context's own resolver. Upstream
++            // passes none, which lets this resolver look names up for real
++            // whatever --host-resolver-rules says.
++            host_mapping_rules_, /* enable_caching */ false,
+             /* enable_stale */ false);
+     private_internal_resolver->SetRequestContext(url_request_context_);
+     internal_resolver = private_internal_resolver.get();
+@@ -3771,8 +3774,9 @@ URLRequestContextOwner NetworkContext::MakeURLRequestContext(
+       }));
+ 
+   if (command_line->HasSwitch(switches::kHostResolverRules)) {
+-    builder.set_host_mapping_rules(
+-        command_line->GetSwitchValueASCII(switches::kHostResolverRules));
++    host_mapping_rules_ =
++        command_line->GetSwitchValueASCII(switches::kHostResolverRules);
++    builder.set_host_mapping_rules(host_mapping_rules_);
+   } else if (command_line->HasSwitch(switches::kHostRules)) {
+     LOG(WARNING)
+         << "The --" << switches::kHostRules
+@@ -3786,8 +3790,9 @@ URLRequestContextOwner NetworkContext::MakeURLRequestContext(
+         << " previously did not give one, you need to ensure the server has a "
+            "valid certificate for the mapped hostname, not the destination "
+            "hostname.";
+-    builder.set_host_mapping_rules(
+-        command_line->GetSwitchValueASCII(switches::kHostRules));
++    host_mapping_rules_ =
++        command_line->GetSwitchValueASCII(switches::kHostRules);
++    builder.set_host_mapping_rules(host_mapping_rules_);
+   } else if (base::FeatureList::IsEnabled(
+                  features::kDnsHostMappingExperiment)) {
+     std::optional<std::string> validated_rules =
+@@ -3802,7 +3807,8 @@ URLRequestContextOwner NetworkContext::MakeURLRequestContext(
+       // which inspect the unmapped URL host). Experiments comparing HostCache
+       // or recursive cache behavior should also map the control arm to a
+       // dedicated control subdomain.
+-      builder.set_host_mapping_rules(*validated_rules);
++      host_mapping_rules_ = *validated_rules;
++      builder.set_host_mapping_rules(host_mapping_rules_);
+     }
+     base::UmaHistogramBoolean("Net.DNS.HostMappingExperiment.RulesApplied",
+                               rules_applied);
+diff --git a/services/network/network_context.h b/services/network/network_context.h
+--- a/services/network/network_context.h
++++ b/services/network/network_context.h
+@@ -1218,6 +1218,15 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
+ 
+   // Created on-demand. Null if unused.
+   std::unique_ptr<HostResolver> internal_host_resolver_;
++
++  // davidium: the host mapping rules that MakeURLRequestContext() gave to this
++  // context's own resolver (from --host-resolver-rules, or --host-rules, or the
++  // DNS host mapping experiment). CreateHostResolver() passes them to the
++  // separate resolver it makes for DNS config overrides, so that resolver maps
++  // the same names. davidium sets "MAP * ~NOTFOUND" (Tor mode) or an allowlist
++  // (direct mode with DAVIDIUM_ALLOW_HOSTS) in --host-resolver-rules; without
++  // this, that resolver would look names up for real, outside Tor.
++  std::string host_mapping_rules_;
+   std::set<std::unique_ptr<HostResolver>, base::UniquePtrComparator>
+       host_resolvers_;
+   std::unique_ptr<net::HostResolver::ProbeRequest> doh_probes_request_;
+diff --git a/services/network/network_context_unittest.cc b/services/network/network_context_unittest.cc
+--- a/services/network/network_context_unittest.cc
++++ b/services/network/network_context_unittest.cc
+@@ -7622,6 +7622,123 @@ TEST_F(NetworkContextCreateHostResolverTest, WithConfigOverrides) {
+   EXPECT_THAT(response_client.result_addresses().endpoints(),
+               ElementsAre(CreateExpectedEndPoint(kResult, 80)));
+ }
++
++// davidium: records the host mapping rules that the NetworkContext passes when
++// it makes its own resolver and the separate one for DNS config overrides, and
++// makes the real resolvers.
++class RecordingHostMappingRulesFactory final
++    : public net::HostResolver::Factory {
++ public:
++  std::unique_ptr<net::HostResolver> CreateResolver(
++      net::HostResolverManager* manager,
++      std::string_view host_mapping_rules,
++      bool enable_caching,
++      bool enable_stale) override {
++    context_rules_.emplace_back(host_mapping_rules);
++    return net::HostResolver::Factory::CreateResolver(
++        manager, host_mapping_rules, enable_caching, enable_stale);
++  }
++
++  std::unique_ptr<net::HostResolver> CreateStandaloneResolver(
++      net::NetLog* net_log,
++      const net::HostResolver::ManagerOptions& options,
++      std::string_view host_mapping_rules,
++      bool enable_caching,
++      bool enable_stale) override {
++    standalone_rules_.emplace_back(host_mapping_rules);
++    return net::HostResolver::Factory::CreateStandaloneResolver(
++        net_log, options, host_mapping_rules, enable_caching, enable_stale);
++  }
++
++  const std::vector<std::string>& context_rules() const {
++    return context_rules_;
++  }
++  const std::vector<std::string>& standalone_rules() const {
++    return standalone_rules_;
++  }
++
++ private:
++  std::vector<std::string> context_rules_;
++  std::vector<std::string> standalone_rules_;
++};
++
++// davidium: the resolver that CreateHostResolver() makes for DNS config
++// overrides maps the same names as the context's own resolver. davidium's
++// --host-resolver-rules ("MAP * ~NOTFOUND" in Tor mode) is what keeps a lookup
++// from reaching a name server outside Tor; upstream passed no rules to this
++// resolver, so it ignored them.
++TEST_F(NetworkContextCreateHostResolverTest,
++       WithConfigOverridesUsesHostMappingRules) {
++  const std::string kRules =
++      "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost";
++  base::test::ScopedCommandLine scoped_command_line;
++  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
++      switches::kHostResolverRules, kRules);
++
++  auto owned_factory = std::make_unique<RecordingHostMappingRulesFactory>();
++  RecordingHostMappingRulesFactory* factory = owned_factory.get();
++  network_service_->set_host_resolver_factory_for_testing(
++      std::move(owned_factory));
++
++  std::unique_ptr<NetworkContext> network_context =
++      CreateContextWithParams(CreateNetworkContextParamsForTesting());
++  ASSERT_THAT(factory->context_rules(), ElementsAre(kRules));
++  ASSERT_THAT(factory->standalone_rules(), testing::IsEmpty());
++
++  net::DnsConfigOverrides overrides;
++  overrides.nameservers = std::vector<net::IPEndPoint>{
++      CreateExpectedEndPoint("100.100.100.100", 22)};
++  mojo::Remote<mojom::HostResolver> resolver;
++  network_context->CreateHostResolver(overrides,
++                                      resolver.BindNewPipeAndPassReceiver());
++
++  // The same rules. (If they were missing, the lookup below would be sent to
++  // the name server of `overrides`, so the test stops here.)
++  ASSERT_THAT(factory->standalone_rules(), ElementsAre(kRules));
++
++  base::RunLoop run_loop;
++  mojom::ResolveHostParametersPtr optional_parameters =
++      mojom::ResolveHostParameters::New();
++  optional_parameters->source = net::HostResolverSource::DNS;
++  mojo::PendingRemote<mojom::ResolveHostClient> pending_response_client;
++  TestResolveHostClient response_client(&pending_response_client, &run_loop);
++  resolver->ResolveHost(network::mojom::HostResolverHost::NewHostPortPair(
++                            net::HostPortPair("example.test", 80)),
++                        net::NetworkAnonymizationKey(),
++                        std::move(optional_parameters),
++                        std::move(pending_response_client));
++  run_loop.Run();
++
++  EXPECT_EQ(net::ERR_NAME_NOT_RESOLVED,
++            response_client.top_level_result_error());
++  EXPECT_TRUE(response_client.result_addresses().empty());
++}
++
++// davidium: with no rules, as in upstream, the resolver gets none.
++TEST_F(NetworkContextCreateHostResolverTest,
++       WithConfigOverridesWithoutHostMappingRules) {
++  base::test::ScopedCommandLine scoped_command_line;
++  ASSERT_FALSE(scoped_command_line.GetProcessCommandLine()->HasSwitch(
++      switches::kHostResolverRules));
++
++  auto owned_factory = std::make_unique<RecordingHostMappingRulesFactory>();
++  RecordingHostMappingRulesFactory* factory = owned_factory.get();
++  network_service_->set_host_resolver_factory_for_testing(
++      std::move(owned_factory));
++
++  std::unique_ptr<NetworkContext> network_context =
++      CreateContextWithParams(CreateNetworkContextParamsForTesting());
++
++  net::DnsConfigOverrides overrides;
++  overrides.nameservers = std::vector<net::IPEndPoint>{
++      CreateExpectedEndPoint("100.100.100.100", 22)};
++  mojo::Remote<mojom::HostResolver> resolver;
++  network_context->CreateHostResolver(overrides,
++                                      resolver.BindNewPipeAndPassReceiver());
++
++  EXPECT_THAT(factory->context_rules(), ElementsAre(std::string()));
++  EXPECT_THAT(factory->standalone_rules(), ElementsAre(std::string()));
++}
+ #endif  // BUILDFLAG(IS_IOS)
+ 
+ using NetworkContextActivateDohProbesTest = NetworkContextTest;
