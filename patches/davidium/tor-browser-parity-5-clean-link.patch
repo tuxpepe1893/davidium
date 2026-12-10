@@ -665,7 +665,7 @@ diff --git a/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h b/chro
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/clean_link/strip_on_share_list_mpl.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +// This Source Code Form is subject to the terms of the Mozilla Public
 +// License, v. 2.0. If a copy of the MPL was not distributed with this
 +// file, You can obtain one at http://mozilla.org/MPL/2.0/.
@@ -696,9 +696,10 @@ new file mode 100644
 +// is licensed MPL-2.0. This is the only strip-on-share list davidium uses: Tor
 +// Browser also merges the LGPL-licensed LGPL/StripOnShareLGPL.json, which adds
 +// 17 global parameters (at_campaign, at_link, utm_campaign_id, utm_email and
-+// the like) and rules for 33 more sites (Google, Bing, YouTube, Reddit, eBay,
-+// GitHub, LinkedIn, news sites and others). It is left out until its license is
-+// settled, so "Copy Clean Link" removes less than in Tor Browser.
++// the like) and rules for 33 sites, 30 of them not in the MPL-2.0 list (Google,
++// Bing, YouTube, Reddit, eBay, GitHub, LinkedIn, news sites and others). It is
++// left out until its license is settled, so "Copy Clean Link" removes less than
++// in Tor Browser.
 +base::span<const StripOnShareRule> GetMplStripOnShareRules();
 +
 +}  // namespace davidium::clean_link
