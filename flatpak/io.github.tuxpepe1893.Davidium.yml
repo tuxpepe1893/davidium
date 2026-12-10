@@ -330,11 +330,11 @@ modules:
       - install -Dm644 README_en_US.txt /app/share/licenses/io.github.tuxpepe1893.Davidium/hunspell-en_US-README.txt
     sources:
       - type: file
-        url: https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/+/eb106bd524eea61487644fffeec0d229fa41791a/en-US-10-2.bdic?format=TEXT
+        url: https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/+/00f6e69c905b30fdf701cdcef6a517582d7e0028/en-US-10-2.bdic?format=TEXT
         sha256: f1d16f30dd652177bb9efc7da37d7f67247b44d50562e7d9acd3e6f1e6df5ef2
         dest-filename: en-US-10-2.bdic.base64
       - type: file
-        url: https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/+/eb106bd524eea61487644fffeec0d229fa41791a/README_en_US.txt?format=TEXT
+        url: https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/+/00f6e69c905b30fdf701cdcef6a517582d7e0028/README_en_US.txt?format=TEXT
         sha256: 57cce2b89ea27660f8caeb62bb771e6df63eb5e8269d266edc02b4acf924e732
         dest-filename: README_en_US.txt.base64
 

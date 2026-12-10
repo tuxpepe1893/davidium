@@ -18,9 +18,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from _common import ENCODING, USE_REGISTRY, ExtractorEnum, PlatformEnum, \
-    get_logger, get_chromium_version, get_running_platform, add_common_params
-from _extraction import extract_tar_file, extract_with_7z, extract_with_winrar
+from _common import ENCODING, ExtractorEnum, get_logger, get_chromium_version, add_common_params
+from _extraction import extract_tar_file
 
 sys.path.insert(0, str(Path(__file__).parent / 'third_party'))
 import schema #pylint: disable=wrong-import-position, wrong-import-order
@@ -66,8 +65,7 @@ class DownloadInfo: #pylint: disable=too-few-public-methods
             'output_path': (lambda x: str(Path(x).relative_to(''))),
             **{schema.Optional(x): schema.And(str, len)
                for x in _optional_keys},
-            schema.Optional('extractor'): schema.Or(ExtractorEnum.TAR, ExtractorEnum.SEVENZIP,
-                                                    ExtractorEnum.WINRAR),
+            schema.Optional('extractor'): ExtractorEnum.TAR,
             schema.Optional(schema.Or(*_hashes)): schema.And(str, len),
             schema.Optional('hash_url'): lambda x: DownloadInfo._is_hash_url(x), #pylint: disable=unnecessary-lambda
         }
@@ -326,8 +324,8 @@ def unpack_downloads(download_info, cache_dir, components, output_dir, extractor
     cache_dir is the pathlib.Path directory containing the download cache
     components is a list of component names to unpack, if not empty.
     output_dir is the pathlib.Path directory to unpack the downloads to.
-    extractors is a dictionary of PlatformEnum to a command or path to the
-        extractor binary. Defaults to 'tar' for tar, and '_use_registry' for 7-Zip and WinRAR.
+    extractors is a dictionary of ExtractorEnum to a command or path to the
+        extractor binary. Defaults to 'tar' for tar.
 
     May raise undetermined exceptions during archive unpacking.
     """
@@ -338,13 +336,7 @@ def unpack_downloads(download_info, cache_dir, components, output_dir, extractor
         get_logger().info('Unpacking "%s" to %s ...', download_name,
                           download_properties.output_path)
         extractor_name = download_properties.extractor or ExtractorEnum.TAR
-        if extractor_name == ExtractorEnum.SEVENZIP:
-            extractor_func = extract_with_7z
-        elif extractor_name == ExtractorEnum.WINRAR:
-            extractor_func = extract_with_winrar
-        elif extractor_name == ExtractorEnum.TAR:
-            extractor_func = extract_tar_file
-        else:
+        if extractor_name != ExtractorEnum.TAR:
             raise NotImplementedError(extractor_name)
 
         if download_properties.strip_leading_dirs is None:
@@ -352,10 +344,10 @@ def unpack_downloads(download_info, cache_dir, components, output_dir, extractor
         else:
             strip_leading_dirs_path = Path(download_properties.strip_leading_dirs)
 
-        extractor_func(archive_path=download_path,
-                       output_dir=output_dir / Path(download_properties.output_path),
-                       relative_to=strip_leading_dirs_path,
-                       extractors=extractors)
+        extract_tar_file(archive_path=download_path,
+                         output_dir=output_dir / Path(download_properties.output_path),
+                         relative_to=strip_leading_dirs_path,
+                         extractors=extractors)
 
 
 def _add_common_args(parser):
@@ -385,8 +377,6 @@ def _retrieve_callback(args):
 
 def _unpack_callback(args):
     extractors = {
-        ExtractorEnum.SEVENZIP: args.sevenz_path,
-        ExtractorEnum.WINRAR: args.winrar_path,
         ExtractorEnum.TAR: args.tar_path,
     }
     info = DownloadInfo(args.ini)
@@ -419,9 +409,6 @@ def main():
                                  help='Hide the download progress.')
     retrieve_parser.set_defaults(callback=_retrieve_callback)
 
-    def _default_extractor_path(name):
-        return USE_REGISTRY if get_running_platform() == PlatformEnum.WINDOWS else name
-
     # unpack
     unpack_parser = subparsers.add_parser(
         'unpack',
@@ -434,20 +421,8 @@ def main():
                                help='Unpack only these components. Default: all')
     unpack_parser.add_argument('--tar-path',
                                default='tar',
-                               help=('(Linux and macOS only) Command or path to the BSD or GNU tar '
-                                     'binary for extraction. Default: %(default)s'))
-    unpack_parser.add_argument(
-        '--7z-path',
-        dest='sevenz_path',
-        default=_default_extractor_path('7z'),
-        help=('Command or path to 7-Zip\'s "7z" binary. If "_use_registry" is '
-              'specified, determine the path from the registry. Default: %(default)s'))
-    unpack_parser.add_argument(
-        '--winrar-path',
-        dest='winrar_path',
-        default=USE_REGISTRY,
-        help=('Command or path to WinRAR\'s "winrar" binary. If "_use_registry" is '
-              'specified, determine the path from the registry. Default: %(default)s'))
+                               help=('Command or path to the BSD or GNU tar binary for '
+                                     'extraction. Default: %(default)s'))
     unpack_parser.add_argument('output', type=Path, help='The directory to unpack to.')
     unpack_parser.set_defaults(callback=_unpack_callback)
 

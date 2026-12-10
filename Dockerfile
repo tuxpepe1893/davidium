@@ -54,8 +54,8 @@ RUN curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-lin
 ENV PATH=/opt/node/bin:$PATH
 
 # Go, for Dawn's code generators (Dawn expects 1.26 or newer).
-ARG GO_VERSION=go1.26.10
-ARG GO_SHA256=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+ARG GO_VERSION=go1.26.12
+ARG GO_SHA256=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
 RUN curl -fsSL "https://go.dev/dl/${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tar.gz \
  && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/go.tar.gz -C /opt && rm /tmp/go.tar.gz
@@ -176,7 +176,7 @@ RUN python3 -I /src/docker/runtime/fetch-fonts.py \
 # docker/components/check_updates.py compares them.
 FROM ${UBUNTU} AS dictionary
 
-ARG HUNSPELL_REVISION=eb106bd524eea61487644fffeec0d229fa41791a
+ARG HUNSPELL_REVISION=00f6e69c905b30fdf701cdcef6a517582d7e0028
 ARG HUNSPELL_EN_US_FILE=en-US-10-2.bdic
 ARG HUNSPELL_EN_US_SHA256=b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13
 ARG HUNSPELL_EN_US_README_SHA256=168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371

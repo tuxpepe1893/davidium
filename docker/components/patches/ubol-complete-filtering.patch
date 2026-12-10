@@ -3,8 +3,15 @@ This file is a change made by davidium on 2026-12-09 to uBlock Origin Lite
 2026.1204.2038 (https://github.com/uBlockOrigin/uBOL-home, GPL-3.0, Copyright
 Raymond Hill and contributors). davidium modified the files this patch lists so
 that complete filtering is on for all sites and every stock ruleset is enabled
-by default. Every changed place is marked "davidium:" in the code. The modified
-program stays under the GPL-3.0; see NOTICE.
+by default. All 56 rulesets of this version are on, among them two developer
+rulesets that upstream ships off: ubol-tests, uBO Lite's own test filters, which
+match only its test pages on localhost and ublockorigin.github.io apart from one
+rule that blocks URLs containing "/bnf3." and one generic cosmetic selector
+(#gcf #gcf1 .fail) that matches only elements with those ids, and
+ublock-experimental, uBlock Origin's experimental list, which has no network
+rule and one cosmetic filter, for www.youtube.com. Every changed place is
+marked "davidium:" in the code. The modified program stays under the GPL-3.0;
+see NOTICE.
 --- a/js/mode-manager.js
 +++ b/js/mode-manager.js
 @@ -55,11 +55,12 @@

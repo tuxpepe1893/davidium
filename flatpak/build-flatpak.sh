@@ -86,13 +86,27 @@ Permissions (finish-args in the manifest), and why each one is there
   --require-version=1.8.2   zypak needs the Flatpak portal's expose-pids sub-sandbox.
   --share=network           Tor connects out; Chromium talks to Tor on 127.0.0.1. Flatpak
                             has no narrower network permission. Because it shares the
-                            host's network namespace, Tor's SOCKS port is a loopback
-                            port of the host as well, like with a native install.
+                            host's network namespace, Tor's SOCKS port (127.0.0.1:9250)
+                            is a loopback port of the host as well, like with a native
+                            install, and so is the MCP port 9251 with --mcp (HTTP
+                            transport; --transport stdio opens no port). The SOCKS port
+                            has no access control (no SocksPolicy, and SOCKS is
+                            unauthenticated): while the browser runs, any local process
+                            of any user can use the browser's Tor as a proxy, on circuits
+                            of its own (Tor keeps streams with other SOCKS credentials
+                            apart). Tor Browser's default is the same (TCP, 127.0.0.1:9150).
+                            Tor's control port is not reachable that way: it is a Unix
+                            socket in the private Tor data directory, with cookie
+                            authentication. The MCP port needs a bearer token. Hardening:
+                            https://github.com/tuxpepe1893/davidium/issues/49
   --socket=wayland, --socket=fallback-x11
                             Display. X11 only when there is no Wayland. No --share=ipc:
                             Chromium then does not use X11 shared memory (it honours
                             QT_X11_NO_MITSHM, which Flatpak sets).
-  --socket=pulseaudio       Sound.
+  --socket=pulseaudio       Sound output. The socket also allows capture (a microphone),
+                            but web pages have no capture API in davidium
+                            (navigator.mediaDevices and getUserMedia are hidden, see
+                            docs/design.md).
   --device=dri              GPU (WebGL, compositing, video decoding).
   --env=FONTCONFIG_FILE=/app/etc/davidium/fonts.conf
                             Only the bundled Tor Browser fonts are visible.

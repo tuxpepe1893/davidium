@@ -1,0 +1,57 @@
+# A web page cannot move or resize any window: window.moveTo(), moveBy(), resizeTo() and resizeBy() are dropped in the browser for every page except WebUI, as Tor Browser's dom.disable_window_move_resize=true does.
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -582,6 +582,22 @@ void AdjustWindowRectForMinimum(gfx::Rect* bounds,
+   }
+ }
+ 
++// davidium: Tor Browser sets dom.disable_window_move_resize=true, so a page
++// cannot move or resize a window with window.moveTo(), moveBy(), resizeTo()
++// or resizeBy() (browser/app/profile/001-base-profile.js; the check is
++// nsGlobalWindowOuter::CanMoveResizeWindows(), which lets the chrome (System)
++// caller through). Every such request of a page reaches the browser through
++// RenderFrameHostImpl::SetWindowRect(), MoveWindowTo() or ResizeWindowTo(),
++// and then the three WebContentsImpl methods below, so they are dropped here
++// for every page except the browser's own WebUI. Placement that the browser
++// asks for itself (a delegate's SetContentsBounds() called directly, such as
++// the FedCM sign-in popup) does not pass through them.
++bool IsPageWindowMoveResizeBlocked(RenderFrameHost* main_frame) {
++  const GURL& url = main_frame->GetLastCommittedURL();
++  return !url.SchemeIs(kChromeUIScheme) &&
++         !url.SchemeIs(kChromeUIUntrustedScheme);
++}
++
+ // A ColorProviderSource used when one has not been explicitly set. This source
+ // only reflects theme information present in the web NativeTheme singleton.
+ // Keep this an implementation detail of WebContentsImpl as we should not be
+@@ -10500,6 +10516,9 @@ void WebContentsImpl::SetWindowRect(const gfx::Rect& new_bounds) {
+   if (!delegate_) {
+     return;
+   }
++  if (IsPageWindowMoveResizeBlocked(GetPrimaryMainFrame())) {
++    return;
++  }
+ 
+   // Members of |new_bounds| may be 0 to indicate uninitialized values for newly
+   // opened windows, even if the |GetContainerBounds()| inner rect is correct.
+@@ -10529,6 +10548,9 @@ void WebContentsImpl::MoveWindowTo(const gfx::Point& origin) {
+   if (!delegate_) {
+     return;
+   }
++  if (IsPageWindowMoveResizeBlocked(GetPrimaryMainFrame())) {
++    return;
++  }
+   auto* view = GetPrimaryMainFrame()->GetView();
+   if (!view) {
+     return;
+@@ -10546,6 +10568,9 @@ void WebContentsImpl::ResizeWindowTo(const gfx::Size& size) {
+   if (!delegate_) {
+     return;
+   }
++  if (IsPageWindowMoveResizeBlocked(GetPrimaryMainFrame())) {
++    return;
++  }
+   auto* view = GetPrimaryMainFrame()->GetView();
+   if (!view) {
+     return;

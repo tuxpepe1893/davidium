@@ -979,7 +979,15 @@ ship with it.
    URLs are in platform/mv3/rulesets.json of gorhill/uBlock at the commit
    named above, which has the same 56 ids. The conversion to JSON by the uBOL build is
    the change made to the lists, for the licenses that ask for changes to be
-   indicated. davidium turns every ruleset on by default.
+   indicated. davidium turns every ruleset on by default: all 56, among them
+   two developer rulesets that upstream ships off. ubol-tests is uBO Lite's
+   own test filter list, which matches only the test pages on localhost
+   and ublockorigin.github.io apart from one rule that blocks URLs
+   containing "/bnf3." and one generic cosmetic selector (#gcf #gcf1 .fail)
+   that applies on every site but matches only elements with those ids.
+   ublock-experimental is uBlock Origin's experimental
+   list, which in this release has no network rule and one cosmetic filter,
+   for www.youtube.com (read from the pinned zip, not run).
    The licenses below were read on 2026-12-09, five days after the build,
    from the header of each list and from the maintainers' repository or
    site. Where the header says nothing and only the repository does, that is
@@ -1355,7 +1363,7 @@ ship with it.
 6.6 en-US spell-check dictionary (Flatpak and Docker image)
    en-US-10-2.bdic of Chromium's hunspell_dictionaries repository,
    https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries, at
-   revision eb106bd524eea61487644fffeec0d229fa41791a (the revision that
+   revision 00f6e69c905b30fdf701cdcef6a517582d7e0028 (the revision that
    Chromium's DEPS pins for this Chromium version, in
    src/third_party/hunspell_dictionaries). Chromium would download the file
    from Google, which davidium turns off, so the build carries it, as Tor
@@ -1638,7 +1646,7 @@ checked.
 
    LICENSES/SCOWL-hunspell-en_US-README.txt
        README_en_US.txt of https://chromium.googlesource.com/chromium/deps/
-       hunspell_dictionaries/+/eb106bd524eea61487644fffeec0d229fa41791a/
+       hunspell_dictionaries/+/00f6e69c905b30fdf701cdcef6a517582d7e0028/
        README_en_US.txt?format=TEXT (base64, decoded), the license text of
        the bundled en-US dictionary (section 6.6)
        sha256 168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371

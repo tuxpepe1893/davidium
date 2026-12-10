@@ -3583,7 +3583,7 @@ new file mode 100644
 +The en-US spell-check dictionary of the Flatpak and the Docker image: en-US-10-2.bdic from
 +Chromium's hunspell_dictionaries repository
 +(https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries) at revision
-+eb106bd524eea61487644fffeec0d229fa41791a, installed unmodified in the Dictionaries directory next
++00f6e69c905b30fdf701cdcef6a517582d7e0028, installed unmodified in the Dictionaries directory next
 +to the browser. The file README_en_US.txt of that revision (SHA256
 +168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371) is its license text, copied
 +unchanged:
@@ -14494,7 +14494,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +
 +Name: en-US spell-check dictionary (SCOWL, Hunspell en_US)
 +URL: https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries
-+Version: en-US-10-2.bdic at revision eb106bd524eea61487644fffeec0d229fa41791a (word list 2020.12.07)
++Version: en-US-10-2.bdic at revision 00f6e69c905b30fdf701cdcef6a517582d7e0028 (word list 2020.12.07)
 +License: SCOWL (MIT-style), Ispell (BSD), WordNet 1.6, J Ross Beresford's UKACD, public domain parts
 +License File: LICENSE.hunspell-en-us
 +Shipped: yes

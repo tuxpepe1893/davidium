@@ -5,33 +5,21 @@
 # found in the LICENSE file.
 """Common code and constants"""
 import argparse
-import enum
 import logging
-import platform
 from pathlib import Path
 
 # Constants
 
 ENCODING = 'UTF-8' # For config files and patches
 
-USE_REGISTRY = '_use_registry'
-
 LOGGER_NAME = 'ungoogled'
 
 # Public classes
 
 
-class PlatformEnum(enum.Enum):
-    """Enum for platforms that need distinction for certain functionality"""
-    UNIX = 'unix' # Currently covers anything that isn't Windows
-    WINDOWS = 'windows'
-
-
 class ExtractorEnum: #pylint: disable=too-few-public-methods
     """Enum for extraction binaries"""
-    SEVENZIP = '7z'
     TAR = 'tar'
-    WINRAR = 'winrar'
 
 
 class SetLogLevel(argparse.Action): #pylint: disable=too-few-public-methods
@@ -94,20 +82,6 @@ def set_logging_level(logging_level):
             hdlr.setLevel(logging_level)
 
     return logger
-
-
-def get_running_platform():
-    """
-    Returns a PlatformEnum value indicating the platform that utils is running on.
-
-    NOTE: Platform detection should only be used when no cross-platform alternative is available.
-    """
-    uname = platform.uname()
-    # detect native python and WSL
-    if uname.system == 'Windows' or 'Microsoft' in uname.release:
-        return PlatformEnum.WINDOWS
-    # Only Windows and UNIX-based platforms need to be distinguished right now.
-    return PlatformEnum.UNIX
 
 
 def get_chromium_version():
