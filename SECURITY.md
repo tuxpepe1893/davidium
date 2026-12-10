@@ -28,7 +28,7 @@ davidium is maintained by one person in their own time. There is no guaranteed r
 ## Known limits
 
 * davidium users look like each other, not like Tor Browser users. davidium is Chromium, and a site can tell it from Tor Browser by the engine (Blink and V8), the user agent string (Chromium's reduced `Chrome/159.0.0.0`, where Tor Browser reports one Firefox ESR string for its platform), the web APIs that only Chromium has, and the TLS and HTTP/2 fingerprint (BoringSSL and the header order). The protections make davidium users alike; they cannot make them look like Tor Browser's users, and a davidium user is not hidden among them. Reports that only say "a site can tell this is Chromium" are not vulnerabilities.
-* Some Chromium-only web APIs stay exposed because no Blink runtime feature gates exactly that API, or because they report the same for every davidium user and reach nothing outside the page. design.md ("Fingerprinting") lists what is hidden and what stays, with the reasons.
+* Some Chromium-only web APIs stay exposed because no Blink runtime feature gates exactly that API (`navigator.setAppBadge()`, `navigator.ink`, `navigator.virtualKeyboard` and a few more), because they report the same for every davidium user and reach nothing outside the page, or because Tor Browser has them too (the Picture-in-Picture API, the Encrypted Media Extensions names). design.md ("Fingerprinting") lists what is hidden and what stays, with the reasons.
 * The `--user-agent` switch is ignored in Tor mode (as Tor Browser ignores its user-agent override) and honoured in direct mode. The DevTools protocol can still set a user agent for a tab.
 
 ## What is upstream

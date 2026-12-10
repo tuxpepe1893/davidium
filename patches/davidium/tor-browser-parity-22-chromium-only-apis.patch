@@ -1,8 +1,23 @@
-# Turn off what Tor Browser 16.0 does not have: Bounce Tracking Mitigations (DIPS, DIPSTtl; privacy.bounceTrackingProtection.mode=0), the File System Access pickers (FileSystemAccessLocal), the built-in AI APIs (Prompt, Summarizer, Translator, Language Detector) and other Chromium-only APIs that reach the device, the OS or other applications. Drop --user-agent in Tor mode, as Tor Browser ignores general.useragent.override while it resists fingerprinting. DevTools saves images and Recorder exports through the host's save dialog instead of showSaveFilePicker(). The test harness (InProcessBrowserTest) gives upstream tests upstream's Blink features and BTM.
+# Turn off what Tor Browser 16.0 does not have: Bounce Tracking Mitigations (DIPS, DIPSTtl; privacy.bounceTrackingProtection.mode=0), the File System Access pickers (FileSystemAccessLocal), the built-in AI APIs (Prompt, Summarizer, Translator, Language Detector) and other Chromium-only APIs that reach the device, the OS or other applications. Hide navigator.vibrate(), ReportingObserver with its report body interfaces, and the clipboardchange event, which Tor Browser 16.0 does not expose, behind new DavidiumExpose* Blink features that are off by default. Drop --user-agent in Tor mode, as Tor Browser ignores general.useragent.override while it resists fingerprinting. DevTools saves images and Recorder exports through the host's save dialog instead of showSaveFilePicker(). The test harness (InProcessBrowserTest) gives upstream tests upstream's Blink features, the three new DavidiumExpose* features and BTM.
 diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium/fingerprinting.cc
 --- a/chrome/browser/davidium/fingerprinting.cc
 +++ b/chrome/browser/davidium/fingerprinting.cc
-@@ -59,7 +59,40 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+@@ -47,8 +47,12 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
+ //     (Local Font Access), ComputePressure, EyeDropperAPI, BarcodeDetector,
+ //     FaceDetector, TextDetector, ContactsManager, DigitalGoods, Presentation,
+ //     RemotePlayback, DevicePosture, DirectSockets, WebOTP, InstalledApp,
+-//     WebNFC, DocumentPictureInPictureAPI, WebIdentityDigitalCredentials,
+-//     StorageBuckets, MeasureMemory, ScriptedSpeechRecognition.
++//     WebNFC, WebIdentityDigitalCredentials, StorageBuckets, MeasureMemory,
++//     ScriptedSpeechRecognition.
++//   Firefox has it, but davidium hides it: DocumentPictureInPictureAPI
++//     (window.documentPictureInPicture, dom.documentpip.enabled, true on
++//     desktop). A page could fill a window that floats above other
++//     applications. A known difference from Tor Browser, see docs/design.md.
+ //   Advertising and measurement APIs: TopicsAPI, Fledge, AdInterestGroupAPI,
+ //     AttributionReporting, PrivateStateTokens.
+ //   001-base-profile.js: dom.xslt.enabled=false (tor-browser#45072): XSLT, and
+@@ -59,12 +63,47 @@ void AppendToCommaSeparatedSwitch(base::CommandLine* command_line,
  //     Known gap: XSLT has a deprecation origin trial, so a page with a valid
  //     token can still turn it on for itself. Not blocked: disabling every
  //     origin-trial feature would also switch off stable features that carry
@@ -38,13 +53,23 @@ diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium
 +//     BuiltInAi.ts catches the failure when LanguageModel is missing).
 +//     The Writer, Rewriter and Proofreader APIs are experimental (origin trial
 +//     only), so a page does not get them by default.
-+//   Not hidden here, because no runtime feature gates exactly that API, or the
-+//     API is the same for every davidium user and reaches nothing: see
-+//     "Fingerprinting" in docs/design.md.
++//   Not hidden here, because the API is the same for every davidium user and
++//     reaches nothing, or Tor Browser has it too (Picture-in-Picture,
++//     Encrypted Media Extensions): see "Fingerprinting" in docs/design.md.
  //
  // APIs that have no runtime feature (Web MIDI, Network Information, Battery,
- // Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
-@@ -72,15 +105,37 @@ constexpr char kDisabledBlinkFeatures[] =
+-// Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices and
+-// sensors) are switched off by the Davidium* runtime features and hooks added
+-// in patches/davidium/fingerprinting-web-apis.patch.
++// Keyboard map, Idle Detection, WebGPU, WebGL2, Gamepad, speech voices,
++// sensors, navigator.vibrate(), the Reporting API's ReportingObserver and
++// report bodies, and the clipboardchange event) are switched off by the
++// DavidiumExpose* runtime features and hooks (runtime_enabled_features.json5,
++// each with the reason and the Firefox evidence).
+ constexpr char kDisabledBlinkFeatures[] =
+     "WebXR,WebAuth,PushMessaging,WebUSB,WebHID,Serial,WebBluetooth,FontAccess,"
+     "ComputePressure,EyeDropperAPI,BarcodeDetector,FaceDetector,TextDetector,"
+@@ -72,15 +111,50 @@ constexpr char kDisabledBlinkFeatures[] =
      "DirectSockets,WebOTP,InstalledApp,WebNFC,DocumentPictureInPictureAPI,"
      "WebIdentityDigitalCredentials,StorageBuckets,MeasureMemory,"
      "ScriptedSpeechRecognition,TopicsAPI,Fledge,AdInterestGroupAPI,"
@@ -82,11 +107,24 @@ diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium
 +  if (!g_use_upstream_blink_features_for_testing) {
 +    AppendToCommaSeparatedSwitch(command_line, "disable-blink-features",
 +                                 kDisabledBlinkFeatures);
++  } else {
++    // The Blink runtime features that hide navigator.vibrate(),
++    // ReportingObserver (with the report bodies) and the clipboardchange event
++    // (DavidiumExposeVibration, DavidiumExposeReporting and
++    // DavidiumExposeClipboardChange, which also turns on
++    // DavidiumExposeIntegrityViolationReportBody) are off by default in Blink
++    // itself. Upstream browser tests call these APIs (for example
++    // client_side_detection_host_browsertest.cc and
++    // ads_page_load_metrics_observer_browsertest.cc), so they get them back.
++    AppendToCommaSeparatedSwitch(
++        command_line, "enable-blink-features",
++        "DavidiumExposeVibration,DavidiumExposeReporting,"
++        "DavidiumExposeClipboardChange");
 +  }
  
    // ungoogled-chromium's add-flag-to-remove-client-hints.patch: no
    // Sec-CH-UA-* request headers and no navigator.userAgentData values.
-@@ -101,6 +156,23 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
+@@ -101,6 +175,23 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line) {
    // reach every child process.
    AppendToCommaSeparatedSwitch(command_line, "disable-features",
                                 "CompressionDictionaryTransport");
@@ -113,7 +151,7 @@ diff --git a/chrome/browser/davidium/fingerprinting.cc b/chrome/browser/davidium
 diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/fingerprinting.h
 --- a/chrome/browser/davidium/fingerprinting.h
 +++ b/chrome/browser/davidium/fingerprinting.h
-@@ -31,6 +31,26 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line);
+@@ -31,6 +31,29 @@ void AppendFingerprintingSwitches(base::CommandLine* command_line);
  // IsStartupSwitchSetByDavidium).
  bool IsDavidiumDisabledBlinkFeatures(std::string_view value);
  
@@ -124,6 +162,9 @@ diff --git a/chrome/browser/davidium/fingerprinting.h b/chrome/browser/davidium/
 +// leaves that switch alone, so the renderers of the test have upstream's
 +// features. InProcessBrowserTest keeps one alive from SetUp(), before the
 +// browser starts; a test of davidium's own list creates one with `false`.
++// It also adds --enable-blink-features for the three DavidiumExpose* features
++// that upstream browser tests need (DavidiumExposeVibration,
++// DavidiumExposeReporting and DavidiumExposeClipboardChange).
 +class ScopedUseUpstreamBlinkFeaturesForTesting {
 + public:
 +  explicit ScopedUseUpstreamBlinkFeaturesForTesting(bool use_upstream);
@@ -285,6 +326,212 @@ diff --git a/chrome/test/base/in_process_browser_test.h b/chrome/test/base/in_pr
  #if BUILDFLAG(IS_CHROMEOS)
    // ChromeOS does not create a browser by default when the full restore feature
    // is enabled. However almost all existing browser tests assume a browser is
+diff --git a/third_party/blink/renderer/core/frame/csp/csp_violation_report_body.idl b/third_party/blink/renderer/core/frame/csp/csp_violation_report_body.idl
+--- a/third_party/blink/renderer/core/frame/csp/csp_violation_report_body.idl
++++ b/third_party/blink/renderer/core/frame/csp/csp_violation_report_body.idl
+@@ -5,7 +5,10 @@
+ // https://www.w3.org/TR/CSP3/#cspviolationreportbody
+ 
+ [
+-    Exposed=Window
++    Exposed=Window,
++    // davidium: Tor Browser has no CSPViolationReportBody
++    // (dom.reporting.enabled is false, Reporting.webidl:73-74).
++    RuntimeEnabled=DavidiumExposeReporting
+ ] interface CSPViolationReportBody : ReportBody {
+   readonly attribute USVString documentURL;
+   readonly attribute USVString? referrer;
+diff --git a/third_party/blink/renderer/core/frame/integrity_violation_report_body.idl b/third_party/blink/renderer/core/frame/integrity_violation_report_body.idl
+--- a/third_party/blink/renderer/core/frame/integrity_violation_report_body.idl
++++ b/third_party/blink/renderer/core/frame/integrity_violation_report_body.idl
+@@ -6,7 +6,9 @@
+ 
+ [
+     Exposed=Window,
+-    RuntimeEnabled=IntegrityPolicyScript
++    // davidium: IntegrityPolicyScript and DavidiumExposeReporting together
++    // (Reporting.webidl:99-100, dom.reporting.enabled is false in Tor Browser).
++    RuntimeEnabled=DavidiumExposeIntegrityViolationReportBody
+ ] interface IntegrityViolationReportBody : ReportBody {
+   readonly attribute USVString documentURL;
+   readonly attribute USVString? blockedURL;
+diff --git a/third_party/blink/renderer/core/frame/report_body.idl b/third_party/blink/renderer/core/frame/report_body.idl
+--- a/third_party/blink/renderer/core/frame/report_body.idl
++++ b/third_party/blink/renderer/core/frame/report_body.idl
+@@ -5,7 +5,10 @@
+ // https://w3c.github.io/reporting/#reportbody
+ 
+ [
+-    Exposed=(Window, Worker)
++    Exposed=(Window, Worker),
++    // davidium: Tor Browser has no ReportBody (dom.reporting.enabled is false,
++    // Reporting.webidl:11-13).
++    RuntimeEnabled=DavidiumExposeReporting
+ ] interface ReportBody {
+     [CallWith=ScriptState] object toJSON(optional DOMString key);
+ };
+diff --git a/third_party/blink/renderer/core/frame/reporting_observer.idl b/third_party/blink/renderer/core/frame/reporting_observer.idl
+--- a/third_party/blink/renderer/core/frame/reporting_observer.idl
++++ b/third_party/blink/renderer/core/frame/reporting_observer.idl
+@@ -8,7 +8,10 @@ callback ReportingObserverCallback = void (sequence<Report> reports, ReportingOb
+ 
+ [
+     ActiveScriptWrappable,
+-    Exposed=(Window,Worker)
++    Exposed=(Window,Worker),
++    // davidium: Tor Browser has no ReportingObserver (dom.reporting.enabled is
++    // false, Reporting.webidl:28-30).
++    RuntimeEnabled=DavidiumExposeReporting
+ ] interface ReportingObserver {
+     [CallWith=ExecutionContext] constructor(ReportingObserverCallback callback, optional ReportingObserverOptions options = {});
+     void observe();
+diff --git a/third_party/blink/renderer/modules/clipboard/clipboard.cc b/third_party/blink/renderer/modules/clipboard/clipboard.cc
+--- a/third_party/blink/renderer/modules/clipboard/clipboard.cc
++++ b/third_party/blink/renderer/modules/clipboard/clipboard.cc
+@@ -19,6 +19,7 @@
+ #include "third_party/blink/renderer/modules/clipboard/clipboard_promise.h"
+ #include "third_party/blink/renderer/modules/clipboard/clipboard_utilities.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
++#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/ui_base_features.h"
+@@ -75,6 +76,13 @@ void Clipboard::AddedEventListener(
+     return;
+   }
+ 
++  // davidium: Firefox and Tor Browser have no clipboardchange event. The
++  // listener is kept (any event name takes one), but nothing watches the
++  // clipboard for it, so the event never fires.
++  if (!RuntimeEnabledFeatures::DavidiumExposeClipboardChangeEnabled()) {
++    return;
++  }
++
+   UseCounter::Count(GetExecutionContext(),
+                     WebFeature::kClipboardChangeEventAddListener);
+ 
+diff --git a/third_party/blink/renderer/modules/clipboard/clipboard.idl b/third_party/blink/renderer/modules/clipboard/clipboard.idl
+--- a/third_party/blink/renderer/modules/clipboard/clipboard.idl
++++ b/third_party/blink/renderer/modules/clipboard/clipboard.idl
+@@ -38,5 +38,6 @@ dictionary ClipboardUnsanitizedFormats {
+      RaisesException
+     ] Promise<undefined> writeText(DOMString data);
+ 
+-    attribute EventHandler onclipboardchange;
++    // davidium: Firefox and Tor Browser have no clipboardchange event.
++    [RuntimeEnabled=DavidiumExposeClipboardChange] attribute EventHandler onclipboardchange;
+ };
+diff --git a/third_party/blink/renderer/modules/clipboard/clipboard_change_event.idl b/third_party/blink/renderer/modules/clipboard/clipboard_change_event.idl
+--- a/third_party/blink/renderer/modules/clipboard/clipboard_change_event.idl
++++ b/third_party/blink/renderer/modules/clipboard/clipboard_change_event.idl
+@@ -4,7 +4,9 @@
+ 
+ [
+     Exposed=Window,
+-    SecureContext
++    SecureContext,
++    // davidium: Firefox and Tor Browser have no ClipboardChangeEvent.
++    RuntimeEnabled=DavidiumExposeClipboardChange
+ ] interface ClipboardChangeEvent : Event {
+     constructor(optional ClipboardChangeEventInit eventInitDict = {});
+     [MeasureAs=ClipboardChangeEventTypesAttribute] readonly attribute FrozenArray<DOMString> types;
+diff --git a/third_party/blink/renderer/modules/clipboard/clipboard_change_event_controller_unittest.cc b/third_party/blink/renderer/modules/clipboard/clipboard_change_event_controller_unittest.cc
+--- a/third_party/blink/renderer/modules/clipboard/clipboard_change_event_controller_unittest.cc
++++ b/third_party/blink/renderer/modules/clipboard/clipboard_change_event_controller_unittest.cc
+@@ -29,6 +29,7 @@
+ #include "third_party/blink/renderer/modules/clipboard/clipboard_test_utils.h"
+ #include "third_party/blink/renderer/modules/clipboard/mock_clipboard_permission_service.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
+ #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+ 
+ namespace blink {
+@@ -436,6 +437,10 @@ TEST_F(ClipboardChangeEventTest,
+ // on a prerendering document must not bind blink.mojom.ClipboardHost.
+ class ClipboardChangeEventPrerenderTest : public SimTest {
+  protected:
++  // davidium: the event is hidden by default (DavidiumExposeClipboardChange),
++  // and Clipboard::AddedEventListener() registers nothing while it is off.
++  ScopedDavidiumExposeClipboardChangeForTest expose_clipboard_change_{true};
++
+   void SetUp() override {
+     SimTest::SetUp();
+     InitializePrerenderPageRoot();
+diff --git a/third_party/blink/renderer/modules/vibration/navigator_vibration.idl b/third_party/blink/renderer/modules/vibration/navigator_vibration.idl
+--- a/third_party/blink/renderer/modules/vibration/navigator_vibration.idl
++++ b/third_party/blink/renderer/modules/vibration/navigator_vibration.idl
+@@ -25,6 +25,8 @@
+     // FIXME: should be union type https://crbug.com/240176
+     // FIXME: The contents of the pattern argument should be clamped.
+     // See https://code.google.com/p/chromium/issues/detail?id=310138
+-    boolean vibrate([Clamp] unsigned long pattern);
+-    boolean vibrate(sequence<unsigned long> pattern);
++    // davidium: Tor Browser has no navigator.vibrate() (dom.vibrator.enabled
++    // is false, Navigator.webidl:145-148).
++    [RuntimeEnabled=DavidiumExposeVibration] boolean vibrate([Clamp] unsigned long pattern);
++    [RuntimeEnabled=DavidiumExposeVibration] boolean vibrate(sequence<unsigned long> pattern);
+ };
+diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3553,6 +3553,57 @@
+       name: "DavidiumExposeIdentityCredential",
+       depends_on: ["FedCm"],
+     },
++    {
++      // Tor Browser: dom.vibrator.enabled is false (Firefox 153's
++      // modules/libpref/init/StaticPrefList.yaml:5598-5601, not changed by
++      // 000-tor-browser.js or 001-base-profile.js), and both
++      // Navigator.vibrate() overloads carry Pref="dom.vibrator.enabled" in
++      // dom/webidl/Navigator.webidl:145-148, so navigator.vibrate is
++      // undefined. Used by modules/vibration/navigator_vibration.idl.
++      // Enable to expose navigator.vibrate() again.
++      name: "DavidiumExposeVibration",
++    },
++    {
++      // Tor Browser 001-base-profile.js:312-314 (tor-browser#45080):
++      // dom.reporting.enabled=false. dom/webidl/Reporting.webidl gates
++      // ReportingObserver (:28-30), ReportBody (:11-13), CSPViolationReportBody
++      // (:73-74) and IntegrityViolationReportBody (:99-100) with
++      // Pref="dom.reporting.enabled", so those four names do not exist.
++      // Report and DeprecationReportBody are LegacyNoInterfaceObject there
++      // (no global name) and stay the same here. Blink's other report bodies
++      // have no [Exposed] or are LegacyNoInterfaceObject too, so they have no
++      // global name. Used by core/frame/reporting_observer.idl,
++      // report_body.idl and csp/csp_violation_report_body.idl; the Integrity
++      // body has its own feature below because it already has a
++      // RuntimeEnabled.
++      // Reports are never delivered over the network either way:
++      // enable_reporting=false in flags.gn. Enable to expose the observer
++      // API again.
++      name: "DavidiumExposeReporting",
++    },
++    {
++      // IntegrityViolationReportBody is already gated by the stable
++      // IntegrityPolicyScript, and an interface takes one RuntimeEnabled, so
++      // this feature joins it with DavidiumExposeReporting (Firefox:
++      // Reporting.webidl:99-100). IntegrityPolicyScript itself is not
++      // touched: the Integrity-Policy header keeps working.
++      name: "DavidiumExposeIntegrityViolationReportBody",
++      status: "stable",
++      depends_on: ["IntegrityPolicyScript", "DavidiumExposeReporting"],
++    },
++    {
++      // Firefox 153, and so Tor Browser 16.0, has no clipboardchange event:
++      // dom/webidl/Clipboard.webidl defines only read(), readText(), write()
++      // and writeText(), there is no ClipboardChangeEvent in dom/webidl, and
++      // no pref gates one. The event tells a page when the clipboard content
++      // changed (and its types), which is a signal about what the user does
++      // outside the page. Used by modules/clipboard/clipboard.idl,
++      // clipboard_change_event.idl and Clipboard::AddedEventListener(), which
++      // registers nothing while this is off (addEventListener() still works,
++      // as for any event name, but the event never fires). Enable to expose
++      // the event again.
++      name: "DavidiumExposeClipboardChange",
++    },
+     {
+       name: "FirstLetterParagraphOffsets",
+       status: "stable",
 diff --git a/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts b/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts
 --- a/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts
 +++ b/third_party/devtools-frontend/src/front_end/panels/recorder/RecorderPanel.ts

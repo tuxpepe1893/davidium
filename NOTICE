@@ -446,8 +446,8 @@ bundled components is added by patches/davidium/credits.patch
      js/src/builtin/Date.cpp
      extensions/spellcheck/locales/en-US/hunspell/ (en-US.aff, en-US.dic;
        the dictionary davidium ships is Chromium's, section 6.6)
-   The patches of wave 5B-4a (tor-bootstrap-events, tor-bootstrap-monitor,
-   moat-protocol, moat-client, moat-ui and tor-browser-parity-9-*) cite
+   The patches tor-bootstrap-events, tor-bootstrap-monitor,
+   moat-protocol, moat-client, moat-ui and tor-browser-parity-9-* cite
    these further files of the same branch. They were found on 2026-12-09
    by reading the added lines of those patches:
      toolkit/modules/ (Moat.sys.mjs, DomainFrontedRequests.sys.mjs,
@@ -469,7 +469,7 @@ bundled components is added by patches/davidium/credits.patch
    projects/moat-settings and projects/tor-expert-bundle/pt_config.json),
    rdsys (doc/moat.md, read only) and rdsys-admin (conf/circumvention.json,
    item n).
-   The patches of wave 5B-4b (connection-assist-core,
+   The patches (connection-assist-core,
    connection-assist-controller, connection-assist-ui-home and
    connection-assist-ui-settings) cite these further files of the same
    branch. They were found on 2026-12-09 by reading the added lines of those
@@ -487,7 +487,7 @@ bundled components is added by patches/davidium/credits.patch
      toolkit/torbutton/chrome/locale/en-US/ (torConnect.properties and
        torlauncher.properties, the files that TorStrings.sys.mjs reads)
      toolkit/locales/en-US/toolkit/global/tor-browser.ftl (as above)
-   The patches of wave 5F to 5H (tor-browser-parity-10-window-move-resize and
+   The patches (tor-browser-parity-10-window-move-resize and
    tor-browser-parity-11-credentials), and the paragraphs of docs/design.md
    about them, cite these further files and prefs of the same branch. They
    were found on 2026-12-10 by reading the added lines of the two patches
@@ -511,7 +511,7 @@ bundled components is added by patches/davidium/credits.patch
        dom.security.credentialmanagement.digital.enabled (both at their
        default of false in StaticPrefList.yaml; neither 000-tor-browser.js
        nor 001-base-profile.js sets them)
-   The patches of wave 5I (tor-browser-parity-12-clipboard,
+   The patches (tor-browser-parity-12-clipboard,
    tor-browser-parity-13-new-identity-profiles and
    tor-browser-parity-14-letterboxing-ui), and the paragraphs of
    docs/design.md and docs/default_settings.md about them, cite these
@@ -533,7 +533,7 @@ bundled components is added by patches/davidium/credits.patch
      the prefs browser.privatebrowsing.preserveClipboard,
        clipboard.copyPrivateDataToClipboardCloudOrHistory and
        browser.privatebrowsing.autostart
-   The patch of wave 5J (tor-browser-parity-15-onion-aliases), and the
+   The patch (tor-browser-parity-15-onion-aliases), and the
    paragraphs of docs/design.md, docs/default_settings.md and README.md
    about it, cite these further files and prefs of the same branch
    (tor-browser-153.9.0esr-16.0-1). They were read on 2026-12-10 for facts
@@ -718,20 +718,38 @@ bundled components is added by patches/davidium/credits.patch
        securely connected to this site.", identity-connection-verified of
        browser/locales/en-US/browser/browser.ftl, which Tor Browser's identity
        panel shows for an onion page), both at tag
-       tor-browser-153.9.0esr-16.0-1. IDS_DAVIDIUM_ONION_SITE_LABEL ("Onion
-       site") is the name that Tor Browser's strings give such a page; Tor
-       Browser shows no text in the address bar, so the label is davidium's
-       own, and so is IDS_DAVIDIUM_TOR_CIRCUIT_PREVIOUS_NOTE. The code
+       tor-browser-153.9.0esr-16.0-1. The warning of an onion page that
+       displayed content that is not secure:
+       IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_SUMMARY ("Parts of this page are
+       not secure (such as images).", identity-passive-loaded of browser.ftl,
+       unchanged), IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_DETAILS ("You are
+       securely connected to this site, but this page also contains content
+       that is not secure.", adapted from identity-connection-verified and
+       identity-description-passive-loaded-insecure2 of browser.ftl) and
+       IDS_DAVIDIUM_ONION_SITE_WARNING_ACCESSIBLE ("Onion site, parts of this
+       page are not secure", davidium's own wording).
+       IDS_DAVIDIUM_ONION_SITE_LABEL ("Onion site") is the name that Tor
+       Browser's strings give such a page; Tor Browser shows no text in the
+       address bar, so the label is davidium's own, and so is
+       IDS_DAVIDIUM_TOR_CIRCUIT_PREVIOUS_NOTE. The code
        (onion_identity_rules.cc, onion_identity.cc) is davidium's own,
        written after the identity states of browser-siteIdentity.js
-       (_uriIsOnionHost, onionVerifiedDomain and onionUnknownIdentity) and
-       the rules of identity-block.css; none of Tor Browser's onion icons
-       (onion-site.svg, onion-warning.svg, onion-slash.svg) is copied or
-       redrawn, because they are Tor Project artwork: the address bar uses
-       Chromium's own secure-page icon. The redraw of an open circuit bubble
-       and the previous circuit follow TorDomainIsolator.sys.mjs
-       (getCircuits(), #trackBrowser()) and torCircuitPanel.js; no code is
-       copied.
+       (_uriIsOnionHost, onionVerifiedDomain, onionUnknownIdentity and
+       onionMixedDisplayContent) and the rules of identity-block.css; none of
+       Tor Browser's onion icons (onion-site.svg, onion-warning.svg,
+       onion-slash.svg) is copied or redrawn, because they are Tor Project
+       artwork: the address bar uses Chromium's own secure-page and warning
+       icons. The shortening of a long onion address in the page info
+       bubble (ShortenOnionAddress() in tor_control_parse.cc, and
+       ShortenOnionNameForDisplay() in onion_identity_rules.cc) follows
+       TorUIUtils.shortenOnionAddress() of browser/modules/TorUIUtils.sys.mjs
+       and the use of it in getHostForDisplay() (browser-siteIdentity.js), at
+       the same tag: the rule (a ".onion" name longer than 21 characters
+       that is not a ".tor.onion" alias, shown as its first 6 characters, an
+       ellipsis and its last 12) is Tor Browser's, the code is davidium's
+       own. The redraw of an open circuit bubble and the previous circuit
+       follow TorDomainIsolator.sys.mjs (getCircuits(), #trackBrowser()) and
+       torCircuitPanel.js; no code is copied.
     k. The Bech32 checksum (MIT, not MPL). chrome/browser/davidium/
        bech32_checksum.cc and .h (tor-browser-ui.patch) are adapted from the
        reference implementation of Bech32, https://github.com/sipa/bech32,
@@ -808,10 +826,10 @@ bundled components is added by patches/davidium/credits.patch
        https://gitlab.torproject.org/tpo/anti-censorship/rdsys-admin has a
        3-clause BSD license (Copyright (c) 2020-2026, The Tor Project, Inc.,
        read at that commit on 2026-12-09). Only the codes are used, as a
-       constant array; no file of it is bundled. In the patches of wave 5B-4a
+       constant array; no file of it is bundled. In the Moat patches
        only a unit test (moat_json_unittest.cc) reads the array; Connection
-       Assist (wave 5B-4b) uses it for its list of frequent regions.
-    o. Connection Assist (wave 5B-4b: connection-assist-core.patch,
+       Assist uses it for its list of frequent regions.
+    o. Connection Assist (connection-assist-core.patch,
        connection-assist-controller.patch, connection-assist-ui-home.patch
        and connection-assist-ui-settings.patch). The code is davidium's own
        re-implementation (BSD-3-Clause), in new C++ and TypeScript files, of

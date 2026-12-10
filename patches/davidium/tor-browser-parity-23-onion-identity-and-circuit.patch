@@ -1,4 +1,4 @@
-# Onion site identity, as Tor Browser's identity block and panel show it: an "Onion site" label in the location bar and an onion connection row in the page info bubble for an http or https page on a trusted .onion host (Tor mode) whose security level is NONE or SECURE and that has no mixed or certificate-error content; elsewhere Chromium's own indicator stays. The security level itself is unchanged. The Tor circuit display keeps showing the site's previous circuit, marked, after "New Tor circuit for this site" until the new one has data, and an open circuit bubble follows changes of the circuit (issue #39).
+# Onion site identity, as Tor Browser's identity block and panel show it: an "Onion site" label in the location bar and an onion connection row in the page info bubble for an http or https page on a trusted .onion host (Tor mode) whose security level is NONE or SECURE and that has no mixed or certificate-error content. An http onion page that only displayed mixed content, has a mixed form or displayed content with certificate errors keeps the label with Chromium's warning icon, and the bubble says that parts of the page are not secure; elsewhere Chromium's own indicator stays. The page info bubble shows a .onion host name shortened, with the full name in a tooltip. The security level itself is unchanged. The Tor circuit display keeps showing the site's previous circuit, marked, after "New Tor circuit for this site" until the new one has data, and an open circuit bubble redraws in place when the circuit changes, keeping its buttons and focus (issue #39).
 diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_strings.grdp
 --- a/chrome/app/davidium_ui_strings.grdp
 +++ b/chrome/app/davidium_ui_strings.grdp
@@ -19,7 +19,7 @@ diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_string
  <grit-part>
    <!-- Onion-Location button in the address bar. -->
    <message name="IDS_DAVIDIUM_ONION_AVAILABLE" desc="Text of the button in the address bar that appears when the site says that it also has an onion service (a version of the site on the Tor network, with an address that ends in .onion). Clicking it opens the onion version of the page.">
-@@ -109,4 +117,20 @@
+@@ -109,4 +117,29 @@
    <message name="IDS_DAVIDIUM_NEW_IDENTITY_DO_NOT_WARN" desc="Label of the check box of the New Identity confirmation dialog. If it is checked when the user runs New Identity, the dialog is not shown again (Tor Browser: restart-warning-dialog-do-not-warn-checkbox).">
      Don’t show this warning again
    </message>
@@ -33,6 +33,15 @@ diff --git a/chrome/app/davidium_ui_strings.grdp b/chrome/app/davidium_ui_string
 +  </message>
 +  <message name="IDS_DAVIDIUM_PAGE_INFO_ONION_DETAILS" desc="Details of the connection in the page info bubble for a page on an onion service (a website on the Tor network, with an address that ends in .onion). Onion services are encrypted from end to end and authenticated by their address. The words are Tor Browser's identity-connection-verified (MPL-2.0).">
 +    You are securely connected to this site.
++  </message>
++  <message name="IDS_DAVIDIUM_ONION_SITE_WARNING_ACCESSIBLE" desc="Accessible name of the security icon in the address bar (read by screen readers) when the page is on an onion service (a website on the Tor network, with an address that ends in .onion) and some of its content is not secure, for example an image loaded over an unencrypted connection. The icon is a warning sign; the visible text next to it is 'Onion site'.">
++    Onion site, parts of this page are not secure
++  </message>
++  <message name="IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_SUMMARY" desc="One-line summary, shown with a warning icon, in the page info bubble for a page on an onion service (a website on the Tor network, with an address that ends in .onion) that has content that is not secure, for example an image loaded over an unencrypted connection. The words are Tor Browser's identity-passive-loaded (MPL-2.0).">
++    Parts of this page are not secure (such as images).
++  </message>
++  <message name="IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_DETAILS" desc="Details under the warning summary in the page info bubble for a page on an onion service (a website on the Tor network, with an address that ends in .onion) that has content that is not secure. The connection to the onion service itself is encrypted from end to end. Adapted from Tor Browser's identity-connection-verified and identity-description-passive-loaded-insecure2 (MPL-2.0).">
++    You are securely connected to this site, but this page also contains content that is not secure.
 +  </message>
 +
 +  <!-- Tor circuit bubble. -->
@@ -54,7 +63,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -124,6 +124,15 @@ source_set("onion_location") {
+@@ -124,6 +124,16 @@ source_set("onion_location") {
    public_deps = [ "//url" ]
  }
  
@@ -65,12 +74,13 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 +    "onion_identity_rules.cc",
 +    "onion_identity_rules.h",
 +  ]
++  deps = [ ":tor_control_parse" ]
 +}
 +
  # The pure logic of onion aliases (Tor Browser's OnionAliasStore): the channel's
  # data and key, the checks of an update (timestamp, RSA-PSS signature, gunzip
  # with a limit) and the filter of the rules. No browser objects.
-@@ -288,6 +297,7 @@ test("davidium_unittests") {
+@@ -288,6 +298,7 @@ test("davidium_unittests") {
      "onion_alias_rules_unittest.cc",
      "onion_alias_unittest.cc",
      "onion_auth_temporary_keys_unittest.cc",
@@ -78,7 +88,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "onion_location_unittest.cc",
      "persistent_data_unittest.cc",
      "persistent_settings_unittest.cc",
-@@ -313,6 +323,7 @@ test("davidium_unittests") {
+@@ -313,6 +324,7 @@ test("davidium_unittests") {
      ":new_identity_confirm",
      ":onion_alias_rules",
      ":onion_auth_temporary_keys",
@@ -184,21 +194,59 @@ diff --git a/chrome/browser/davidium/onion_identity_rules.cc b/chrome/browser/da
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_identity_rules.cc
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,55 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/davidium/onion_identity_rules.h"
 +
++#include <string>
++#include <string_view>
++
++#include "chrome/browser/davidium/tor_control_parse.h"
++
 +namespace davidium {
 +
-+bool HasOnionIdentity(const OnionIdentityInputs& inputs) {
-+  return inputs.is_http_or_https && !inputs.is_view_source &&
-+         inputs.host_is_trusted_onion &&
-+         inputs.connection_info_initialized && inputs.level_is_none_or_secure &&
-+         !inputs.is_error_page && !inputs.has_malicious_content_status &&
-+         !inputs.has_mixed_or_bad_cert_content;
++OnionIdentityKind GetOnionIdentityKind(const OnionIdentityInputs& inputs) {
++  if (!inputs.is_http_or_https || inputs.is_view_source ||
++      !inputs.host_is_trusted_onion || !inputs.connection_info_initialized ||
++      !inputs.level_is_none_or_secure || inputs.is_error_page ||
++      inputs.has_malicious_content_status) {
++    return OnionIdentityKind::kNone;
++  }
++  // Insecure content that ran leaves Chromium's indicator, which warns (the
++  // level is WARNING or DANGEROUS then; this keeps the rule right by itself).
++  if (inputs.has_ran_insecure_content) {
++    return OnionIdentityKind::kNone;
++  }
++  if (!inputs.has_displayed_insecure_content) {
++    return OnionIdentityKind::kSecure;
++  }
++  // An https page that displayed insecure content keeps Chromium's own
++  // indicator and its specific text in the page info bubble (mixed form, mixed
++  // content, certificate errors); the warning mark is for an http page, which
++  // security_state leaves at NONE.
++  return inputs.is_https ? OnionIdentityKind::kNone
++                         : OnionIdentityKind::kWarning;
++}
++
++std::string ShortenOnionNameForDisplay(std::string_view name) {
++  // A port is ":" and digits at the end. Anything else (an IPv6 literal, a name
++  // that is not a host) is shortened as it is, which leaves it alone: it does
++  // not end in ".onion".
++  std::string_view host = name;
++  std::string_view port;
++  const size_t colon = name.rfind(':');
++  if (colon != std::string_view::npos && colon + 1 < name.size() &&
++      name.find_first_not_of("0123456789", colon + 1) ==
++          std::string_view::npos) {
++    host = name.substr(0, colon);
++    port = name.substr(colon);
++  }
++  std::string shortened = ShortenOnionAddress(host);
++  shortened.append(port);
++  return shortened;
 +}
 +
 +}  // namespace davidium
@@ -206,13 +254,16 @@ diff --git a/chrome/browser/davidium/onion_identity_rules.h b/chrome/browser/dav
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_identity_rules.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,103 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef CHROME_BROWSER_DAVIDIUM_ONION_IDENTITY_RULES_H_
 +#define CHROME_BROWSER_DAVIDIUM_ONION_IDENTITY_RULES_H_
++
++#include <string>
++#include <string_view>
 +
 +namespace davidium {
 +
@@ -225,23 +276,35 @@ new file mode 100644
 +// (browser-siteIdentity.js, `_uriIsOnionHost`: the classes onionVerifiedDomain
 +// and onionUnknownIdentity, whose icon replaces the lock; the identity panel
 +// says "Connection secure", and the "Verified by" row is hidden when the page
-+// has no certificate). Where Tor Browser would show a warning (mixed content,
-+// a certificate the user overrode) it shows the onion icon with a warning
-+// mark, and a page that failed to load keeps the neutral error icon. davidium
++// has no certificate). Where Tor Browser warns it keeps the onion icon and adds
++// a mark: onion-warning.svg for passive mixed content that loaded and for a
++// certificate the user overrode, onion-slash.svg for mixed active content that
++// loaded. A page that failed to load keeps the neutral error icon. davidium
 +// has no onion icon (it is Tor Project artwork), so the identity is a label
-+// and Chromium's secure-page icon, and in the cases above it leaves Chromium's
-+// own indicator. That indicator warns when the security level is WARNING or
-+// DANGEROUS: an https onion page with mixed content or certificate errors, an
-+// http onion page that ran mixed content. It does NOT warn for an http onion
-+// page that only displayed mixed content, contained a mixed form or displayed
-+// content with certificate errors: security_state returns NONE for a
-+// trustworthy http page before it looks at those flags, so the page gets
-+// Chromium's neutral info icon and no label, and no warning (Tor Browser shows
-+// the onion icon with a warning mark there). The label is withheld so that the
-+// page does not look secure; the level is not changed (see onion_identity.h).
++// ("Onion site") and an icon of Chromium's own:
++//  * the secure-page icon for a page without trouble (kSecure);
++//  * Chromium's warning icon for an http onion page that only displayed
++//    insecure content (kWarning): passive mixed content, a mixed form or
++//    displayed content with certificate errors. security_state returns NONE
++//    for a trustworthy http page before it looks at those flags, so without
++//    this the page would get the neutral info icon, no label and no warning at
++//    all. The label stays, so the page is still known as an onion site, and the
++//    page info bubble says that parts of the page are not secure;
++//  * Chromium's own indicator for the rest (kNone). It warns when the security
++//    level is WARNING or DANGEROUS: an https onion page with mixed content or
++//    certificate errors (level DANGEROUS for a certificate error), an http
++//    onion page that ran mixed content. An https onion page that displayed
++//    insecure content at level NONE (a mixed form, displayed content with
++//    certificate errors) also keeps Chromium's indicator and its specific text
++//    in the page info bubble, so that the bubble does not replace it with the
++//    one wording of the warning mark.
++// The security level is never changed (see onion_identity.h): this only
++// chooses what the indicator shows.
 +struct OnionIdentityInputs {
 +  // The URL of the page is http or https.
 +  bool is_http_or_https = false;
++  // The URL of the page is https (a cryptographic scheme).
++  bool is_https = false;
 +  // The entry is a view-source: page. Its security state carries the URL of
 +  // the page that is shown, not the view-source: one, so a source view of an
 +  // onion page would otherwise look like the page itself.
@@ -259,15 +322,38 @@ new file mode 100644
 +  bool is_error_page = false;
 +  // Safe Browsing or a policy flagged the site.
 +  bool has_malicious_content_status = false;
-+  // The page displayed or ran mixed content, or content with certificate
-+  // errors.
-+  bool has_mixed_or_bad_cert_content = false;
++  // The page displayed insecure content: passive mixed content
++  // (displayed_mixed_content), a form that submits to an insecure address
++  // (contained_mixed_form) or content with certificate errors
++  // (displayed_content_with_cert_errors).
++  bool has_displayed_insecure_content = false;
++  // The page ran insecure content: active mixed content (ran_mixed_content) or
++  // a script or frame with certificate errors (ran_content_with_cert_errors).
++  bool has_ran_insecure_content = false;
 +};
 +
-+// True if the page gets the onion site identity: a label "Onion site" and the
-+// secure-page icon in the location bar, and the onion description in the page
-+// info bubble. Never changes the security level.
-+bool HasOnionIdentity(const OnionIdentityInputs& inputs);
++enum class OnionIdentityKind {
++  // No onion identity: Chromium's own indicator is shown.
++  kNone,
++  // The label "Onion site" and the secure-page icon.
++  kSecure,
++  // The label and Chromium's warning icon: an onion page, and parts of it are
++  // not secure.
++  kWarning,
++};
++
++// What the page gets in the location bar and in the page info bubble (see
++// OnionIdentityInputs). Never changes the security level.
++OnionIdentityKind GetOnionIdentityKind(const OnionIdentityInputs& inputs);
++
++// A site name for the title of the page info bubble ("host" or "host:port",
++// the way the bubble shows the subject), with an onion address shortened as Tor
++// Browser 16.0 does it in its identity panel (TorUIUtils.shortenOnionAddress(),
++// tor-browser#42091, used by getHostForDisplay()): the first 6 characters, an
++// ellipsis (U+2026, in UTF-8) and the last 12 characters, for a ".onion" host
++// of more than 21 characters that is not a ".tor.onion" alias. A port stays
++// after the shortened host. Any other name is returned as it is.
++std::string ShortenOnionNameForDisplay(std::string_view name);
 +
 +}  // namespace davidium
 +
@@ -276,7 +362,7 @@ diff --git a/chrome/browser/davidium/onion_identity_rules_unittest.cc b/chrome/b
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/davidium/onion_identity_rules_unittest.cc
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,202 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -304,35 +390,36 @@ new file mode 100644
 +TEST(OnionIdentityRulesTest, ANormalOnionPageHasTheIdentity) {
 +  // http://<name>.onion/ (security level NONE) and https://<name>.onion/ with a
 +  // valid certificate (SECURE) are told apart by nothing here.
-+  EXPECT_TRUE(HasOnionIdentity(Healthy()));
++  EXPECT_EQ(OnionIdentityKind::kSecure, GetOnionIdentityKind(Healthy()));
 +}
 +
 +TEST(OnionIdentityRulesTest, TheDefaultInputsAreNotAnOnionPage) {
-+  EXPECT_FALSE(HasOnionIdentity(OnionIdentityInputs()));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKind(OnionIdentityInputs()));
 +}
 +
 +TEST(OnionIdentityRulesTest, OnlyHttpAndHttpsPagesOnATrustedOnionHostCount) {
 +  OnionIdentityInputs inputs = Healthy();
 +  inputs.is_http_or_https = false;  // about:, chrome:, file:.
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +
 +  // A source view of an onion page: the security state has the URL of the page
 +  // that is shown, with is_view_source set.
 +  inputs = Healthy();
 +  inputs.is_view_source = true;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +
 +  inputs = Healthy();
 +  // Not a .onion host, or direct (no-Tor) mode, where the name is not
 +  // authenticated by its address.
 +  inputs.host_is_trusted_onion = false;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +}
 +
 +TEST(OnionIdentityRulesTest, ALoadingPageIsNotLabeledYet) {
 +  OnionIdentityInputs inputs = Healthy();
 +  inputs.connection_info_initialized = false;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +}
 +
 +TEST(OnionIdentityRulesTest, AWarningOrDangerLevelKeepsChromiumsIndicator) {
@@ -340,28 +427,141 @@ new file mode 100644
 +  // error, mixed content that ran, a data: page.
 +  OnionIdentityInputs inputs = Healthy();
 +  inputs.level_is_none_or_secure = false;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +}
 +
 +TEST(OnionIdentityRulesTest, ErrorPagesAndFlaggedSitesAreLeftAlone) {
 +  OnionIdentityInputs inputs = Healthy();
 +  inputs.is_error_page = true;  // The onion error pages are error pages.
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +
 +  inputs = Healthy();
 +  inputs.has_malicious_content_status = true;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
 +}
 +
-+TEST(OnionIdentityRulesTest, MixedContentKeepsTheWarning) {
-+  // Tor Browser shows the onion icon with a warning mark here. davidium keeps
-+  // Chromium's indicator, so that the page does not look secure: for an https
-+  // page or an http page that ran mixed content that indicator is a warning,
-+  // for displayed mixed content on an http page it is the neutral icon (the
-+  // level stays NONE).
++TEST(OnionIdentityRulesTest, DisplayedInsecureContentGetsTheWarningMark) {
++  // An http onion page (security level NONE) that displayed passive mixed
++  // content, contained a mixed form or displayed content with certificate
++  // errors: Tor Browser shows the onion icon with a warning mark. davidium
++  // keeps the label and shows Chromium's warning icon.
 +  OnionIdentityInputs inputs = Healthy();
-+  inputs.has_mixed_or_bad_cert_content = true;
-+  EXPECT_FALSE(HasOnionIdentity(inputs));
++  inputs.has_displayed_insecure_content = true;
++  EXPECT_EQ(OnionIdentityKind::kWarning, GetOnionIdentityKind(inputs));
++}
++
++TEST(OnionIdentityRulesTest, AnHttpsPageKeepsChromiumsTextForDisplayedContent) {
++  // An https page at level NONE with a mixed form or displayed content with
++  // certificate errors keeps Chromium's indicator and its specific text in the
++  // page info bubble: the warning mark and its one wording are for http pages.
++  OnionIdentityInputs inputs = Healthy();
++  inputs.is_https = true;
++  EXPECT_EQ(OnionIdentityKind::kSecure, GetOnionIdentityKind(inputs));
++  inputs.has_displayed_insecure_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
++}
++
++TEST(OnionIdentityRulesTest, InsecureContentThatRanKeepsChromiumsIndicator) {
++  // Mixed active content that loaded: the level is WARNING or DANGEROUS then
++  // and Chromium's own indicator warns. The rule agrees even where the level
++  // is not looked at.
++  OnionIdentityInputs inputs = Healthy();
++  inputs.has_ran_insecure_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
++
++  inputs.has_displayed_insecure_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone, GetOnionIdentityKind(inputs));
++}
++
++TEST(OnionIdentityRulesTest, TheWarningMarkNeedsEveryOtherCondition) {
++  // The warning mark is a variant of the identity, not a way around its
++  // conditions.
++  const auto kind_with = [](auto change) {
++    OnionIdentityInputs inputs = Healthy();
++    inputs.has_displayed_insecure_content = true;
++    change(inputs);
++    return GetOnionIdentityKind(inputs);
++  };
++  EXPECT_EQ(OnionIdentityKind::kWarning, kind_with([](auto&) {}));
++  EXPECT_EQ(OnionIdentityKind::kNone, kind_with([](OnionIdentityInputs& i) {
++              i.level_is_none_or_secure = false;
++            }));
++  EXPECT_EQ(OnionIdentityKind::kNone, kind_with([](OnionIdentityInputs& i) {
++              i.host_is_trusted_onion = false;  // Direct mode.
++            }));
++  EXPECT_EQ(OnionIdentityKind::kNone, kind_with([](OnionIdentityInputs& i) {
++              i.is_http_or_https = false;
++            }));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            kind_with([](OnionIdentityInputs& i) { i.is_view_source = true; }));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            kind_with([](OnionIdentityInputs& i) { i.is_error_page = true; }));
++  EXPECT_EQ(OnionIdentityKind::kNone, kind_with([](OnionIdentityInputs& i) {
++              i.has_malicious_content_status = true;
++            }));
++  EXPECT_EQ(OnionIdentityKind::kNone, kind_with([](OnionIdentityInputs& i) {
++              i.connection_info_initialized = false;
++            }));
++}
++
++namespace {
++
++// A v3 onion address: 56 characters and ".onion".
++constexpr char kServiceId[] =
++    "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx";
++
++std::string Shortened(const std::string& host) {
++  return host.substr(0, 6) + "\xE2\x80\xA6" + host.substr(host.size() - 12);
++}
++
++}  // namespace
++
++TEST(ShortenOnionNameForDisplayTest, ShortensALongOnionHost) {
++  const std::string host = std::string(kServiceId) + ".onion";
++  // The first 6 characters, an ellipsis and the last 12 (TorUIUtils.sys.mjs).
++  EXPECT_EQ(std::string("abcdef\xE2\x80\xA6") + "stuvwx.onion",
++            ShortenOnionNameForDisplay(host));
++  EXPECT_EQ(Shortened(host), ShortenOnionNameForDisplay(host));
++}
++
++TEST(ShortenOnionNameForDisplayTest, KeepsTheLastCharactersOfTheAddress) {
++  // The end of the address is what tells two services apart when the start is
++  // the same, and is what the user compares.
++  const std::string a = std::string(kServiceId) + ".onion";
++  std::string b = a;
++  b[b.size() - 8] = 'q';
++  EXPECT_NE(ShortenOnionNameForDisplay(a), ShortenOnionNameForDisplay(b));
++}
++
++TEST(ShortenOnionNameForDisplayTest, KeepsAPort) {
++  const std::string host = std::string(kServiceId) + ".onion";
++  EXPECT_EQ(Shortened(host) + ":8080",
++            ShortenOnionNameForDisplay(host + ":8080"));
++}
++
++TEST(ShortenOnionNameForDisplayTest, LeavesTheRestAlone) {
++  // 21 characters or fewer: the boundary of Tor Browser's rule.
++  EXPECT_EQ("short.onion", ShortenOnionNameForDisplay("short.onion"));
++  const std::string at_limit = "abcdefghijklmnop.onion";  // 22 characters.
++  EXPECT_EQ(22u, at_limit.size());
++  EXPECT_EQ(Shortened(at_limit), ShortenOnionNameForDisplay(at_limit));
++  const std::string at_21 = "abcdefghijklmno.onion";
++  EXPECT_EQ(21u, at_21.size());
++  EXPECT_EQ(at_21, ShortenOnionNameForDisplay(at_21));
++  // Not an onion host.
++  EXPECT_EQ("example.com", ShortenOnionNameForDisplay("example.com"));
++  EXPECT_EQ(
++      "a-very-long-host-name.example.com:8443",
++      ShortenOnionNameForDisplay("a-very-long-host-name.example.com:8443"));
++  EXPECT_EQ("", ShortenOnionNameForDisplay(""));
++  // An alias (Tor Browser's *.tor.onion names) is short already and stays.
++  const std::string alias = "a-long-alias-name-for-a-site.tor.onion";
++  EXPECT_EQ(alias, ShortenOnionNameForDisplay(alias));
++  EXPECT_EQ(alias + ":443", ShortenOnionNameForDisplay(alias + ":443"));
++  // ".onion" in the middle of a name does not count.
++  EXPECT_EQ("abcdefghijklmnopqrstuvwxyz.onion.example.com",
++            ShortenOnionNameForDisplay(
++                "abcdefghijklmnopqrstuvwxyz.onion.example.com"));
 +}
 +
 +}  // namespace davidium
@@ -791,7 +991,7 @@ diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BU
    deps = [
      ":crypto_address_warning",
      ":tor_circuit_dialog",
-@@ -41,6 +42,28 @@ source_set("davidium") {
+@@ -41,6 +42,29 @@ source_set("davidium") {
    ]
  }
  
@@ -804,14 +1004,15 @@ diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BU
 +  deps = [
 +    "//base",
 +    "//chrome/app:generated_resources",
-+    "//chrome/browser/davidium:onion_identity_rules",
 +    "//components/omnibox/browser:vector_icons",
++    "//components/vector_icons",
 +    "//net",
 +    "//ui/base",
 +    "//ui/gfx",
 +    "//url",
 +  ]
 +  public_deps = [
++    "//chrome/browser/davidium:onion_identity_rules",
 +    "//components/page_info",
 +    "//components/security_state/core",
 +  ]
@@ -820,7 +1021,7 @@ diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BU
  # The Tor circuit display (shown from the address bar button).
  source_set("tor_circuit_dialog") {
    sources = [
-@@ -58,8 +81,9 @@ source_set("tor_circuit_dialog") {
+@@ -58,8 +82,9 @@ source_set("tor_circuit_dialog") {
      "//url",
    ]
  
@@ -832,7 +1033,7 @@ diff --git a/chrome/browser/ui/davidium/BUILD.gn b/chrome/browser/ui/davidium/BU
  }
  
  # The warning about a cryptocurrency address copied from a page that is not
-@@ -83,3 +107,17 @@ source_set("crypto_address_warning") {
+@@ -83,3 +108,17 @@ source_set("crypto_address_warning") {
      "//url",
    ]
  }
@@ -854,16 +1055,20 @@ diff --git a/chrome/browser/ui/davidium/onion_identity.cc b/chrome/browser/ui/da
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/davidium/onion_identity.cc
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,96 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/davidium/onion_identity.h"
 +
++#include <string>
++
++#include "base/strings/utf_string_conversions.h"
 +#include "chrome/browser/davidium/onion_identity_rules.h"
 +#include "chrome/grit/generated_resources.h"
 +#include "components/omnibox/browser/vector_icons.h"  // nogncheck
++#include "components/vector_icons/vector_icons.h"
 +#include "net/base/is_potentially_trustworthy.h"
 +#include "ui/base/l10n/l10n_util.h"
 +#include "ui/base/ui_base_features.h"
@@ -871,10 +1076,12 @@ new file mode 100644
 +
 +namespace davidium {
 +
-+bool IsOnionIdentityPage(security_state::SecurityLevel level,
-+                         const security_state::VisibleSecurityState& state) {
++OnionIdentityKind GetOnionIdentityKindForPage(
++    security_state::SecurityLevel level,
++    const security_state::VisibleSecurityState& state) {
 +  OnionIdentityInputs inputs;
 +  inputs.is_http_or_https = state.url.SchemeIsHTTPOrHTTPS();
++  inputs.is_https = state.url.SchemeIsCryptographic();
 +  inputs.is_view_source = state.is_view_source;
 +  // A .onion host, unless this is the direct (no-Tor) mode, which switches
 +  // net::kOnionPotentiallyTrustworthy off: without Tor a .onion name is not
@@ -887,15 +1094,27 @@ new file mode 100644
 +  inputs.has_malicious_content_status =
 +      state.malicious_content_status !=
 +      security_state::MALICIOUS_CONTENT_STATUS_NONE;
-+  inputs.has_mixed_or_bad_cert_content =
++  inputs.has_displayed_insecure_content =
 +      state.displayed_mixed_content || state.contained_mixed_form ||
-+      state.ran_mixed_content || state.displayed_content_with_cert_errors ||
-+      state.ran_content_with_cert_errors;
-+  return HasOnionIdentity(inputs);
++      state.displayed_content_with_cert_errors;
++  inputs.has_ran_insecure_content =
++      state.ran_mixed_content || state.ran_content_with_cert_errors;
++  return GetOnionIdentityKind(inputs);
 +}
 +
 +std::u16string GetOnionSiteLabel() {
 +  return l10n_util::GetStringUTF16(IDS_DAVIDIUM_ONION_SITE_LABEL);
++}
++
++std::u16string GetOnionSiteWarningAccessibleLabel() {
++  return l10n_util::GetStringUTF16(IDS_DAVIDIUM_ONION_SITE_WARNING_ACCESSIBLE);
++}
++
++const gfx::VectorIcon& GetOnionSiteWarningIcon() {
++  // The icon of security_state::WARNING (location_bar_model_util.cc).
++  return features::IsRoundedIconsEnabled()
++             ? vector_icons::kWarningIcon
++             : vector_icons::kNotSecureWarningChromeRefreshOldIcon;
 +}
 +
 +const gfx::VectorIcon& GetOnionSiteIcon() {
@@ -905,16 +1124,31 @@ new file mode 100644
 +             : omnibox::kSecurePageInfoChromeRefreshOldIcon;
 +}
 +
-+std::unique_ptr<PageInfoUI::SecurityDescription>
-+CreateOnionSecurityDescription() {
++std::unique_ptr<PageInfoUI::SecurityDescription> CreateOnionSecurityDescription(
++    bool warning) {
 +  auto description = std::make_unique<PageInfoUI::SecurityDescription>();
-+  description->summary_style = PageInfoUI::SecuritySummaryColor::GREEN;
-+  description->summary =
-+      l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_SUMMARY);
-+  description->details =
-+      l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_DETAILS);
++  if (warning) {
++    // Red, so that the bubble shows the summary with Chromium's warning icon
++    // (the green style is a button that opens the security page).
++    description->summary_style = PageInfoUI::SecuritySummaryColor::RED;
++    description->summary =
++        l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_SUMMARY);
++    description->details =
++        l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_WARNING_DETAILS);
++  } else {
++    description->summary_style = PageInfoUI::SecuritySummaryColor::GREEN;
++    description->summary =
++        l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_SUMMARY);
++    description->details =
++        l10n_util::GetStringUTF16(IDS_DAVIDIUM_PAGE_INFO_ONION_DETAILS);
++  }
 +  description->type = PageInfoUI::SecurityDescriptionType::CONNECTION;
 +  return description;
++}
++
++std::u16string GetOnionSiteDisplayName(const std::u16string& subject_name) {
++  return base::UTF8ToUTF16(
++      ShortenOnionNameForDisplay(base::UTF16ToUTF8(subject_name)));
 +}
 +
 +}  // namespace davidium
@@ -922,7 +1156,7 @@ diff --git a/chrome/browser/ui/davidium/onion_identity.h b/chrome/browser/ui/dav
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/davidium/onion_identity.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,77 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -933,6 +1167,7 @@ new file mode 100644
 +#include <memory>
 +#include <string>
 +
++#include "chrome/browser/davidium/onion_identity_rules.h"
 +#include "components/page_info/page_info_ui.h"
 +#include "components/security_state/core/security_state.h"
 +
@@ -949,11 +1184,13 @@ new file mode 100644
 +// and when it applies. It changes nothing about the security level: every
 +// security decision keeps using security_state as it is.
 +
-+// True if the page whose security level is `level` and whose security state is
-+// `state` gets the onion site identity (HasOnionIdentity() of
-+// onion_identity_rules.h, with the inputs read from `state`).
-+bool IsOnionIdentityPage(security_state::SecurityLevel level,
-+                         const security_state::VisibleSecurityState& state);
++// What the page whose security level is `level` and whose security state is
++// `state` gets: no onion identity, the identity, or the identity with a
++// warning mark (GetOnionIdentityKind() of onion_identity_rules.h, with the
++// inputs read from `state`).
++OnionIdentityKind GetOnionIdentityKindForPage(
++    security_state::SecurityLevel level,
++    const security_state::VisibleSecurityState& state);
 +
 +// The label of the location bar chip: "Onion site". Tor Browser shows an onion
 +// icon and no text; there is no onion icon here (it is Tor Project artwork), so
@@ -961,18 +1198,38 @@ new file mode 100644
 +// indicator.
 +std::u16string GetOnionSiteLabel();
 +
++// The accessible name of the chip of a page with a warning mark: the label and
++// that parts of the page are not secure. (The icon alone carries the mark for
++// sighted users; the label does not say it.)
++std::u16string GetOnionSiteWarningAccessibleLabel();
++
 +// The icon of the chip: Chromium's secure-page icon, as for any page whose
 +// connection is secure. Tor Browser calls the connection of an onion page
 +// "secure" (the identity panel says "Connection secure"), because an onion
 +// service is end-to-end encrypted and authenticated by its address.
 +const gfx::VectorIcon& GetOnionSiteIcon();
 +
++// The icon of the chip of a page with a warning mark: Chromium's own warning
++// icon (the one of the "Not secure" indicator). Tor Browser shows its onion
++// icon with a warning mark (onion-warning.svg); that icon is Tor Project
++// artwork, so it is not copied.
++const gfx::VectorIcon& GetOnionSiteWarningIcon();
++
 +// The connection row of the page info bubble for an onion page, in place of
 +// "Not secure" (http) or "Connection is secure" (https). Tor Browser's page
 +// info says "Connection encrypted (Onion site)" and its identity panel says
-+// "You are securely connected to this site." The summary is green.
-+std::unique_ptr<PageInfoUI::SecurityDescription>
-+CreateOnionSecurityDescription();
++// "You are securely connected to this site." The summary is green. With
++// `warning` (the page displayed content that is not secure) the summary is the
++// warning of Tor Browser's identity panel, "Parts of this page are not secure
++// (such as images).", in red, and the details say that the connection is
++// secure and that content on the page was loaded in a way that is not.
++std::unique_ptr<PageInfoUI::SecurityDescription> CreateOnionSecurityDescription(
++    bool warning = false);
++
++// The name of the site for the title of the page info bubble: an onion address
++// that is long is shortened the way Tor Browser's identity panel does it (see
++// ShortenOnionNameForDisplay()); any other name is returned as it is.
++std::u16string GetOnionSiteDisplayName(const std::u16string& subject_name);
 +
 +}  // namespace davidium
 +
@@ -981,7 +1238,7 @@ diff --git a/chrome/browser/ui/davidium/onion_identity_unittest.cc b/chrome/brow
 new file mode 100644
 --- /dev/null
 +++ b/chrome/browser/ui/davidium/onion_identity_unittest.cc
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,240 @@
 +// Copyright 2026 The davidium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1013,29 +1270,39 @@ new file mode 100644
 +// trustworthy http .onion page, SECURE for an https page with a valid
 +// certificate. The identity does not change them, it only reads them.
 +TEST(OnionIdentityTest, HttpAndHttpsOnionPages) {
-+  EXPECT_TRUE(IsOnionIdentityPage(
-+      security_state::NONE,
-+      StateFor("http://abcdefghijklmnop.onion/path")));
-+  EXPECT_TRUE(IsOnionIdentityPage(
-+      security_state::SECURE,
-+      StateFor("https://abcdefghijklmnop.onion/path")));
++  EXPECT_EQ(OnionIdentityKind::kSecure,
++            GetOnionIdentityKindForPage(
++                security_state::NONE,
++                StateFor("http://abcdefghijklmnop.onion/path")));
++  EXPECT_EQ(OnionIdentityKind::kSecure,
++            GetOnionIdentityKindForPage(
++                security_state::SECURE,
++                StateFor("https://abcdefghijklmnop.onion/path")));
 +  // A subdomain of an onion service is on the .onion host too.
-+  EXPECT_TRUE(IsOnionIdentityPage(
-+      security_state::NONE, StateFor("http://www.abcdefghijklmnop.onion/")));
++  EXPECT_EQ(OnionIdentityKind::kSecure,
++            GetOnionIdentityKindForPage(
++                security_state::NONE,
++                StateFor("http://www.abcdefghijklmnop.onion/")));
 +}
 +
 +TEST(OnionIdentityTest, OtherPagesAreNotOnionPages) {
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::SECURE,
-+                                   StateFor("https://example.com/")));
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE,
-+                                   StateFor("http://localhost/")));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::SECURE,
++                                        StateFor("https://example.com/")));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE,
++                                        StateFor("http://localhost/")));
 +  // A name that only contains "onion".
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::SECURE,
-+                                   StateFor("https://onion.example.com/")));
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE,
-+                                   StateFor("http://example.com/x.onion")));
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE,
-+                                   StateFor("view-source:http://a.onion/")));
++  EXPECT_EQ(
++      OnionIdentityKind::kNone,
++      GetOnionIdentityKindForPage(security_state::SECURE,
++                                  StateFor("https://onion.example.com/")));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(
++                security_state::NONE, StateFor("http://example.com/x.onion")));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(
++                security_state::NONE, StateFor("view-source:http://a.onion/")));
 +}
 +
 +// The security state of a view-source: entry has the URL of the page that is
@@ -1044,51 +1311,110 @@ new file mode 100644
 +TEST(OnionIdentityTest, ViewSourceOfAnOnionPageIsNotTheOnionPage) {
 +  security_state::VisibleSecurityState state =
 +      StateFor("http://abcdefghijklmnop.onion/");
-+  EXPECT_TRUE(IsOnionIdentityPage(security_state::NONE, state));
++  EXPECT_EQ(OnionIdentityKind::kSecure,
++            GetOnionIdentityKindForPage(security_state::NONE, state));
 +  state.is_view_source = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, state));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, state));
 +  state = StateFor("https://abcdefghijklmnop.onion/");
 +  state.is_view_source = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, state));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, state));
 +}
 +
 +TEST(OnionIdentityTest, WarningStatesKeepChromiumsIndicator) {
 +  const security_state::VisibleSecurityState state =
 +      StateFor("http://abcdefghijklmnop.onion/");
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::WARNING, state));
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::DANGEROUS, state));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::WARNING, state));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::DANGEROUS, state));
 +
-+  // Mixed content, or content with certificate errors, even where the level
-+  // stays NONE.
-+  security_state::VisibleSecurityState mixed = state;
-+  mixed.displayed_mixed_content = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, mixed));
-+  mixed = state;
-+  mixed.contained_mixed_form = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, mixed));
-+  mixed = state;
-+  mixed.ran_mixed_content = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, mixed));
-+  mixed = state;
-+  mixed.displayed_content_with_cert_errors = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, mixed));
++  // Insecure content that ran: the level is WARNING, and Chromium's own
++  // indicator warns. (Even if the level stayed NONE, the page gets no
++  // identity.)
++  security_state::VisibleSecurityState ran = state;
++  ran.ran_mixed_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, ran));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::WARNING, ran));
++  ran = state;
++  ran.ran_content_with_cert_errors = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, ran));
 +
 +  security_state::VisibleSecurityState flagged = state;
 +  flagged.malicious_content_status =
 +      security_state::MALICIOUS_CONTENT_STATUS_MALWARE;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, flagged));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, flagged));
++}
++
++// An http onion page is NONE for security_state even when it displayed mixed
++// content, contained a mixed form or displayed content with certificate errors
++// (the flags are looked at only for a page with a certificate), so Chromium's
++// own indicator is the neutral icon. These pages get the identity with a
++// warning mark (Tor Browser: the onion icon with a warning mark). The level is
++// not changed: the tests pass NONE, as security_state returns it.
++TEST(OnionIdentityTest, DisplayedInsecureContentGetsTheWarningMark) {
++  const security_state::VisibleSecurityState state =
++      StateFor("http://abcdefghijklmnop.onion/");
++  EXPECT_EQ(OnionIdentityKind::kSecure,
++            GetOnionIdentityKindForPage(security_state::NONE, state));
++
++  security_state::VisibleSecurityState mixed = state;
++  mixed.displayed_mixed_content = true;
++  EXPECT_EQ(OnionIdentityKind::kWarning,
++            GetOnionIdentityKindForPage(security_state::NONE, mixed));
++  mixed = state;
++  mixed.contained_mixed_form = true;
++  EXPECT_EQ(OnionIdentityKind::kWarning,
++            GetOnionIdentityKindForPage(security_state::NONE, mixed));
++  mixed = state;
++  mixed.displayed_content_with_cert_errors = true;
++  EXPECT_EQ(OnionIdentityKind::kWarning,
++            GetOnionIdentityKindForPage(security_state::NONE, mixed));
++
++  // The same flags on an https onion page: with displayed mixed content its
++  // level is WARNING already (kDisplayedInsecureContentWarningLevel), and
++  // Chromium's indicator warns. A mixed form or displayed content with
++  // certificate errors leaves the level at NONE; the page keeps Chromium's
++  // indicator and its specific text in the page info bubble, so no warning
++  // mark either.
++  security_state::VisibleSecurityState https =
++      StateFor("https://abcdefghijklmnop.onion/");
++  https.displayed_mixed_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::WARNING, https));
++  https = StateFor("https://abcdefghijklmnop.onion/");
++  https.contained_mixed_form = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, https));
++  https = StateFor("https://abcdefghijklmnop.onion/");
++  https.displayed_content_with_cert_errors = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, https));
++
++  // And not for other hosts.
++  security_state::VisibleSecurityState other = StateFor("http://localhost/");
++  other.displayed_mixed_content = true;
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, other));
 +}
 +
 +TEST(OnionIdentityTest, ErrorAndLoadingPagesAreLeftAlone) {
 +  security_state::VisibleSecurityState error_page =
 +      StateFor("http://abcdefghijklmnop.onion/");
 +  error_page.is_error_page = true;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, error_page));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, error_page));
 +
 +  security_state::VisibleSecurityState loading =
 +      StateFor("http://abcdefghijklmnop.onion/");
 +  loading.connection_info_initialized = false;
-+  EXPECT_FALSE(IsOnionIdentityPage(security_state::NONE, loading));
++  EXPECT_EQ(OnionIdentityKind::kNone,
++            GetOnionIdentityKindForPage(security_state::NONE, loading));
 +}
 +
 +// In the direct (no-Tor) mode OnionPotentiallyTrustworthy is switched off: a
@@ -1097,10 +1423,14 @@ new file mode 100644
 +TEST(OnionIdentityTest, NotInTheDirectMode) {
 +  base::test::ScopedFeatureList feature_list;
 +  feature_list.InitAndDisableFeature(net::kOnionPotentiallyTrustworthy);
-+  EXPECT_FALSE(IsOnionIdentityPage(
-+      security_state::NONE, StateFor("http://abcdefghijklmnop.onion/")));
-+  EXPECT_FALSE(IsOnionIdentityPage(
-+      security_state::SECURE, StateFor("https://abcdefghijklmnop.onion/")));
++  EXPECT_EQ(
++      OnionIdentityKind::kNone,
++      GetOnionIdentityKindForPage(security_state::NONE,
++                                  StateFor("http://abcdefghijklmnop.onion/")));
++  EXPECT_EQ(
++      OnionIdentityKind::kNone,
++      GetOnionIdentityKindForPage(security_state::SECURE,
++                                  StateFor("https://abcdefghijklmnop.onion/")));
 +}
 +
 +TEST(OnionIdentityTest, TheLabelAndTheDescription) {
@@ -1108,72 +1438,297 @@ new file mode 100644
 +  const std::unique_ptr<PageInfoUI::SecurityDescription> description =
 +      CreateOnionSecurityDescription();
 +  ASSERT_TRUE(description);
-+  EXPECT_EQ(PageInfoUI::SecuritySummaryColor::GREEN, description->summary_style);
++  EXPECT_EQ(PageInfoUI::SecuritySummaryColor::GREEN,
++            description->summary_style);
 +  EXPECT_EQ(PageInfoUI::SecurityDescriptionType::CONNECTION, description->type);
 +  EXPECT_FALSE(description->summary.empty());
 +  EXPECT_FALSE(description->details.empty());
++}
++
++TEST(OnionIdentityTest, TheWarningMarkHasItsOwnWordsAndIcon) {
++  const std::unique_ptr<PageInfoUI::SecurityDescription> secure =
++      CreateOnionSecurityDescription(/*warning=*/false);
++  const std::unique_ptr<PageInfoUI::SecurityDescription> warning =
++      CreateOnionSecurityDescription(/*warning=*/true);
++  ASSERT_TRUE(secure);
++  ASSERT_TRUE(warning);
++  // Red, so that the bubble shows the summary with the warning icon.
++  EXPECT_EQ(PageInfoUI::SecuritySummaryColor::RED, warning->summary_style);
++  EXPECT_EQ(PageInfoUI::SecurityDescriptionType::CONNECTION, warning->type);
++  EXPECT_FALSE(warning->summary.empty());
++  EXPECT_FALSE(warning->details.empty());
++  EXPECT_NE(secure->summary, warning->summary);
++  EXPECT_NE(secure->details, warning->details);
++
++  EXPECT_FALSE(GetOnionSiteWarningAccessibleLabel().empty());
++  EXPECT_NE(GetOnionSiteLabel(), GetOnionSiteWarningAccessibleLabel());
++  EXPECT_NE(&GetOnionSiteIcon(), &GetOnionSiteWarningIcon());
++}
++
++// The title of the page info bubble: a long onion address is shortened as Tor
++// Browser's identity panel does it, anything else stays.
++TEST(OnionIdentityTest, TheTitleOfTheBubbleShortensALongOnionAddress) {
++  const std::u16string host =
++      u"abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
++  EXPECT_EQ(u"abcdef\u2026stuvwx.onion", GetOnionSiteDisplayName(host));
++  EXPECT_EQ(u"abcdef\u2026stuvwx.onion:8080",
++            GetOnionSiteDisplayName(host + u":8080"));
++  EXPECT_EQ(u"example.com", GetOnionSiteDisplayName(u"example.com"));
++  EXPECT_EQ(u"short.onion", GetOnionSiteDisplayName(u"short.onion"));
++  EXPECT_EQ(u"", GetOnionSiteDisplayName(u""));
 +}
 +
 +}  // namespace davidium
 diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.cc b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
 --- a/chrome/browser/ui/davidium/tor_circuit_dialog.cc
 +++ b/chrome/browser/ui/davidium/tor_circuit_dialog.cc
-@@ -111,7 +111,8 @@ bool ShouldShowTorCircuit(const GURL& url) {
+@@ -11,8 +11,6 @@
+ #include <vector>
  
- std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
+ #include "base/command_line.h"
+-#include "base/functional/bind.h"
+-#include "base/functional/callback_helpers.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/browser_process.h"
+@@ -27,31 +25,12 @@
+ #include "content/public/browser/reload_type.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/l10n/l10n_util.h"
+-#include "ui/base/models/dialog_model.h"
+-#include "ui/base/mojom/dialog_button.mojom.h"
+ #include "url/gurl.h"
+ 
+ namespace davidium {
+ 
+ namespace {
+ 
+-// "New Tor circuit for this site" (TorDomainIsolator.newCircuitForBrowser()):
+-// the first-party site gets new SOCKS credentials, and the tab reloads without
+-// the cache. The same as NewTorCircuitForActiveTab(), for a tab.
+-void NewCircuitForTab(base::WeakPtr<content::WebContents> web_contents) {
+-  if (!web_contents) {
+-    return;
+-  }
+-  const GURL url = web_contents->GetLastCommittedURL();
+-  if (!url.SchemeIsHTTPOrHTTPS()) {
+-    return;
+-  }
+-  NewCircuitForSite(
+-      Profile::FromBrowserContext(web_contents->GetBrowserContext()), url);
+-  web_contents->GetController().Reload(content::ReloadType::BYPASSING_CACHE,
+-                                       /*check_for_repost=*/true);
+-}
+-
+ bool IsOnionHost(const GURL& url) {
+   return base::EndsWith(url.host(), ".onion",
+                         base::CompareCase::INSENSITIVE_ASCII);
+@@ -104,26 +83,44 @@ std::u16string RelayAddresses(const TorRelayInfo& relay) {
+ 
+ }  // namespace
+ 
++// "New Tor circuit for this site" (TorDomainIsolator.newCircuitForBrowser()):
++// the first-party site gets new SOCKS credentials, and the tab reloads without
++// the cache. The same as NewTorCircuitForActiveTab(), for a tab.
++void NewCircuitForTab(base::WeakPtr<content::WebContents> web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  const GURL url = web_contents->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  NewCircuitForSite(
++      Profile::FromBrowserContext(web_contents->GetBrowserContext()), url);
++  web_contents->GetController().Reload(content::ReloadType::BYPASSING_CACHE,
++                                       /*check_for_repost=*/true);
++}
++
+ bool ShouldShowTorCircuit(const GURL& url) {
+   return url.SchemeIsHTTPOrHTTPS() &&
+          !IsDirectMode(*base::CommandLine::ForCurrentProcess());
+ }
+ 
+-std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
++std::optional<TorCircuitPanelContent> BuildTorCircuitPanelContent(
      base::WeakPtr<content::WebContents> web_contents,
 -    const std::vector<TorRelayInfo>& circuit) {
 +    const TorCircuitLookup& lookup) {
 +  const std::vector<TorRelayInfo>& circuit = lookup.relays;
    if (!web_contents || circuit.empty()) {
-     return nullptr;
+-    return nullptr;
++    return std::nullopt;
    }
-@@ -138,6 +139,14 @@ std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
-         IDS_TOR_CIRCUIT_ALIAS,
-         base::UTF8ToUTF16(ShortenOnionAddress(*alias)))));
+   const GURL url = web_contents->GetLastCommittedURL();
+   if (!ShouldShowTorCircuit(url)) {
+-    return nullptr;
++    return std::nullopt;
    }
+ 
+-  ui::DialogModel::Builder builder;
+-  builder.SetTitle(l10n_util::GetStringFUTF16(
++  TorCircuitPanelContent content;
++  content.title = l10n_util::GetStringFUTF16(
+       IDS_TOR_CIRCUIT_TITLE,
+-      base::UTF8ToUTF16(ShortenOnionAddress(url.host()))));
++      base::UTF8ToUTF16(ShortenOnionAddress(url.host())));
+   // A *.tor.onion short name that has an alias (torCircuitPanel.js,
+   // _getOnionAlias and _updateCircuitPanel): the panel says "Connected to
+   // <long address>" under the heading, and the list ends with the long
+@@ -134,41 +131,47 @@ std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
+   const std::optional<std::string> alias =
+       GetOnionAlias(g_browser_process->local_state(), url.host());
+   if (alias) {
+-    builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringFUTF16(
+-        IDS_TOR_CIRCUIT_ALIAS,
+-        base::UTF8ToUTF16(ShortenOnionAddress(*alias)))));
++    content.paragraphs.push_back(
++        {std::u16string(),
++         l10n_util::GetStringFUTF16(
++             IDS_TOR_CIRCUIT_ALIAS,
++             base::UTF8ToUTF16(ShortenOnionAddress(*alias)))});
++  }
 +  if (lookup.is_previous) {
 +    // After "New Tor circuit for this site" Tor Browser keeps showing the old
 +    // circuit until the new one has data, and does not say so. The list below
 +    // is not the circuit of the credentials the site uses now, so this says
 +    // it (davidium's own line).
-+    builder.AddParagraph(ui::DialogModelLabel(
-+        l10n_util::GetStringUTF16(IDS_DAVIDIUM_TOR_CIRCUIT_PREVIOUS_NOTE)));
-+  }
-   builder.AddParagraph(
-       ui::DialogModelLabel(l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_INTRO)));
-   builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
++    content.paragraphs.push_back(
++        {std::u16string(),
++         l10n_util::GetStringUTF16(IDS_DAVIDIUM_TOR_CIRCUIT_PREVIOUS_NOTE)});
+   }
+-  builder.AddParagraph(
+-      ui::DialogModelLabel(l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_INTRO)));
+-  builder.AddParagraph(ui::DialogModelLabel(std::u16string()),
+-                       l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_THIS_BROWSER));
++  content.paragraphs.push_back(
++      {std::u16string(), l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_INTRO)});
++  content.paragraphs.push_back(
++      {l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_THIS_BROWSER),
++       std::u16string()});
+   for (size_t i = 0; i < circuit.size(); ++i) {
+     const TorRelayInfo& relay = circuit[i];
+-    builder.AddParagraph(ui::DialogModelLabel(RelayAddresses(relay)),
+-                         RelayName(relay, /*is_first=*/i == 0));
++    content.paragraphs.push_back(
++        {RelayName(relay, /*is_first=*/i == 0), RelayAddresses(relay)});
+   }
+   if (IsOnionHost(url)) {
+     // The relays that join the circuit of an onion service are not known to
+     // the client (torCircuitPanel.js, onion-site-relays).
+-    builder.AddParagraph(
+-        ui::DialogModelLabel(std::u16string()),
+-        l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ONION_RELAYS));
++    content.paragraphs.push_back(
++        {l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_ONION_RELAYS),
++         std::u16string()});
+   }
+-  builder.AddParagraph(
+-      ui::DialogModelLabel(std::u16string()),
+-      base::UTF8ToUTF16(ShortenOnionAddress(alias ? *alias : url.host())));
+-  builder.AddParagraph(ui::DialogModelLabel(l10n_util::GetStringUTF16(
+-      circuit.front().is_bridge ? IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE
+-                                : IDS_TOR_CIRCUIT_NEW_GUARD_NOTE)));
+-  builder.AddOkButton(
+-      base::BindOnce(&NewCircuitForTab, web_contents),
+-      ui::DialogModel::Button::Params().SetLabel(
+-          l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_NEW_BUTTON)));
+-  builder.AddCancelButton(
+-      base::DoNothing(),
+-      ui::DialogModel::Button::Params().SetLabel(
+-          l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_CLOSE)));
+-  return builder.Build();
++  content.paragraphs.push_back(
++      {base::UTF8ToUTF16(ShortenOnionAddress(alias ? *alias : url.host())),
++       std::u16string()});
++  content.paragraphs.push_back(
++      {std::u16string(),
++       l10n_util::GetStringUTF16(circuit.front().is_bridge
++                                     ? IDS_TOR_CIRCUIT_NEW_BRIDGE_NOTE
++                                     : IDS_TOR_CIRCUIT_NEW_GUARD_NOTE)});
++  return content;
+ }
+ 
+ }  // namespace davidium
 diff --git a/chrome/browser/ui/davidium/tor_circuit_dialog.h b/chrome/browser/ui/davidium/tor_circuit_dialog.h
 --- a/chrome/browser/ui/davidium/tor_circuit_dialog.h
 +++ b/chrome/browser/ui/davidium/tor_circuit_dialog.h
-@@ -6,9 +6,9 @@
+@@ -5,10 +5,12 @@
+ #ifndef CHROME_BROWSER_UI_DAVIDIUM_TOR_CIRCUIT_DIALOG_H_
  #define CHROME_BROWSER_UI_DAVIDIUM_TOR_CIRCUIT_DIALOG_H_
  
- #include <memory>
--#include <vector>
+-#include <memory>
++#include <optional>
++#include <string>
+ #include <vector>
  
  #include "base/memory/weak_ptr.h"
 +#include "chrome/browser/davidium/tor_circuit_table.h"
  #include "chrome/browser/davidium/tor_control_parse.h"
  
  class GURL;
-@@ -30,17 +30,19 @@ bool ShouldShowTorCircuit(const GURL& url);
- // The content of the Tor circuit display for the first-party site of the tab's
- // last committed URL: this browser, `circuit` (the relays from the guard or
- // bridge to the exit, each with its flag and country, or its bridge type), and
+@@ -17,30 +19,52 @@ namespace content {
+ class WebContents;
+ }
+ 
+-namespace ui {
+-class DialogModel;
+-}
+-
+ namespace davidium {
+ 
+ // True if the Tor circuit of `url` can be shown: Tor mode (not the direct
+ // mode) and an http or https URL.
+ bool ShouldShowTorCircuit(const GURL& url);
+ 
+-// The content of the Tor circuit display for the first-party site of the tab's
+-// last committed URL: this browser, `circuit` (the relays from the guard or
+-// bridge to the exit, each with its flag and country, or its bridge type), and
 -// the site, with the button "New Tor circuit for this site". It follows Tor
-+// the site, with the button "New Tor circuit for this site". If `circuit` is
-+// the previous circuit (TorCircuitLookup::is_previous, shown after that button
-+// until the new circuit has data), a line says so. It follows Tor
- // Browser's circuit panel (browser/components/torcircuit/content/
- // torCircuitPanel.js and tor-browser.ftl, 16.0). The location bar button
- // (DavidiumTorCircuitView) shows it in a bubble below the button, as Tor
- // Browser opens the panel from its URL bar button.
+-// Browser's circuit panel (browser/components/torcircuit/content/
+-// torCircuitPanel.js and tor-browser.ftl, 16.0). The location bar button
+-// (DavidiumTorCircuitView) shows it in a bubble below the button, as Tor
+-// Browser opens the panel from its URL bar button.
++// "New Tor circuit for this site" (TorDomainIsolator.newCircuitForBrowser()):
++// the first-party site of the tab's last committed URL gets new SOCKS
++// credentials and the tab reloads without the cache. Does nothing if the tab is
++// gone or its page is not http or https.
++void NewCircuitForTab(base::WeakPtr<content::WebContents> web_contents);
++
++// One block of text of the circuit display: a heading, a body, or both. Either
++// can be empty.
++struct TorCircuitParagraph {
++  std::u16string header;
++  std::u16string text;
++
++  bool operator==(const TorCircuitParagraph&) const = default;
++};
++
++// The text of the Tor circuit display for the first-party site of the tab's
++// last committed URL: the title, and the blocks that are drawn below it: the
++// alias of a *.tor.onion name, the line that says that the circuit is the
++// previous one (TorCircuitLookup::is_previous, shown after the button "New Tor
++// circuit for this site" until the new circuit has data), what the list is,
++// this browser, `circuit` (the relays from the guard or bridge to the exit,
++// each with its flag and country, or its bridge type, and its addresses), the
++// site, and what the button does. It follows Tor Browser's circuit panel
++// (browser/components/torcircuit/content/torCircuitPanel.js and
++// tor-browser.ftl, 16.0). The location bar button (DavidiumTorCircuitView)
++// shows it in a bubble below the button, as Tor Browser opens the panel from
++// its URL bar button, and draws it again in place when the circuit changes.
  //
 -// Returns null if the tab is gone, `circuit` is empty or the check
-+// Returns null if the tab is gone, `circuit` has no relays or the check
++// Returns nothing if the tab is gone, `circuit` has no relays or the check
  // ShouldShowTorCircuit() fails.
- std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
+-std::unique_ptr<ui::DialogModel> BuildTorCircuitDialogModel(
++struct TorCircuitPanelContent {
++  std::u16string title;
++  std::vector<TorCircuitParagraph> paragraphs;
++
++  bool operator==(const TorCircuitPanelContent&) const = default;
++};
++
++std::optional<TorCircuitPanelContent> BuildTorCircuitPanelContent(
      base::WeakPtr<content::WebContents> web_contents,
 -    const std::vector<TorRelayInfo>& circuit);
 +    const TorCircuitLookup& circuit);
@@ -1204,14 +1759,25 @@ diff --git a/chrome/browser/ui/page_info/chrome_page_info_delegate.cc b/chrome/b
  #include "chrome/browser/ui/url_identity.h"
  #include "chrome/browser/ui/webui/webui_embedding_context.h"
  #include "chrome/browser/usb/usb_chooser_context.h"
-@@ -637,6 +640,15 @@ ChromePageInfoDelegate::GetVisibleSecurityState() {
+@@ -637,6 +640,26 @@ ChromePageInfoDelegate::GetVisibleSecurityState() {
    return *chrome_security_state::GetVisibleSecurityState(web_contents_);
  }
  
 +bool ChromePageInfoDelegate::IsOnionSite() {
 +#if !BUILDFLAG(IS_ANDROID)
-+  return davidium::IsOnionIdentityPage(GetSecurityLevel(),
-+                                       GetVisibleSecurityState());
++  return davidium::GetOnionIdentityKindForPage(
++             GetSecurityLevel(), GetVisibleSecurityState()) !=
++         davidium::OnionIdentityKind::kNone;
++#else
++  return false;
++#endif
++}
++
++bool ChromePageInfoDelegate::IsOnionSiteWarning() {
++#if !BUILDFLAG(IS_ANDROID)
++  return davidium::GetOnionIdentityKindForPage(
++             GetSecurityLevel(), GetVisibleSecurityState()) ==
++         davidium::OnionIdentityKind::kWarning;
 +#else
 +  return false;
 +#endif
@@ -1223,11 +1789,12 @@ diff --git a/chrome/browser/ui/page_info/chrome_page_info_delegate.cc b/chrome/b
 diff --git a/chrome/browser/ui/page_info/chrome_page_info_delegate.h b/chrome/browser/ui/page_info/chrome_page_info_delegate.h
 --- a/chrome/browser/ui/page_info/chrome_page_info_delegate.h
 +++ b/chrome/browser/ui/page_info/chrome_page_info_delegate.h
-@@ -118,6 +118,7 @@ class ChromePageInfoDelegate : public PageInfoDelegate {
+@@ -118,6 +118,8 @@ class ChromePageInfoDelegate : public PageInfoDelegate {
    bool IsContentDisplayedInVrHeadset() override;
    security_state::SecurityLevel GetSecurityLevel() override;
    security_state::VisibleSecurityState GetVisibleSecurityState() override;
 +  bool IsOnionSite() override;
++  bool IsOnionSiteWarning() override;
    void OnCookiesPageOpened() override;
    std::unique_ptr<content_settings::PageSpecificContentSettings::Delegate>
    GetPageSpecificContentSettingsDelegate() override;
@@ -1259,15 +1826,52 @@ diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc b/c
  #include "components/omnibox/browser/vector_icons.h"  // nogncheck
  #include "components/vector_icons/vector_icons.h"     // nogncheck
  #endif
-@@ -208,11 +210,47 @@ const gfx::VectorIcon* ChromeLocationBarModelDelegate::GetVectorIconOverride()
+@@ -50,6 +52,30 @@
+ #include "chrome/browser/offline_pages/offline_page_utils.h"
+ #endif  // BUILDFLAG(ENABLE_OFFLINE_PAGES)
+ 
++#if !BUILDFLAG(IS_ANDROID)
++namespace {
++
++// davidium: what the page of the active tab gets of the onion site identity.
++// The security state is copied (it holds the certificate), and the location
++// bar asks several times for each update: the host is looked at first.
++davidium::OnionIdentityKind GetOnionIdentityKindOfActivePage(
++    const ChromeLocationBarModelDelegate& delegate) {
++  GURL url;
++  if (!delegate.GetURL(&url) || !net::IsOnionHost(url.host())) {
++    return davidium::OnionIdentityKind::kNone;
++  }
++  content::WebContents* web_contents = delegate.GetActiveWebContents();
++  if (!web_contents) {
++    return davidium::OnionIdentityKind::kNone;
++  }
++  return davidium::GetOnionIdentityKindForPage(
++      delegate.GetSecurityLevel(),
++      *chrome_security_state::GetVisibleSecurityState(web_contents));
++}
++
++}  // namespace
++#endif
++
+ ChromeLocationBarModelDelegate::ChromeLocationBarModelDelegate() = default;
+ 
+ ChromeLocationBarModelDelegate::~ChromeLocationBarModelDelegate() = default;
+@@ -208,11 +234,45 @@ const gfx::VectorIcon* ChromeLocationBarModelDelegate::GetVectorIconOverride()
                   ? vector_icons::kChromeExtensionIcon
                   : vector_icons::kExtensionChromeRefreshOldIcon);
    }
 +
 +  // davidium: a page on an onion service gets the icon of a secure page next to
-+  // its label (the level is not changed, see onion_identity.h).
-+  if (HasOnionIdentity()) {
-+    return &davidium::GetOnionSiteIcon();
++  // its label, or Chromium's warning icon where parts of it are not secure (the
++  // level is not changed, see onion_identity.h).
++  switch (GetOnionIdentityKindOfActivePage(*this)) {
++    case davidium::OnionIdentityKind::kSecure:
++      return &davidium::GetOnionSiteIcon();
++    case davidium::OnionIdentityKind::kWarning:
++      return &davidium::GetOnionSiteWarningIcon();
++    case davidium::OnionIdentityKind::kNone:
++      break;
 +  }
  #endif
  
@@ -1277,31 +1881,23 @@ diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc b/c
 +std::u16string ChromeLocationBarModelDelegate::GetOnionIdentityDisplayText()
 +    const {
 +#if !BUILDFLAG(IS_ANDROID)
-+  if (HasOnionIdentity()) {
++  if (GetOnionIdentityKindOfActivePage(*this) !=
++      davidium::OnionIdentityKind::kNone) {
 +    return davidium::GetOnionSiteLabel();
 +  }
 +#endif
 +  return std::u16string();
 +}
 +
-+bool ChromeLocationBarModelDelegate::HasOnionIdentity() const {
++std::u16string ChromeLocationBarModelDelegate::GetOnionIdentityAccessibilityText()
++    const {
 +#if !BUILDFLAG(IS_ANDROID)
-+  // The security state is copied (it holds the certificate), and the location
-+  // bar asks several times for each update: look at the host first.
-+  GURL url;
-+  if (!GetURL(&url) || !net::IsOnionHost(url.host())) {
-+    return false;
++  if (GetOnionIdentityKindOfActivePage(*this) ==
++      davidium::OnionIdentityKind::kWarning) {
++    return davidium::GetOnionSiteWarningAccessibleLabel();
 +  }
-+  content::WebContents* web_contents = GetActiveWebContents();
-+  if (!web_contents) {
-+    return false;
-+  }
-+  return davidium::IsOnionIdentityPage(
-+      GetSecurityLevel(),
-+      *chrome_security_state::GetVisibleSecurityState(web_contents));
-+#else
-+  return false;
 +#endif
++  return std::u16string();
 +}
 +
  bool ChromeLocationBarModelDelegate::IsOfflinePage() const {
@@ -1310,28 +1906,196 @@ diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc b/c
 diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
 --- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
 +++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
-@@ -44,6 +44,7 @@ class ChromeLocationBarModelDelegate : public LocationBarModelDelegate {
+@@ -44,6 +44,8 @@ class ChromeLocationBarModelDelegate : public LocationBarModelDelegate {
    GetVisibleSecurityState() const override;
    scoped_refptr<net::X509Certificate> GetCertificate() const override;
    const gfx::VectorIcon* GetVectorIconOverride() const override;
 +  std::u16string GetOnionIdentityDisplayText() const override;
++  std::u16string GetOnionIdentityAccessibilityText() const override;
    bool IsOfflinePage() const override;
    bool IsNewTabPage() const override;
    bool IsNewTabPageURL(const GURL& url) const override;
-@@ -71,6 +72,9 @@ class ChromeLocationBarModelDelegate : public LocationBarModelDelegate {
- 
-   // Helper method to extract the profile from the navigation controller.
-   Profile* GetProfile() const;
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -16,6 +16,7 @@ source_set("location_bar") {
+       "content_setting_image_view.h",
+       "custom_tab_bar_view.h",
+       "davidium_onion_location_view.h",
++      "davidium_tor_circuit_content_view.h",
+       "davidium_tor_circuit_view.h",
+       "davidium_tor_connect_view.h",
+       "lens_overlay_homework_page_action_controller.h",
+@@ -92,6 +93,7 @@ source_set("impl") {
+       "content_setting_image_view.cc",
+       "custom_tab_bar_view.cc",
+       "davidium_onion_location_view.cc",
++      "davidium_tor_circuit_content_view.cc",
+       "davidium_tor_circuit_view.cc",
+       "davidium_tor_connect_view.cc",
+       "lens_overlay_homework_page_action_controller.cc",
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.cc b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.cc
+@@ -0,0 +1,78 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
 +
-+  // davidium: True if the page of the active tab has the onion site identity.
-+  bool HasOnionIdentity() const;
- };
- 
- #endif  // CHROME_BROWSER_UI_TOOLBAR_CHROME_LOCATION_BAR_MODEL_DELEGATE_H_
++#include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.h"
++
++#include <memory>
++#include <utility>
++
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/text_constants.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/layout_provider.h"
++#include "ui/views/style/typography.h"
++
++namespace {
++
++// The look of the paragraphs of a dialog model (BubbleDialogModelHost): body
++// text in a label that wraps, a heading in the same font with the role of a
++// heading.
++std::unique_ptr<views::Label> CreateBodyLabel(const std::u16string& text) {
++  auto label = std::make_unique<views::Label>(
++      text, views::style::CONTEXT_DIALOG_BODY_TEXT,
++      views::style::STYLE_PRIMARY);
++  label->SetMultiLine(true);
++  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  return label;
++}
++
++std::unique_ptr<views::Label> CreateHeaderLabel(const std::u16string& text) {
++  auto label = std::make_unique<views::Label>(
++      text, views::style::CONTEXT_DIALOG_BODY_TEXT,
++      views::style::STYLE_PRIMARY);
++  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  label->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
++  label->GetViewAccessibility().SetHierarchicalLevel(2);
++  return label;
++}
++
++}  // namespace
++
++DavidiumTorCircuitContentView::DavidiumTorCircuitContentView() {
++  SetOrientation(views::BoxLayout::Orientation::kVertical);
++  // The space between two paragraphs of a dialog model.
++  SetBetweenChildSpacing(views::LayoutProvider::Get()->GetDistanceMetric(
++      views::DISTANCE_UNRELATED_CONTROL_VERTICAL));
++}
++
++DavidiumTorCircuitContentView::~DavidiumTorCircuitContentView() = default;
++
++void DavidiumTorCircuitContentView::SetContent(
++    const std::vector<davidium::TorCircuitParagraph>& paragraphs) {
++  paragraphs_ = paragraphs;
++  RemoveAllChildViews();
++  for (const davidium::TorCircuitParagraph& paragraph : paragraphs_) {
++    if (paragraph.header.empty() && paragraph.text.empty()) {
++      continue;
++    }
++    if (paragraph.header.empty()) {
++      AddChildView(CreateBodyLabel(paragraph.text));
++    } else if (paragraph.text.empty()) {
++      AddChildView(CreateHeaderLabel(paragraph.header));
++    } else {
++      auto block = std::make_unique<views::BoxLayoutView>();
++      block->SetOrientation(views::BoxLayout::Orientation::kVertical);
++      block->AddChildView(CreateHeaderLabel(paragraph.header));
++      block->AddChildView(CreateBodyLabel(paragraph.text));
++      AddChildView(std::move(block));
++    }
++  }
++  InvalidateLayout();
++}
++
++BEGIN_METADATA(DavidiumTorCircuitContentView)
++END_METADATA
+diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.h b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 The davidium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_CONTENT_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_CONTENT_VIEW_H_
++
++#include <vector>
++
++#include "chrome/browser/ui/davidium/tor_circuit_dialog.h"  // nogncheck
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/layout/box_layout_view.h"
++
++// The body of the Tor circuit bubble (DavidiumTorCircuitView): the blocks of
++// text of the circuit display, one below the other, in the look of the
++// paragraphs of a dialog model. A ui::DialogModel cannot change a paragraph
++// once its bubble is shown, so the bubble holds this view as a custom field,
++// and SetContent() draws the blocks again in place when the circuit changes.
++// The buttons of the bubble are not part of this view, so a change of the text
++// leaves the keyboard focus where it is.
++class DavidiumTorCircuitContentView : public views::BoxLayoutView {
++  METADATA_HEADER(DavidiumTorCircuitContentView, views::BoxLayoutView)
++
++ public:
++  DavidiumTorCircuitContentView();
++  DavidiumTorCircuitContentView(const DavidiumTorCircuitContentView&) = delete;
++  DavidiumTorCircuitContentView& operator=(
++      const DavidiumTorCircuitContentView&) = delete;
++  ~DavidiumTorCircuitContentView() override;
++
++  // Replaces the blocks. A block with a heading and a body is drawn as the
++  // heading and, right below it, the body; a block with only one of them is
++  // drawn with that one.
++  void SetContent(const std::vector<davidium::TorCircuitParagraph>& paragraphs);
++
++  const std::vector<davidium::TorCircuitParagraph>& paragraphs() const {
++    return paragraphs_;
++  }
++
++ private:
++  std::vector<davidium::TorCircuitParagraph> paragraphs_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_DAVIDIUM_TOR_CIRCUIT_CONTENT_VIEW_H_
 diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc
 --- a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc
 +++ b/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc
-@@ -71,6 +71,9 @@ void DavidiumTorCircuitView::SetForceHidden(bool force_hidden) {
+@@ -8,6 +8,7 @@
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/davidium/circuit_isolation.h"  // nogncheck
+ #include "chrome/browser/davidium/tor_circuits.h"  // nogncheck
+@@ -15,6 +16,7 @@
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/davidium/tor_circuit_dialog.h"  // nogncheck
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/views/location_bar/davidium_tor_circuit_content_view.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -25,7 +27,9 @@
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/view_utils.h"
+ #include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_delegate.h"
+ #include "url/gurl.h"
+ 
+ namespace {
+@@ -71,6 +75,9 @@ void DavidiumTorCircuitView::SetForceHidden(bool force_hidden) {
      return;
    }
    force_hidden_ = force_hidden;
@@ -1341,7 +2105,7 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
    UpdateVisibility();
  }
  
-@@ -80,6 +83,7 @@ void DavidiumTorCircuitView::Refresh() {
+@@ -80,6 +87,7 @@ void DavidiumTorCircuitView::Refresh() {
        web_contents_ ? web_contents_->GetLastCommittedURL() : GURL();
    if (!davidium::ShouldShowTorCircuit(url)) {
      has_circuit_ = false;
@@ -1349,7 +2113,7 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
      UpdateVisibility();
      return;
    }
-@@ -91,14 +95,22 @@ void DavidiumTorCircuitView::Refresh() {
+@@ -91,14 +99,22 @@ void DavidiumTorCircuitView::Refresh() {
  
  void DavidiumTorCircuitView::OnCircuit(
      int request,
@@ -1374,7 +2138,7 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
  }
  
  void DavidiumTorCircuitView::UpdateVisibility() {
-@@ -127,6 +139,39 @@ bool DavidiumTorCircuitView::IsBubbleShowing() const {
+@@ -127,6 +143,56 @@ bool DavidiumTorCircuitView::IsBubbleShowing() const {
    return bubble_tracker_.view() != nullptr;
  }
  
@@ -1392,6 +2156,7 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
 +        views::Widget::ClosedReason::kUnspecified);
 +  }
 +  bubble_tracker_.SetView(nullptr);
++  content_tracker_.SetView(nullptr);
 +  bubble_circuit_.reset();
 +}
 +
@@ -1405,16 +2170,32 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
 +      davidium::SameCircuit(*bubble_circuit_, circuit)) {
 +    return;
 +  }
-+  // The title, the addresses or the note changed. The old bubble closes and the
-+  // new one takes its place.
-+  CloseBubble();
-+  ShowCircuitBubble(circuit);
++  // The title, the addresses or the note changed. The text is drawn again in
++  // the open bubble (torCircuitPanel.js, _updateCircuitPanel, does the same to
++  // its open panel): the buttons of the bubble stay, so the keyboard focus
++  // stays too.
++  std::optional<davidium::TorCircuitPanelContent> content =
++      davidium::BuildTorCircuitPanelContent(web_contents_, circuit);
++  auto* content_view = views::AsViewClass<DavidiumTorCircuitContentView>(
++      content_tracker_.view());
++  if (!content || !content_view) {
++    // The tab went away, or the bubble has no text to change: the bubble goes.
++    CloseBubble();
++    return;
++  }
++  content_view->SetContent(content->paragraphs);
++  // The title of the bubble is the window title of its delegate (the bubble
++  // draws it from there).
++  bubble_tracker_.view()->GetWidget()->widget_delegate()->SetTitle(
++      content->title);
++  bubble_circuit_ = circuit;
++  bubble_host_ = host;
 +}
 +
  bool DavidiumTorCircuitView::ShowBubble(const ui::Event& event) {
    if (!web_contents_ || IsBubbleShowing()) {
      return false;
-@@ -142,17 +187,25 @@ bool DavidiumTorCircuitView::ShowBubble(const ui::Event& event) {
+@@ -142,17 +208,45 @@ bool DavidiumTorCircuitView::ShowBubble(const ui::Event& event) {
  }
  
  void DavidiumTorCircuitView::OnCircuitForBubble(
@@ -1427,17 +2208,39 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.cc b
      Refresh();
      return;
    }
+-  std::unique_ptr<ui::DialogModel> model =
+-      davidium::BuildTorCircuitDialogModel(web_contents_, *circuit);
+-  if (!model) {
 +  ShowCircuitBubble(*circuit);
 +}
 +
 +void DavidiumTorCircuitView::ShowCircuitBubble(
 +    const davidium::TorCircuitLookup& circuit) {
-   std::unique_ptr<ui::DialogModel> model =
--      davidium::BuildTorCircuitDialogModel(web_contents_, *circuit);
-+      davidium::BuildTorCircuitDialogModel(web_contents_, circuit);
-   if (!model) {
++  std::optional<davidium::TorCircuitPanelContent> content =
++      davidium::BuildTorCircuitPanelContent(web_contents_, circuit);
++  if (!content) {
      return;
    }
++  // The text is one custom field, so that it can be drawn again while the
++  // bubble is open (a dialog model cannot change a paragraph once it is
++  // shown). The two buttons are the model's own.
++  auto content_view = std::make_unique<DavidiumTorCircuitContentView>();
++  content_view->SetContent(content->paragraphs);
++  content_tracker_.SetView(content_view.get());
++  ui::DialogModel::Builder builder;
++  builder.SetTitle(content->title);
++  builder.AddCustomField(
++      std::make_unique<views::BubbleDialogModelHost::CustomView>(
++          std::move(content_view),
++          views::BubbleDialogModelHost::FieldType::kText));
++  builder.AddOkButton(
++      base::BindOnce(&davidium::NewCircuitForTab, web_contents_),
++      ui::DialogModel::Button::Params().SetLabel(
++          l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_NEW_BUTTON)));
++  builder.AddCancelButton(
++      base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(
++                             l10n_util::GetStringUTF16(IDS_TOR_CIRCUIT_CLOSE)));
++  std::unique_ptr<ui::DialogModel> model = builder.Build();
 +  bubble_circuit_ = circuit;
 +  bubble_host_ = std::string(web_contents_->GetLastCommittedURL().host());
    // Tor Browser opens the panel below the button, with its left edge at the
@@ -1460,21 +2263,23 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h b/
  #include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
  #include "ui/base/metadata/metadata_header_macros.h"
  #include "ui/views/view_tracker.h"
-@@ -33,6 +33,13 @@ class FontList;
+@@ -33,6 +33,15 @@ class FontList;
  // with known nodes, and never for the about, file, chrome and resource
  // schemes). It is always hidden in direct (no-Tor) mode, and for pages that are
  // not http or https.
 +//
 +// Like Tor Browser's panel, the button follows the circuit: when the circuit of
 +// the page's site changes (a stream shows a new one, "New Tor circuit for this
-+// site", New Identity) the button and an open bubble are updated, the bubble by
-+// opening a new one in its place, because a dialog model cannot be changed once
-+// it is shown. After "New Tor circuit for this site" the old circuit stays
-+// until the new one has data, marked as the previous circuit in the bubble.
++// site", New Identity) the button and an open bubble are updated. The bubble is
++// updated in place, as Tor Browser updates its open panel: its text is a custom
++// field of the dialog model (DavidiumTorCircuitContentView) that is drawn again
++// and its title is set again, and the bubble, its buttons and the keyboard
++// focus stay. After "New Tor circuit for this site" the old circuit stays until
++// the new one has data, marked as the previous circuit in the bubble.
  class DavidiumTorCircuitView : public IconLabelBubbleView {
    METADATA_HEADER(DavidiumTorCircuitView, IconLabelBubbleView)
  
-@@ -66,9 +73,15 @@ class DavidiumTorCircuitView : public IconLabelBubbleView {
+@@ -66,9 +75,16 @@ class DavidiumTorCircuitView : public IconLabelBubbleView {
    // up the circuit of them.
    void Refresh();
    void OnCircuit(int request,
@@ -1485,7 +2290,8 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h b/
 +  void OnCircuitForBubble(std::optional<davidium::TorCircuitLookup> circuit);
 +  // Opens the bubble for `circuit`, which replaces one that is open.
 +  void ShowCircuitBubble(const davidium::TorCircuitLookup& circuit);
-+  // Draws an open bubble again if `circuit` is not what it shows.
++  // Changes the text of an open bubble, in place, if `circuit` is not what it
++  // shows.
 +  void UpdateBubble(const davidium::TorCircuitLookup& circuit);
 +  void CloseBubble();
 +  // True while a bubble is open and has not been told to close.
@@ -1493,13 +2299,14 @@ diff --git a/chrome/browser/ui/views/location_bar/davidium_tor_circuit_view.h b/
    void UpdateVisibility();
    void UpdateIcon();
  
-@@ -77,8 +90,10 @@ class DavidiumTorCircuitView : public IconLabelBubbleView {
+@@ -77,8 +93,11 @@ class DavidiumTorCircuitView : public IconLabelBubbleView {
    bool force_hidden_ = false;
    // Counts the lookups, so that the answer of an older one is ignored.
    int request_ = 0;
 -  // The bubble, while it is open.
-+  // The bubble, while it is open, and what it shows.
++  // The bubble, while it is open, its text, and what it shows.
    views::ViewTracker bubble_tracker_;
++  views::ViewTracker content_tracker_;
 +  std::optional<davidium::TorCircuitLookup> bubble_circuit_;
 +  std::string bubble_host_;
    base::CallbackListSubscription circuit_subscription_;
@@ -1516,18 +2323,33 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_main_view.cc b/chrome/b
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/page_info/about_this_site_icon.h"
  #include "chrome/browser/ui/page_info/chrome_page_info_ui_delegate.h"
-@@ -481,8 +482,10 @@ void PageInfoMainView::UpdateResetButton(
+@@ -481,10 +482,23 @@ void PageInfoMainView::UpdateResetButton(
  }
  
  void PageInfoMainView::SetIdentityInfo(const IdentityInfo& identity_info) {
 +  // davidium: a page on an onion service says so (see onion_identity.h).
    std::unique_ptr<PageInfoUI::SecurityDescription> security_description =
 -      GetSecurityDescription(identity_info);
-+      identity_info.is_onion_site ? davidium::CreateOnionSecurityDescription()
-+                                  : GetSecurityDescription(identity_info);
+-
+-  title_->SetText(presenter_->GetSubjectNameForDisplay());
++      identity_info.is_onion_site
++          ? davidium::CreateOnionSecurityDescription(
++                identity_info.is_onion_site_warning)
++          : GetSecurityDescription(identity_info);
++
++  // davidium: a long onion address is shortened as Tor Browser's identity panel
++  // does it, for any page on a .onion host (the same as the headers of the
++  // sub-pages); the whole address is the tooltip, and the bubble's window title
++  // (the accessible name, set from the subject name) keeps it too.
++  const std::u16string subject_name = presenter_->GetSubjectNameForDisplay();
++  const std::u16string display_name =
++      davidium::GetOnionSiteDisplayName(subject_name);
++  title_->SetText(display_name);
++  title_->SetTooltipText(display_name != subject_name ? subject_name
++                                                      : std::u16string());
  
-   title_->SetText(presenter_->GetSubjectNameForDisplay());
- 
+   connection_button_ = nullptr;
+   security_content_view_ = nullptr;
 diff --git a/chrome/browser/ui/views/page_info/page_info_security_content_view.cc b/chrome/browser/ui/views/page_info/page_info_security_content_view.cc
 --- a/chrome/browser/ui/views/page_info/page_info_security_content_view.cc
 +++ b/chrome/browser/ui/views/page_info/page_info_security_content_view.cc
@@ -1539,18 +2361,56 @@ diff --git a/chrome/browser/ui/views/page_info/page_info_security_content_view.c
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/views/chrome_layout_provider.h"
  #include "chrome/browser/ui/views/chrome_typography.h"
-@@ -53,8 +54,10 @@ PageInfoSecurityContentView::~PageInfoSecurityContentView() = default;
+@@ -53,8 +54,12 @@ PageInfoSecurityContentView::~PageInfoSecurityContentView() = default;
  
  void PageInfoSecurityContentView::SetIdentityInfo(
      const IdentityInfo& identity_info) {
 +  // davidium: a page on an onion service says so (see onion_identity.h).
    std::unique_ptr<PageInfoUI::SecurityDescription> security_description =
 -      GetSecurityDescription(identity_info);
-+      identity_info.is_onion_site ? davidium::CreateOnionSecurityDescription()
-+                                  : GetSecurityDescription(identity_info);
++      identity_info.is_onion_site
++          ? davidium::CreateOnionSecurityDescription(
++                identity_info.is_onion_site_warning)
++          : GetSecurityDescription(identity_info);
    security_description_type_ = security_description->type;
  
    const int icon_size = GetLayoutConstant(LayoutConstant::kPageInfoIconSize);
+diff --git a/chrome/browser/ui/views/page_info/page_info_view_factory.cc b/chrome/browser/ui/views/page_info/page_info_view_factory.cc
+--- a/chrome/browser/ui/views/page_info/page_info_view_factory.cc
++++ b/chrome/browser/ui/views/page_info/page_info_view_factory.cc
+@@ -11,6 +11,7 @@
+ #include "build/build_config.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/davidium/onion_identity.h"  // nogncheck
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/page_info/chrome_page_info_ui_delegate.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+@@ -199,16 +200,22 @@ std::unique_ptr<views::View> PageInfoViewFactory::CreateSubpageHeader(
+                              .SetID(VIEW_ID_PAGE_INFO_SUBPAGE_TITLE));
+ 
+   if (!subtitle.empty()) {
++    // davidium: a long onion address is shortened as Tor Browser's identity
++    // panel does it; the whole address is the tooltip.
++    const std::u16string display_subtitle =
++        davidium::GetOnionSiteDisplayName(subtitle);
+     label_wrapper.AddChild(
+         views::Builder<views::Label>(
+             std::make_unique<views::Label>(
+-                subtitle, views::style::CONTEXT_LABEL,
++                display_subtitle, views::style::CONTEXT_LABEL,
+                 views::style::STYLE_BODY_4,
+                 gfx::DirectionalityMode::DIRECTIONALITY_AS_URL))
+             .SetEnabledColor(kColorPageInfoSubtitleForeground)
+             .SetHorizontalAlignment(gfx::ALIGN_LEFT)
+             .SetAllowCharacterBreak(true)
+-            .SetMultiLine(true));
++            .SetMultiLine(true)
++            .SetTooltipText(display_subtitle != subtitle ? subtitle
++                                                         : std::u16string()));
+   }
+ 
+   ChromeLayoutProvider* layout_provider = ChromeLayoutProvider::Get();
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
@@ -1565,11 +2425,16 @@ diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
 diff --git a/components/omnibox/browser/location_bar_model_delegate.cc b/components/omnibox/browser/location_bar_model_delegate.cc
 --- a/components/omnibox/browser/location_bar_model_delegate.cc
 +++ b/components/omnibox/browser/location_bar_model_delegate.cc
-@@ -39,6 +39,10 @@ const gfx::VectorIcon* LocationBarModelDelegate::GetVectorIconOverride() const {
+@@ -39,6 +39,15 @@ const gfx::VectorIcon* LocationBarModelDelegate::GetVectorIconOverride() const {
    return nullptr;
  }
  
 +std::u16string LocationBarModelDelegate::GetOnionIdentityDisplayText() const {
++  return std::u16string();
++}
++
++std::u16string LocationBarModelDelegate::GetOnionIdentityAccessibilityText()
++    const {
 +  return std::u16string();
 +}
 +
@@ -1579,7 +2444,7 @@ diff --git a/components/omnibox/browser/location_bar_model_delegate.cc b/compone
 diff --git a/components/omnibox/browser/location_bar_model_delegate.h b/components/omnibox/browser/location_bar_model_delegate.h
 --- a/components/omnibox/browser/location_bar_model_delegate.h
 +++ b/components/omnibox/browser/location_bar_model_delegate.h
-@@ -72,6 +72,13 @@ class LocationBarModelDelegate {
+@@ -72,6 +72,19 @@ class LocationBarModelDelegate {
    // knowledge of those schemes into this component.
    virtual const gfx::VectorIcon* GetVectorIconOverride() const;
  
@@ -1589,6 +2454,12 @@ diff --git a/components/omnibox/browser/location_bar_model_delegate.h b/componen
 +  // asked only when the security level is NONE or SECURE, and never changes the
 +  // level.
 +  virtual std::u16string GetOnionIdentityDisplayText() const;
++
++  // davidium: Returns the accessible name of the chip for a page whose onion
++  // site identity has a warning mark (an onion page with content that is not
++  // secure), which the label alone does not say, or an empty string. Asked
++  // under the same conditions as GetOnionIdentityDisplayText().
++  virtual std::u16string GetOnionIdentityAccessibilityText() const;
 +
    // Returns whether the page is an offline page, sourced from a cache of
    // previously-downloaded content.
@@ -1616,10 +2487,27 @@ diff --git a/components/omnibox/browser/location_bar_model_impl.cc b/components/
      case security_state::WARNING:
        return l10n_util::GetStringUTF16(IDS_NOT_SECURE_VERBOSE_STATE);
      case security_state::SECURE:
+@@ -316,6 +327,16 @@ std::u16string LocationBarModelImpl::GetSecureDisplayText() const {
+ }
+ 
+ std::u16string LocationBarModelImpl::GetSecureAccessibilityText() const {
++  // davidium: an onion page with a warning mark says so (the label does not).
++  const security_state::SecurityLevel onion_level = GetSecurityLevel();
++  if (onion_level == security_state::NONE ||
++      onion_level == security_state::SECURE) {
++    std::u16string onion_text = delegate_->GetOnionIdentityAccessibilityText();
++    if (!onion_text.empty()) {
++      return onion_text;
++    }
++  }
++
+   auto display_text = GetSecureDisplayText();
+   if (!display_text.empty())
+     return display_text;
 diff --git a/components/omnibox/browser/location_bar_model_impl_unittest.cc b/components/omnibox/browser/location_bar_model_impl_unittest.cc
 --- a/components/omnibox/browser/location_bar_model_impl_unittest.cc
 +++ b/components/omnibox/browser/location_bar_model_impl_unittest.cc
-@@ -229,6 +229,58 @@ TEST_F(LocationBarModelImplTest, GetVectorIcon) {
+@@ -229,6 +229,94 @@ TEST_F(LocationBarModelImplTest, GetVectorIcon) {
  }
  #endif  // !BUILDFLAG(IS_IOS)
  
@@ -1631,14 +2519,21 @@ diff --git a/components/omnibox/browser/location_bar_model_impl_unittest.cc b/co
 +class OnionTextLocationBarModelDelegate : public TestLocationBarModelDelegate {
 + public:
 +  void SetOnionText(const std::u16string& text) { onion_text_ = text; }
++  void SetOnionAccessibilityText(const std::u16string& text) {
++    onion_accessibility_text_ = text;
++  }
 +
 +  // LocationBarModelDelegate:
 +  std::u16string GetOnionIdentityDisplayText() const override {
 +    return onion_text_;
 +  }
++  std::u16string GetOnionIdentityAccessibilityText() const override {
++    return onion_accessibility_text_;
++  }
 +
 + private:
 +  std::u16string onion_text_;
++  std::u16string onion_accessibility_text_;
 +};
 +
 +TEST(LocationBarModelImplOnionTest, OnionTextForNoneAndSecureOnly) {
@@ -1669,10 +2564,39 @@ diff --git a/components/omnibox/browser/location_bar_model_impl_unittest.cc b/co
 +  EXPECT_NE(u"Onion site", model.GetSecureDisplayText());
 +}
 +
++// A page whose onion identity has a warning mark: the label stays and the
++// accessible name says more. Like the label, the accessible name of the
++// delegate counts only for a page that is NONE or SECURE.
++TEST(LocationBarModelImplOnionTest, OnionWarningAccessibilityText) {
++  OnionTextLocationBarModelDelegate delegate;
++  LocationBarModelImpl model(&delegate, 1024);
++
++  delegate.SetOnionText(u"Onion site");
++  delegate.SetOnionAccessibilityText(
++      u"Onion site, parts of this page are not secure");
++  delegate.SetSecurityLevel(security_state::NONE);
++  EXPECT_EQ(u"Onion site", model.GetSecureDisplayText());
++  EXPECT_EQ(u"Onion site, parts of this page are not secure",
++            model.GetSecureAccessibilityText());
++  EXPECT_EQ(security_state::NONE, model.GetSecurityLevel());
++
++  // No accessible text from the delegate: the label is the name.
++  delegate.SetOnionAccessibilityText(std::u16string());
++  EXPECT_EQ(u"Onion site", model.GetSecureAccessibilityText());
++
++  // A warning level keeps Chromium's own text.
++  delegate.SetOnionAccessibilityText(
++      u"Onion site, parts of this page are not secure");
++  delegate.SetSecurityLevel(security_state::WARNING);
++  EXPECT_NE(u"Onion site, parts of this page are not secure",
++            model.GetSecureAccessibilityText());
++}
++
 +// The default delegate has no onion text, so every upstream expectation holds.
 +TEST(LocationBarModelImplOnionTest, DefaultDelegateHasNoOnionText) {
 +  TestLocationBarModelDelegate delegate;
 +  EXPECT_EQ(std::u16string(), delegate.GetOnionIdentityDisplayText());
++  EXPECT_EQ(std::u16string(), delegate.GetOnionIdentityAccessibilityText());
 +}
 +
  #if BUILDFLAG(IS_IOS)
@@ -1681,18 +2605,20 @@ diff --git a/components/omnibox/browser/location_bar_model_impl_unittest.cc b/co
 diff --git a/components/page_info/page_info.cc b/components/page_info/page_info.cc
 --- a/components/page_info/page_info.cc
 +++ b/components/page_info/page_info.cc
-@@ -1748,6 +1748,7 @@ void PageInfo::PresentSiteIdentity() {
+@@ -1748,6 +1748,9 @@ void PageInfo::PresentSiteIdentity() {
    info.two_qwac = two_qwac_;
    info.show_ssl_decision_revoke_button = show_ssl_decision_revoke_button_;
    info.show_change_password_buttons = show_change_password_buttons_;
 +  info.is_onion_site = delegate_->IsOnionSite();
++  info.is_onion_site_warning =
++      info.is_onion_site && delegate_->IsOnionSiteWarning();
    ui_->SetIdentityInfo(info);
  }
  
 diff --git a/components/page_info/page_info_delegate.h b/components/page_info/page_info_delegate.h
 --- a/components/page_info/page_info_delegate.h
 +++ b/components/page_info/page_info_delegate.h
-@@ -132,6 +132,11 @@ class PageInfoDelegate {
+@@ -132,6 +132,15 @@ class PageInfoDelegate {
    virtual bool IsContentDisplayedInVrHeadset() = 0;
    virtual security_state::SecurityLevel GetSecurityLevel() = 0;
    virtual security_state::VisibleSecurityState GetVisibleSecurityState() = 0;
@@ -1701,13 +2627,17 @@ diff --git a/components/page_info/page_info_delegate.h b/components/page_info/pa
 +  // chrome/browser/davidium/onion_identity_rules.h). The security level is not
 +  // changed by it.
 +  virtual bool IsOnionSite() { return false; }
++  // davidium: True if the page has the onion site identity with a warning mark
++  // (an onion page that displayed content that is not secure). Only true when
++  // IsOnionSite() is.
++  virtual bool IsOnionSiteWarning() { return false; }
    virtual void OnCookiesPageOpened() = 0;
  #if BUILDFLAG(IS_ANDROID)
    // Gets the name of the embedder.
 diff --git a/components/page_info/page_info_ui.h b/components/page_info/page_info_ui.h
 --- a/components/page_info/page_info_ui.h
 +++ b/components/page_info/page_info_ui.h
-@@ -164,6 +164,10 @@ class PageInfoUI {
+@@ -164,6 +164,13 @@ class PageInfoUI {
      // page info will include buttons to change corresponding password, and
      // to whitelist current site.
      bool show_change_password_buttons;
@@ -1715,6 +2645,9 @@ diff --git a/components/page_info/page_info_ui.h b/components/page_info/page_inf
 +    // onion service that is not in a warning state). The connection row then
 +    // says so; the views ask the embedder for the text.
 +    bool is_onion_site = false;
++    // davidium: Set with is_onion_site when the page displayed content that is
++    // not secure. The connection row then warns.
++    bool is_onion_site_warning = false;
    };
  
    struct PageFeatureInfo {

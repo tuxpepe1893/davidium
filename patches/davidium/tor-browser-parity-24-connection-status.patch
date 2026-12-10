@@ -168,7 +168,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # The onion service client authorization keys that were not saved, kept in
  # memory so that a new Tor process gets them again. Plain C++ too.
  source_set("onion_auth_temporary_keys") {
-@@ -285,6 +300,7 @@ source_set("bookmark_favicon_store") {
+@@ -286,6 +301,7 @@ source_set("bookmark_favicon_store") {
  test("davidium_unittests") {
    sources = [
      "bookmark_favicon_store_unittest.cc",
@@ -176,7 +176,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "clipboard_exit_policy_unittest.cc",
      "connection_assist_regions_unittest.cc",
      "connection_assist_unittest.cc",
-@@ -313,6 +329,7 @@ test("davidium_unittests") {
+@@ -314,6 +330,7 @@ test("davidium_unittests") {
    ]
    deps = [
      ":bookmark_favicon_store",

@@ -9931,7 +9931,7 @@ new file mode 100644
 diff --git a/third_party/davidium_credits/LICENSE.tor-browser b/third_party/davidium_credits/LICENSE.tor-browser
 --- a/third_party/davidium_credits/LICENSE.tor-browser
 +++ b/third_party/davidium_credits/LICENSE.tor-browser
-@@ -1,11 +1,29 @@
+@@ -1,11 +1,33 @@
  Values that davidium takes from Tor Browser's source code: preference values, security level
  tables, window size steps, keyboard shortcut and similar constants (see the comments in
  davidium's source files for the file each value comes from). davidium re-implements the
@@ -9956,6 +9956,10 @@ diff --git a/third_party/davidium_credits/LICENSE.tor-browser b/third_party/davi
 +   (tor-circuit-panel-*, onion-site-authentication-*, onion-site-saved-keys-dialog-*), the
 +   download warning, the canvas prompt, ".onion available" and a few strings of the home page,
 +   in the string files of chrome/, components/ and settings;
++ - other English strings of davidium's user interface copied or adapted from Tor Browser's and
++   Firefox's string files (.ftl and .properties), among them the New Identity confirmation, the
++   letterboxing size status, the Connect stage, the connection status rows, the list of current
++   bridges and the onion site identity;
 + - the capability and policy tables of the NoScript security-level patch
 +   (docker/components/patches/noscript-davidium-security-level.patch), from
 +   toolkit/components/securitylevel/SecurityLevel.sys.mjs.
@@ -14538,7 +14542,7 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
  URL: https://gitlab.torproject.org/tpo/applications/tor-browser
  Version: tor-browser-153.9.0esr-16.0-1
  License: MPL-2.0
-@@ -94,13 +405,32 @@ Shipped: yes
+@@ -94,13 +405,35 @@ Shipped: yes
  Security Critical: no
  Description:
  davidium follows Tor Browser's behavior (security levels, letterboxing, New Identity,
@@ -14573,8 +14577,11 @@ diff --git a/third_party/davidium_credits/README.chromium b/third_party/davidium
 +and of the meek targets that reach it (the preferences extensions.torlauncher.moat_service and
 +extensions.torlauncher.bridgedb_targets of browser/app/profile/000-tor-browser.js), the names
 +of its procedures and similar constants. The region codes that Connection Assist lists first
-+come from rdsys-admin (see that entry). The repository file NOTICE, section 5, lists each of
-+them with the file and the branch. The Tor Browser name and logo are not used.
++come from rdsys-admin (see that entry). Other English strings of davidium's user interface are
++copied or adapted from Tor Browser's and Firefox's string files too (among them the New Identity
++confirmation, the letterboxing size status, the Connect stage, the connection status rows, the
++list of current bridges and the onion site identity) and are under MPL-2.0 as well. The
++repository file NOTICE, section 5, lists each of them with the file and the branch. The Tor Browser name and logo are not used.
  Copyright: The Tor Project, Inc., Mozilla and others
  Source of LICENSE.tor-browser: the file LICENSE of the branch above, unchanged, and the
  Mozilla Public License 2.0 text from
