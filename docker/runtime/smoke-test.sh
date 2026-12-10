@@ -8,7 +8,8 @@
 # browser sandbox and the private DevTools pipe, and that the browser itself makes
 # no direct connections.
 #
-# Usage: docker/runtime/smoke-test.sh [--direct] [container-name]   (default: davidium)
+# Usage: docker/runtime/smoke-test.sh [--direct] [container-name]   (default: davidium-browser-1,
+# the name docker compose gives the browser service of the project davidium)
 #
 # --direct checks the explicit, opt-in direct (no-Tor) mode instead. Start the
 # container with DAVIDIUM_TOR=0 first. The script refuses to run if the
@@ -22,7 +23,7 @@
 set -u
 MODE=tor
 if [ "${1:-}" = --direct ]; then MODE=direct; shift; fi
-C=${1:-davidium}
+C=${1:-davidium-browser-1}
 PORT=${DAVIDIUM_MCP_PORT:-9251}
 fail=0
 ok() { printf 'PASS  %s\n' "$1"; }
@@ -147,11 +148,18 @@ call browser_close_tab "{\"tab_id\":\"$ext_tab\"}" >/dev/null
 [ "$mode" = 3 ] && ok "uBOL default filtering mode is complete" || bad "uBOL default mode is '${mode:-unknown}'"
 
 if [ "$MODE" = tor ]; then
-  # 6. Settings controls: change relays restarts Tor; the exit country follows the setting.
+  # 6. Settings controls: new circuits go to the running Tor as NEWNYM over its control
+  # socket (TorService::NewCircuits restarts Tor only when the socket cannot be used),
+  # so Tor keeps its process; the exit country follows the setting.
   before=$(docker exec "$C" pgrep -x tor | head -1)
-  call davidium_new_identity '{}' >/dev/null; sleep 12; wait_tor
+  reply=$(call davidium_new_identity '{}'); sleep 3; wait_tor
   after=$(docker exec "$C" pgrep -x tor | head -1)
-  [ -n "$after" ] && [ "$before" != "$after" ] && ok "Change relays restarted Tor (pid $before -> $after)" || bad "Tor was not restarted"
+  case "$reply" in
+    *NEWNYM*) [ -n "$after" ] && [ "$before" = "$after" ] \
+                && ok "new circuits: NEWNYM sent, Tor kept running (pid $after)" \
+                || bad "new circuits: Tor's process changed or stopped (pid '$before' -> '$after')" ;;
+    *) bad "davidium_new_identity failed: $reply" ;;
+  esac
   # The SocksPort has Tor Browser's flags, ExtendedErrors included (onion service errors), and the
   # pluggable transports of the Tor Browser tor expert bundle sit next to tor (bridges need them).
   tor_args | grep -q 'ExtendedErrors IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth' \
