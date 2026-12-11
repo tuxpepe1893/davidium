@@ -95,7 +95,6 @@ jobs:
             runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    if: ${{ inputs.dist_url == '' || matrix.arch == 'x86_64' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
@@ -126,7 +125,7 @@ jobs:
             flatpak-state-v3-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Download the browser build output
-        if: ${{ inputs.dist_url != '' }}
+        if: ${{ inputs.dist_url != '' && matrix.arch == 'x86_64' }}
         env:
           DIST_URL: ${{ inputs.dist_url }}
           DIST_SHA256: ${{ inputs.dist_sha256 }}
@@ -145,10 +144,11 @@ jobs:
         run: flatpak/build-flatpak.sh --stand-in --arch ${{ matrix.arch }}
 
       - name: Build the bundle
-        if: ${{ inputs.dist_url != '' }}
+        if: ${{ inputs.dist_url != '' && matrix.arch == 'x86_64' }}
         run: flatpak/build-flatpak.sh --arch ${{ matrix.arch }}
 
       - name: List the result
+        if: ${{ inputs.dist_url == '' || matrix.arch == 'x86_64' }}
         run: ls -l build/flatpak/*.flatpak build/flatpak/*.sha256
 
       - name: Upload the bundle (stand-in browser, not usable)
@@ -163,7 +163,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the bundle
-        if: ${{ inputs.dist_url != '' }}
+        if: ${{ inputs.dist_url != '' && matrix.arch == 'x86_64' }}
         uses: actions/upload-artifact@v7
         with:
           name: davidium-flatpak-${{ matrix.arch }}
