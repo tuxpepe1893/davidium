@@ -60,6 +60,9 @@ jobs:
       - name: Validate repository configuration
         run: ./devutils/validate_config.py
 
+      - name: Validate Homebrew formula syntax
+        run: ruby -c Formula/davidium.rb
+
   docker-tests:
     # The tests of docker/ that need neither Docker nor a built image.
     runs-on: ubuntu-latest

@@ -62,6 +62,17 @@ The Flatpak has no `--filesystem` permission. The browser asks where to save eve
 
 **Updates.** A Flatpak installed from a file is not updated by `flatpak update`: the bundle carries no repository for davidium itself (only the Flathub runtime repository, which keeps the runtime and base app current), and the browser has no update check by design. To update, download the new release's `.flatpak` and `.flatpak.sha256` from the [releases page](https://github.com/tuxpepe1893/davidium/releases) (there is no release yet), check the sum (`sha256sum -c`), remove the old version (`flatpak uninstall --user io.github.tuxpepe1893.Davidium`, which keeps your bookmarks and settings) and install the new file with `flatpak install --user`. Do this for every release, since Chromium fixes arrive only that way. If you build the bundle yourself, build and install it again from the new commit.
 
+### Homebrew (Linux)
+
+On Linux, [Formula/davidium.rb](Formula/davidium.rb) installs the `davidium-mcp` launcher and license notices from `--HEAD`:
+
+```sh
+brew tap tuxpepe1893/davidium https://github.com/tuxpepe1893/davidium
+brew install --HEAD davidium
+```
+
+macOS Homebrew Casks are not offered because macOS and Windows are unsupported, and prebuilt browser binaries require a tagged release (built locally or on a self-hosted runner).
+
 ### Docker
 
 ```sh
@@ -75,6 +86,8 @@ Useful variables for `docker compose up browser`: `DAVIDIUM_URL` (page to open),
 ## Build from source
 
 The build downloads Chromium at the version in `chromium_version.txt`, prunes binaries, applies the patches in `patches/series`, substitutes domains, and compiles. Rebuilds are incremental: the work directory keeps the source tree, `out/` and a ccache.
+
+GitHub CI runs `.github/workflows/ci.yml` (code checks, config validation, Docker tooling tests, and patch validation against Chromium source) and `.github/workflows/flatpak.yml` (Flatpak metadata validation and stand-in Flatpak builds on `x86_64` and `aarch64`), while full Chromium compilation (~60 GB disk, multi-hour) is performed locally or on self-hosted runners.
 
 ```sh
 mkdir -p build/work                             # once, so the build user can write to it
