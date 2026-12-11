@@ -85,9 +85,18 @@ jobs:
         run: python3 -I flatpak/tools/gen-noto-sources.py --check
 
   bundle:
-    name: Build the Flatpak bundle
+    name: Build the Flatpak bundle (${{ matrix.arch }})
     needs: validate
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    if: ${{ inputs.dist_url == '' || matrix.arch == 'x86_64' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
       - name: Check out repository
@@ -112,9 +121,9 @@ jobs:
             build/flatpak/state/cache
             build/flatpak/state/downloads
             build/flatpak/state/ccache
-          key: flatpak-state-v3-${{ runner.os }}-${{ hashFiles('flatpak/io.github.tuxpepe1893.Davidium.yml', 'flatpak/fonts/noto-sources.json') }}
+          key: flatpak-state-v3-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('flatpak/io.github.tuxpepe1893.Davidium.yml', 'flatpak/fonts/noto-sources.json') }}
           restore-keys: |
-            flatpak-state-v3-${{ runner.os }}-
+            flatpak-state-v3-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Download the browser build output
         if: ${{ inputs.dist_url != '' }}
@@ -133,11 +142,11 @@ jobs:
 
       - name: Build the bundle (stand-in browser)
         if: ${{ inputs.dist_url == '' }}
-        run: flatpak/build-flatpak.sh --stand-in
+        run: flatpak/build-flatpak.sh --stand-in --arch ${{ matrix.arch }}
 
       - name: Build the bundle
         if: ${{ inputs.dist_url != '' }}
-        run: flatpak/build-flatpak.sh
+        run: flatpak/build-flatpak.sh --arch ${{ matrix.arch }}
 
       - name: List the result
         run: ls -l build/flatpak/*.flatpak build/flatpak/*.sha256
@@ -146,7 +155,7 @@ jobs:
         if: ${{ inputs.dist_url == '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: davidium-flatpak-STANDIN-not-a-browser
+          name: davidium-flatpak-STANDIN-not-a-browser-${{ matrix.arch }}
           path: |
             build/flatpak/*.flatpak
             build/flatpak/*.sha256
@@ -157,7 +166,7 @@ jobs:
         if: ${{ inputs.dist_url != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: davidium-flatpak-x86_64
+          name: davidium-flatpak-${{ matrix.arch }}
           path: |
             build/flatpak/*.flatpak
             build/flatpak/*.sha256
