@@ -12,7 +12,7 @@ rm -rf "$W"; install -d -o dav -g dav "$W" "$W/udd"
 ENVS=(HOME=/home/dav DISPLAY=:99 LANG=C.UTF-8 TZ=Asia/Tokyo)
 ARGS=(--user-data-dir="$W/udd" --no-first-run --no-default-browser-check
       --remote-debugging-port=9333 --disable-blink-features=AutomationControlled
-      --log-net-log=$W/netlog.json --net-log-capture-mode=Everything)
+      --log-net-log="$W/netlog.json" --net-log-capture-mode=Everything)
 [ "$MODE" = direct ] && ENVS+=(DAVIDIUM_TOR=0 DAVIDIUM_ALLOW_HOSTS=127.0.0.1)
 [ "$MODE" = directopen ] && ENVS+=(DAVIDIUM_TOR=0)
 IDLE=${IDLE:-8} unshare -n bash -s -- "$MODE" "$W" "$DIST" "$V" "${ENVS[*]}" "${ARGS[*]} $*" <<'INNER'

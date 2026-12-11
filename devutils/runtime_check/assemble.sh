@@ -16,11 +16,11 @@ done
 cp locales/*.pak "$DIST/locales/"
 mkdir -p "$DIST/mcp"
 install -m 0644 "$REPO/docker/mcp/davidium_mcp.py" "$DIST/mcp/"
-cp -r "$S/dist_work/ext_test" "$DIST/davidium-extensions"
+cp -R "$S/dist_work/ext_test" "$DIST/davidium-extensions"
 cp "$REPO/LICENSE" "$REPO/NOTICE" "$DIST/"
-cp -r "$REPO/LICENSES" "$DIST/"
+cp -R "$REPO/LICENSES" "$DIST/"
 mkdir -p "$DIST/share/icons"
-cp -r "$REPO/resources/branding/linux/hicolor" "$DIST/share/icons/"
+cp -R "$REPO/resources/branding/linux/hicolor" "$DIST/share/icons/"
 python3 - "$DIST/BUILD-INFO.json" "$REPO" <<'PY'
 import json, os, subprocess, sys
 out, repo = sys.argv[1:3]

@@ -11,7 +11,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
      "davidium/moat_client.cc",
      "davidium/moat_client.h",
      "davidium/moat_pt.cc",
-@@ -1078,6 +1076,7 @@
+@@ -1079,6 +1077,7 @@
      "//chrome/browser/davidium:connection_assist_regions",
      "//chrome/browser/davidium:crypto_address_matcher",
      "//chrome/browser/davidium:exit_country",
