@@ -22,7 +22,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
 --- a/chrome/browser/davidium/BUILD.gn
 +++ b/chrome/browser/davidium/BUILD.gn
-@@ -13,6 +13,24 @@
+@@ -29,6 +29,24 @@
    ]
  }
  
@@ -47,7 +47,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
  # How Tor connects to the network (bridges, an upstream proxy, a firewall):
  # validation of the settings and the torrc options they become. Plain C++ with
  # no dependencies at all, so it can be tested without building the browser.
-@@ -307,6 +325,7 @@
+@@ -323,6 +341,7 @@
      "connection_assist_unittest.cc",
      "crypto_address_matcher_unittest.cc",
      "exit_country_unittest.cc",
@@ -55,7 +55,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      "incognito_rules_unittest.cc",
      "moat_json_unittest.cc",
      "moat_pt_parse_unittest.cc",
-@@ -335,6 +354,7 @@
+@@ -351,6 +370,7 @@
      ":connection_assist_regions",
      ":crypto_address_matcher",
      ":exit_country",
@@ -63,7 +63,7 @@ diff --git a/chrome/browser/davidium/BUILD.gn b/chrome/browser/davidium/BUILD.gn
      ":incognito_rules",
      ":moat_json",
      ":moat_pt_parse",
-@@ -353,7 +373,9 @@
+@@ -369,7 +389,9 @@
      ":tor_control_parse",
      ":tor_log",
      ":tor_pt_config",
